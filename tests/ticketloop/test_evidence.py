@@ -85,7 +85,7 @@ class Coverage(unittest.TestCase):
         "ui_coverage": [
             {"file": "apps/web-app/src/shared/Button.tsx", "evidence": "ui-dashboard.png", "reason": ""},
             {"file": "apps/web-app/src/app/Page.tsx", "evidence": "gone.png", "reason": ""},
-            {"file": "apps/web-app/src/api/client.ts", "evidence": None, "reason": "keine sichtbare Änderung"},
+            {"file": "apps/web-app/src/api/client.ts", "evidence": None, "reason": "no visible change"},
             "kaputt",
         ]
     }
@@ -104,9 +104,9 @@ class Coverage(unittest.TestCase):
         self.assertEqual(evidence.judged("PASS", None), "PASS+NOTES")
 
     def test_summary_line(self):
-        self.assertEqual(evidence.summary_line(self.entries()), "UI: 1 von 3 Dateien gezeigt, 1 begründet ausgelassen, ⚠️ 1 ohne Begründung")
-        self.assertEqual(evidence.summary_line([]), "UI: keine geänderten UI-Dateien")
-        self.assertIn("nicht belegt", evidence.summary_line(None))
+        self.assertEqual(evidence.summary_line(self.entries()), "UI: 1 of 3 files shown, 1 left out with a reason, ⚠️ 1 without a reason")
+        self.assertEqual(evidence.summary_line([]), "UI: no changed UI files")
+        self.assertIn("not proven", evidence.summary_line(None))
 
     def test_table_links_uploaded_screenshots_and_escapes_cells(self):
         entries = evidence.coverage({"ui_coverage": [{"file": "a|b.tsx", "evidence": None, "reason": "x | y\nz"}]}, set())
@@ -126,7 +126,7 @@ class BodySection(unittest.TestCase):
         section = evidence.body_section(entries, {"ui-d.png": "U"}, sha="abcdef1234", comment_url="C")
         self.assertIn("**ui-d.png** — `Button.tsx`, `Dashboard.tsx`", section)
         self.assertIn('<img src="U"', section)
-        self.assertIn("[Live-Verifikation](C) für `abcdef12`", section)
+        self.assertIn("[live verification](C) of `abcdef12`", section)
         self.assertEqual(section.count("<img"), 1)
 
     def test_replaced_in_place_not_appended_twice(self):

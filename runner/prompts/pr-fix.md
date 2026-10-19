@@ -8,8 +8,8 @@ These {count} finding(s) come from the CI run: failing test cases from its test 
 
 {report}
 {previous}
-Find the root cause of every finding and fix it on `{branch}` (checked out here). Do not weaken tests, do not delete `// Covers:` annotations, do not skip journeys. If a failure is flaky, make the test or the wait strategy robust rather than retrying.
+Find the root cause of every finding and fix it on `{branch}` (checked out here). Do not weaken or skip tests{contract_rule}. If a failure is flaky, make the test or the wait strategy robust rather than retrying.
 
-Check your fix with exactly the failing files, never a whole suite (`apps/web-app`, `apps/payload-cms`: `./node_modules/.bin/vitest run <file> --coverage.enabled=false`; `apps/backend`: `node --experimental-vm-modules ./node_modules/jest/bin/jest.js --runInBand <file>`). A failing journey you may reproduce on its own (`apps/e2e`: `pnpm exec playwright test <file>`); after your fix the runner re-checks the unit tests and static checks locally, and CI judges the rest after the push.
-
+Check your fix with exactly the failing files, never a whole suite. After your fix the runner re-checks the tests and static checks locally, and CI judges the rest after the push. A finding the container cannot re-run (a security scan, duplication, coverage steps) is fixed from its log.
+{test_commands}{rules}
 Commit with `fix(<area>): …`. Do not push.

@@ -18,22 +18,22 @@ from ticketloop import contract
 from ticketloop.github import GitHub
 from ticketloop.shell import log
 
-TAG = "<!-- veridu-timeline -->"
+TAG = "<!-- ticketloop-timeline -->"
 
 LABELS = {
-    "implement": "Implementierung",
+    "implement": "Implementation",
     "review": "Review",
-    "review-fix": "Review-Nachbesserung",
-    "resolve": "Konfliktlösung",
+    "review-fix": "Review fix",
+    "resolve": "Conflict resolution",
     "pr-finish": "branch-review",
-    "pr-fix": "CI-Fix-Runde",
-    "pr-describe": "PR-Beschreibung",
-    "pr-live-verify": "Live-Verifikation",
+    "pr-fix": "CI fix round",
+    "pr-describe": "PR description",
+    "pr-live-verify": "Live verification",
     "epic-finish": "branch-review",
-    "epic-fix": "CI-Fix-Runde",
-    "epic-sync": "Sync mit develop",
-    "epic-describe": "PR-Beschreibung",
-    "live-verify": "Live-Verifikation",
+    "epic-fix": "CI fix round",
+    "epic-sync": "Sync with develop",
+    "epic-describe": "PR description",
+    "live-verify": "Live verification",
 }
 EPIC_KINDS = frozenset({"epic-finish", "epic-fix", "epic-sync", "epic-describe", "live-verify"})
 PR_KINDS = frozenset({"review", "review-fix", "resolve", "pr-finish", "pr-fix", "pr-describe", "pr-live-verify"})
@@ -72,7 +72,7 @@ def run_record(
     if rounds:
         record["rounds"] = rounds
     if container:
-        # warm (adopted from prewarm), kalt (started for this job) or geerbt (a step before ran in it)
+        # warm (adopted from prewarm), cold (started for this job) or inherited (a step before ran in it)
         record["container"] = container
     if ready_sec is not None:
         record["ready_sec"] = round(ready_sec)
@@ -90,11 +90,11 @@ def entry(*, kind: str, started: float, ended: float, result: str, runs: list[di
 
 def default_result(runs: list[dict[str, Any]], crashed: bool) -> str:
     if crashed:
-        return "💥 abgestürzt"
+        return "💥 crashed"
     if not runs:
         return "–"
     last = runs[-1]
-    return "✅" if last.get("ok") else f"❌ `{last.get('kind') or 'rot'}`"
+    return "✅" if last.get("ok") else f"❌ `{last.get('kind') or 'red'}`"
 
 
 # ── rendering ────────────────────────────────────────────────────────────────
@@ -119,7 +119,7 @@ def _waited(previous: dict[str, Any] | None, item: dict[str, Any]) -> Any:
 
 
 def _job_table(entries: list[dict[str, Any]]) -> list[str]:
-    rows = ["| # | Schritt | Start | gewartet | Dauer | Ergebnis |", "| --- | --- | --- | --- | --- | --- |"]
+    rows = ["| # | Step | Start | Waited | Duration | Result |", "| --- | --- | --- | --- | --- | --- |"]
     for index, item in enumerate(entries, 1):
         previous = entries[index - 2] if index > 1 else None
         rows.append(
@@ -147,9 +147,9 @@ def _container_details(entries: list[dict[str, Any]]) -> list[str]:
         return []
     return [
         "",
-        "<details><summary>Container-Zeiten je Lauf</summary>",
+        "<details><summary>Container times per run</summary>",
         "",
-        "| # | Lauf | Container | bereit nach | Klonen | Installieren | Agent | gesamt |",
+        "| # | Run | Container | Ready after | Clone | Install | Agent | Total |",
         "| --- | --- | --- | --- | --- | --- | --- | --- |",
         *rows,
         "",
@@ -167,14 +167,14 @@ def _gate_details(entries: list[dict[str, Any]]) -> list[str]:
                 continue
             head = f"`{run.get('step', '?')}` {duration(run.get('sec'))}"
             if run.get("agent_sec"):
-                head += f", davon Agent {duration(run.get('agent_sec'))}"
+                head += f", agent {duration(run.get('agent_sec'))}"
             if not run.get("rounds"):
                 continue
-            lines += [head, "", "| Runde | Fixer | Prüfung | rot | flaky | Schritte |", "| --- | --- | --- | --- | --- | --- |"]
+            lines += [head, "", "| Round | Fixer | Check | Red | Flaky | Steps |", "| --- | --- | --- | --- | --- | --- |"]
             for entry_ in run["rounds"]:
                 label = str(entry_.get("round", "?"))
                 if label == "0":
-                    label = "0 (CI-Fix)" if entry_.get("fix_sec") else "0 (Prüfdurchgang)"
+                    label = "0 (CI fix)" if entry_.get("fix_sec") else "0 (check pass)"
                 steps = " · ".join(f"{s.get('step')} {duration(s.get('sec'))}" for s in entry_.get("steps") or [])
                 lines.append(
                     f"| {label} | {duration(entry_.get('fix_sec'))} | {duration(entry_.get('check_sec'))} "
@@ -185,7 +185,7 @@ def _gate_details(entries: list[dict[str, Any]]) -> list[str]:
             blocks += [f"**{index} · {LABELS.get(item.get('job', ''), item.get('job', '?'))}**", "", *lines]
     if not blocks:
         return []
-    return ["", "<details><summary>Gate-Zeiten je Schritt</summary>", "", *blocks, "</details>"]
+    return ["", "<details><summary>Gate times per step</summary>", "", *blocks, "</details>"]
 
 
 def total(entries: list[dict[str, Any]]) -> int:
@@ -193,8 +193,8 @@ def total(entries: list[dict[str, Any]]) -> int:
 
 
 def render_ticket(number: int, entries: list[dict[str, Any]]) -> str:
-    lines = [TAG, f"### ⏱️ Ablauf #{number}", "", *_job_table(entries), ""]
-    lines.append(f"**Gesamt: {duration(total(entries))}** (Laufzeit der Jobs, ohne Wartezeit; wird nach jedem Job aktualisiert)")
+    lines = [TAG, f"### ⏱️ Timeline #{number}", "", *_job_table(entries), ""]
+    lines.append(f"**Total: {duration(total(entries))}** (run time of the jobs, without waiting; updated after every job)")
     lines += _gate_details(entries)
     lines += _container_details(entries)
     return "\n".join(lines)
@@ -202,8 +202,8 @@ def render_ticket(number: int, entries: list[dict[str, Any]]) -> str:
 
 def render_epic(number: int, subs: list[dict[str, Any]], entries: list[dict[str, Any]]) -> str:
     """`subs`: number, title, state and timeline of every sub-ticket."""
-    lines = [TAG, f"### ⏱️ Ablauf Epic #{number}", "", "#### Sub-Tickets", ""]
-    lines += ["| Ticket | Titel | Jobs | Fix-Runden | Dauer | Stand |", "| --- | --- | --- | --- | --- | --- |"]
+    lines = [TAG, f"### ⏱️ Timeline epic #{number}", "", "#### Sub-tickets", ""]
+    lines += ["| Ticket | Title | Jobs | Fix rounds | Duration | State |", "| --- | --- | --- | --- | --- | --- |"]
     for sub in subs:
         timeline = sub.get("timeline") or []
         fixes = sum(
@@ -214,15 +214,15 @@ def render_epic(number: int, subs: list[dict[str, Any]], entries: list[dict[str,
         )
         lines.append(
             f"| #{sub['number']} | {_cell(sub.get('title', ''))} | {len(timeline)} | {max(fixes, 0)} "
-            f"| {duration(total(timeline))} | {'✅ erledigt' if sub.get('state') == 'closed' else 'offen'} |"
+            f"| {duration(total(timeline))} | {'✅ done' if sub.get('state') == 'closed' else 'open'} |"
         )
     subs_total = sum(total(sub.get("timeline") or []) for sub in subs)
-    lines += ["", "#### Epic-Abschluss", ""]
-    lines += [*_job_table(entries), ""] if entries else ["(noch nichts gelaufen)", ""]
+    lines += ["", "#### Epic end", ""]
+    lines += [*_job_table(entries), ""] if entries else ["(nothing ran yet)", ""]
     lines.append(
-        f"**Gesamt: {duration(subs_total + total(entries))}** (Sub-Tickets {duration(subs_total)}, "
-        f"Epic-Abschluss {duration(total(entries))}; Laufzeit der Jobs, ohne Wartezeit). "
-        "Details je Sub-Ticket stehen in dessen Ablauf-Kommentar."
+        f"**Total: {duration(subs_total + total(entries))}** (sub-tickets {duration(subs_total)}, "
+        f"epic end {duration(total(entries))}; run time of the jobs, without waiting). "
+        "Details per sub-ticket are in its own timeline comment."
     )
     lines += _gate_details(entries)
     lines += _container_details(entries)

@@ -1,10 +1,4 @@
-# Overrides the root .dockerignore for this image (BuildKit): that one drops *.md, which
-# would take the runner's prompt templates with it.
-**/node_modules
-**/coverage
-**/dist
-**/.next
-.git
-**/.env
-**/.env.*
-!**/.env.example
+# The base image needs the runner only (the build context is the core repo root).
+**
+!runner
+**/__pycache__

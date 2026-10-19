@@ -17,38 +17,36 @@ import re
 from pathlib import Path
 
 from runner import findings as F
-from runner.checks import SCRIPT_CHECKS, TEST_APPS, Checker
+from runner import project as P
+from runner.checks import Checker
 from runner.findings import Finding
 
-_TEST_STEP = re.compile(r"\btests?\b|playwright", re.IGNORECASE)
 _TIMESTAMP = re.compile(r"^\d{4}-\d{2}-\d{2}T[\d:.]+Z ?")
 _REQ = re.compile(r"REQ-[A-Z0-9-]+-S\d+")
-# Substrings of CI check names (case-insensitive) → the app whose job it is.
-_CHECK_APPS = (
-    ("backend", "backend"),
-    ("web app", "web-app"),
-    ("webapp", "web-app"),
-    ("cms", "payload-cms"),
-    ("e2e quality", "e2e"),
-    ("playwright", "e2e"),
-    ("keycloak", "keycloak"),
-)
-# CI checks that are one script: re-run as such, locally and on develop.
-_CHECK_SCRIPTS = (
-    ("legal document", "legal-documents"),
-    ("persisted cache", "persisted-cache-fixture"),
-    ("specs coverage", "specs-coverage"),
-)
+
+
+def _test_step() -> re.Pattern[str]:
+    return re.compile(P.active().ci_test_step, re.IGNORECASE)
+
+
+def _ci_only() -> re.Pattern[str]:
+    return re.compile(P.active().ci_only, re.IGNORECASE)
+
+
+def _script_checks() -> tuple[str, ...]:
+    """CI checks that are one script: re-run as such, locally and on develop."""
+    return tuple(name for name, _ in P.active().script_checks)
 
 
 def app_of_check(name: str) -> str:
+    """The app whose CI job `name` is: case-insensitive substrings from project.yaml, first match wins."""
     lowered = name.lower()
-    return next((app for needle, app in _CHECK_APPS if needle in lowered), "")
+    return next((app for needle, app in P.active().ci_check_apps if needle.lower() in lowered), "")
 
 
 def script_of_check(name: str) -> str | None:
     lowered = name.lower()
-    return next((script for needle, script in _CHECK_SCRIPTS if needle in lowered), None)
+    return next((script for needle, script in P.active().ci_check_scripts if needle.lower() in lowered), None)
 
 
 def failed_steps(log_text: str) -> dict[str, list[str]]:
@@ -64,9 +62,9 @@ def _report_app(report: dict) -> str:
     """The app a Jest/Vitest report belongs to, from the paths of its test files."""
     for result in report.get("testResults") or []:
         name = str(result.get("name") or result.get("testFilePath") or "")
-        for app in TEST_APPS:
-            if f"apps/{app}/" in name:
-                return app
+        for spec in P.active().apps:
+            if f"/{spec.prefix}" in f"/{name}" or name.startswith(spec.prefix):
+                return spec.name
     return ""
 
 
@@ -100,7 +98,7 @@ def findings(ci_dir: Path) -> list[Finding]:
         if script is not None:
             found.append(Finding("", script, "", "", F.clean("\n".join(sum(steps.values(), [])) or log_text, tail=True)))
             continue
-        kept = {step: lines for step, lines in steps.items() if not (_TEST_STEP.search(step) and app in tested)}
+        kept = {step: lines for step, lines in steps.items() if not (_test_step().search(step) and app in tested)}
         for step, lines in kept.items():
             found.append(Finding(app, name, "", step, F.clean("\n".join(lines), tail=True)))
         if not steps and app not in tested:
@@ -113,16 +111,22 @@ def to_local(found: list[Finding]) -> list[Finding]:
 
     Failing unit tests stay (re-run by file); a failed step of an app's quality job becomes
     that app's static checks; script checks stay. Journeys and anything without a local
-    counterpart (Semgrep, the diff-cover step) are left to the next CI run.
+    counterpart (project.yaml `ci.ci_only`: Semgrep, scans, duplication, coverage steps) are
+    left to the next CI run.
     """
+    project = P.active()
     local: list[Finding] = []
     for finding in found:
         if finding.check == "test":
-            if finding.app in TEST_APPS:
+            if finding.app in project.test_apps:
                 local.append(finding)
-        elif finding.check in (*SCRIPT_CHECKS, "specs-coverage"):
+        elif finding.check in (*_script_checks(), "specs-coverage"):
             local.append(finding)
-        elif finding.app in F.APPS and not _TEST_STEP.search(finding.name) and "coverage" not in finding.name.lower():
+        elif (
+            finding.app in project.app_names
+            and not _test_step().search(finding.name)
+            and not _ci_only().search(f"{finding.check} {finding.name}")
+        ):
             local.append(Finding(finding.app, "static", "", finding.name, finding.message))
     return local
 
@@ -130,13 +134,13 @@ def to_local(found: list[Finding]) -> list[Finding]:
 def preexisting(found: list[Finding], develop: Checker) -> list[Finding]:
     """The findings that the same checks also report on develop (`develop` runs in a develop worktree)."""
     red: list[Finding] = []
-    for app in TEST_APPS:
+    for app in P.active().test_apps:
         files = sorted({f.file for f in found if f.app == app and f.check == "test" and f.file})
         if not files:
             continue
         on_develop = {f.key for f in develop.tests(app, "files", files)}
         red += [f for f in found if f.app == app and f.check == "test" and f.key in on_develop]
-    for script in sorted({f.check for f in found if f.check in SCRIPT_CHECKS}):
+    for script in sorted({f.check for f in found if f.check in _script_checks()}):
         if develop.script_check(script):
             red += [f for f in found if f.check == script]
     if any(f.check == "specs-coverage" for f in found):

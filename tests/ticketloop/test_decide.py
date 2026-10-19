@@ -8,6 +8,16 @@ from ticketloop.contract import TicketContract
 from ticketloop.decide import decide as decide_in_pool
 from ticketloop.decide import next_step
 from ticketloop.model import BLOCKED, CHAINS, NEEDS_HUMAN, READY, RUNNING, Epic, Issue, PullRequest, Snapshot, Ticket
+from ticketloop.project import JourneySpec, Models, ProjectSpec
+
+# The project most rules are written against: tickets name REQ-IDs, epics end in a journey.
+REQ_SPEC = ProjectSpec(
+    apps=(),
+    models=Models(implementer="m-impl", reviewer="m-review", resolver="m-resolve", fixer="m"),
+    contract="req-ids",
+    ticket_types=("impl", "fix", "journey"),
+    journeys=JourneySpec(app="e2e", glob="apps/e2e/tests/journeys/*.spec.ts"),
+)
 
 CONFIG = Config(
     repo="o/r",
@@ -46,6 +56,7 @@ CONFIG = Config(
     git_email="bot@example.org",
     herdr_mirror=False,
     project="shop",
+    spec=REQ_SPEC,
 )
 
 # Three slots and no other project: the rules below are about one project (pool.py shares
@@ -286,7 +297,7 @@ class EpicEnd(unittest.TestCase):
         self.assertEqual(actions[0].extra, {"red": ["Playwright E2E"]})
 
     def test_no_progress_and_preexisting_are_left_to_the_fix_job(self):
-        # Judged on failing test cases by tools/agent-runner (ci.py), not on check names here.
+        # Judged on failing test cases by the runner (runner/ci.py), not on check names here.
         red = epic(pr=self.epic_pr, checks={"e2e": "failure"}, marker={"fix_rounds": [{"red": ["e2e"]}, {"red": ["e2e"]}]})
         self.assertEqual(kinds(decide(snap(epics=[red]), CONFIG)), [("epic-fix", 1)])
 
@@ -403,6 +414,25 @@ class NextStep(unittest.TestCase):
         for after in ("implement", "review-fix", "pr-fix", "epic-fix", "pr-finish", "live-verify"):
             with self.subTest(after=after):
                 self.assertIsNone(self.chained(after, pr(20, review_state="failure")))
+
+
+class SubPrMerge(unittest.TestCase):
+    def config(self, merge: str):
+        return dataclasses.replace(CONFIG, spec=dataclasses.replace(REQ_SPEC, sub_pr_merge=merge))
+
+    def test_auto_merge_leaves_a_green_sub_pr_to_github(self):
+        green = pr(20, review_state="success", mergeable_state="clean")
+        self.assertEqual(decide_in_pool(snap(prs=[green]), self.config("auto-merge"), free=3), [])
+
+    def test_the_supervisor_merges_a_green_sub_pr_bound_to_its_head(self):
+        green = pr(20, review_state="success", mergeable_state="unstable")
+        actions = decide_in_pool(snap(prs=[green]), self.config("supervisor"), free=0)
+        self.assertEqual([(a.kind, a.target) for a in actions], [("merge-sub-pr", 20)])
+        self.assertEqual(actions[0].extra, {"sha": green.head_sha})
+
+    def test_a_blocked_sub_pr_is_not_merged(self):
+        blocked = pr(20, review_state="success", mergeable_state="blocked")
+        self.assertEqual(decide_in_pool(snap(prs=[blocked]), self.config("supervisor"), free=3), [])
 
 
 if __name__ == "__main__":

@@ -24,8 +24,8 @@ PROMPT_INLINE_MAX = 100_000
 
 
 def scratch_dir(workspace: Path) -> Path:
-    """Files for the agents next to the code but outside the commit: <workspace>/.git/veridu-runner."""
-    directory = workspace / ".git" / "veridu-runner"
+    """Files for the agents next to the code but outside the commit: <workspace>/.git/ticketloop-runner."""
+    directory = workspace / ".git" / "ticketloop-runner"
     directory.mkdir(parents=True, exist_ok=True)
     return directory
 

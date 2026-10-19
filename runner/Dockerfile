@@ -1,8 +1,8 @@
 # syntax=docker/dockerfile:1
-# Run container of the veridu agent loop. Built by `python3 -m supervisor build-image` from a
-# clean export of develop (build context = repo root), run under Sysbox: every job gets its
-# own dockerd and network namespace, no --privileged, no host Docker socket.
-# Layout and contract: tools/agent-runner/README.md.
+# Base image of every project's run container (`ticketloop-runner`). Built by the supervisor
+# from a clean export of the core (build context = core repo root); each project builds its
+# own image on top (`.ticketloop/Dockerfile`, `FROM ${BASE_IMAGE}`). Runs under Sysbox: every
+# job gets its own dockerd and network namespace, no --privileged, no host Docker socket.
 FROM ubuntu:24.04
 
 ENV DEBIAN_FRONTEND=noninteractive \
@@ -11,8 +11,7 @@ ENV DEBIAN_FRONTEND=noninteractive \
     # Claude Code refuses --dangerously-skip-permissions as root unless it knows it is sandboxed.
     IS_SANDBOX=1 \
     PATH=/opt/node/bin:/root/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
-    PYTHONPATH=/opt/veridu-runner \
-    RUNNER_SCRIPTS_DIR=/opt/veridu-runner/scripts
+    PYTHONPATH=/opt/ticketloop-runner
 
 RUN apt-get update \
  && apt-get install -y --no-install-recommends \
@@ -25,7 +24,7 @@ RUN apt-get update \
  && apt-get install -y --no-install-recommends docker-ce docker-ce-cli containerd.io docker-compose-plugin \
  && rm -rf /var/lib/apt/lists/*
 
-# Node 24 (the repo requires >=24 <25), checksum-verified; pnpm comes from packageManager via corepack.
+# Node 24, checksum-verified; pnpm via corepack (a project without `packageManager` pins it in its layer).
 RUN set -eux; \
     V="$(curl -fsSL https://nodejs.org/dist/index.json | python3 -c "import json,sys; print(next(r['version'] for r in json.load(sys.stdin) if r['version'].startswith('v24.')))")"; \
     cd /tmp; \
@@ -36,7 +35,7 @@ RUN set -eux; \
     rm "node-$V-linux-x64.tar.xz"; \
     corepack enable
 
-# Agent CLIs. Pin with --build-arg when a release breaks the loop (SUPERVISOR_IMAGE_BUILD_ARGS).
+# Agent CLIs. Pin with --build-arg when a release breaks the loop (TICKETLOOP_IMAGE_BUILD_ARGS).
 ARG OPENCODE_VERSION=latest
 ARG CLAUDE_CODE_VERSION=latest
 RUN npm install -g "opencode-ai@${OPENCODE_VERSION}" "@anthropic-ai/claude-code@${CLAUDE_CODE_VERSION}" \
@@ -45,24 +44,23 @@ RUN npm install -g "opencode-ai@${OPENCODE_VERSION}" "@anthropic-ai/claude-code@
 RUN git config --system safe.directory '*' \
  && git config --system init.defaultBranch main
 
-# Warm caches from develop: the pnpm store for every app's lockfile and Chromium for Playwright.
-# The store is only a seed: entrypoint.sh copies it onto the container's /vol, next to the
-# workspace, because hardlinks out of an image layer are full copies under overlayfs.
-# Then keep only what runs here: the runner and the gate scripts (develop's, not the branch's).
-COPY . /tmp/src
+COPY runner /opt/ticketloop-runner/runner
+# Chromium for the live verification's Playwright MCP, in the Playwright version its pinned
+# package depends on. The core's opencode permissions (no agent reads a .env file) apply to
+# every run; roles are written per job (runner/roles.py).
 RUN set -eux; \
-    for app in backend web-app payload-cms e2e keycloak/keycloakify; do (cd "/tmp/src/apps/$app" && pnpm fetch --store-dir /opt/pnpm-store); done; \
-    PW="$(jq -r '.devDependencies["@playwright/test"] // .dependencies["@playwright/test"]' /tmp/src/apps/e2e/package.json | tr -d '^~')"; \
+    MCP="$(jq -r '.mcpServers.playwright.args[] | select(startswith("@playwright/mcp@"))' /opt/ticketloop-runner/runner/mcp/playwright.json)"; \
+    PW="$(npm view "$MCP" dependencies.playwright | tr -d '^~')"; \
     npx -y "playwright@$PW" install --with-deps chromium; \
-    mkdir -p /opt/veridu-runner; \
-    cp -r /tmp/src/tools/agent-runner/runner /opt/veridu-runner/runner; \
-    cp -r /tmp/src/scripts /opt/veridu-runner/scripts; \
-    install -m 0755 /tmp/src/tools/agent-runner/entrypoint.sh /usr/local/bin/veridu-entrypoint; \
-    rm -rf /tmp/src /root/.npm/_cacache
+    mkdir -p /root/.config/opencode; \
+    cp /opt/ticketloop-runner/runner/opencode.json /root/.config/opencode/opencode.json; \
+    install -m 0755 /opt/ticketloop-runner/runner/entrypoint.sh /usr/local/bin/ticketloop-entrypoint; \
+    rm -rf /root/.npm/_cacache
 
 # Every pnpm in the container (runner and agents alike) uses the store on /vol; one that used
-# another store would refuse the node_modules the runner installed.
+# another store would refuse the node_modules the runner installed. A project layer seeds
+# /opt/pnpm-store (`pnpm fetch --store-dir /opt/pnpm-store`); entrypoint.sh copies it onto /vol.
 ENV npm_config_store_dir=/vol/pnpm-store
 
 WORKDIR /vol
-ENTRYPOINT ["/usr/local/bin/veridu-entrypoint"]
+ENTRYPOINT ["/usr/local/bin/ticketloop-entrypoint"]

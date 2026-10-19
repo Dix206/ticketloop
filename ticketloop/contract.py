@@ -1,8 +1,9 @@
 """The ticket contract: what an issue must contain for the supervisor to pick it up.
 
-Written by /to-tickets, specified in docs/engeneering/agent-workflow.md ("Ticket-Vertrag").
+Written by the project's ticket skill; which format applies is the project's `contract`
+strategy (project.yaml). Both formats share the `## Agent` section with the ticket type.
 
-Ticket body::
+`req-ids`: the ticket names scenarios of the project's spec by ID::
 
     ## Agent
 
@@ -10,11 +11,21 @@ Ticket body::
     - reqs: REQ-FOO-001-S1, REQ-FOO-001-S2
     - e2e-reqs: REQ-FOO-002-S1   # impl only: implemented here, proven by the epic's journey
 
-Epic body::
+    Epic body: `## Agent` with `- epic: epic/<slug>`, and `## Journeys` (the journey list).
+
+`acceptance-criteria`: the ticket lists what must hold::
+
+    ## Acceptance criteria
+
+    - [ ] <criterion>
+    - [ ] (live) <criterion only meaningfully provable in the running app>
 
     ## Agent
 
-    - epic: epic/<slug>
+    - type: impl            # impl | fix
+
+    Epic body: the PRD, `## Live verification` (the flows to drive at the epic's end), and
+    `## Agent` with `- epic: epic/<slug>`.
 """
 
 from __future__ import annotations
@@ -23,10 +34,12 @@ import re
 import unicodedata
 from dataclasses import dataclass
 
+REQ_IDS = "req-ids"
+ACCEPTANCE_CRITERIA = "acceptance-criteria"
 TICKET_TYPES = ("impl", "journey", "fix")
-_SECTION = re.compile(r"^##\s+Agent\s*$(.*?)(?=^##\s|\Z)", re.MULTILINE | re.DOTALL)
 _FIELD = re.compile(r"^\s*[-*]\s*([a-z0-9-]+)\s*:\s*(.+?)\s*$", re.MULTILINE)
 _REQ = re.compile(r"REQ-[A-Z0-9-]+")
+_CHECKBOX = re.compile(r"^\s*[-*]\s*\[[ xX]\]\s*(.+?)\s*$", re.MULTILINE)
 _EPIC = re.compile(r"^epic/[a-z0-9][a-z0-9-]*$")
 
 
@@ -37,48 +50,76 @@ class ContractError(ValueError):
 @dataclass(frozen=True)
 class TicketContract:
     type: str
-    reqs: tuple[str, ...]
+    reqs: tuple[str, ...] = ()
     # Scenarios an impl ticket implements without proving them: the epic's journey ticket
-    # proves them end to end (ADR-0045).
+    # proves them end to end.
     e2e_reqs: tuple[str, ...] = ()
+    # The acceptance criteria, as written; a `(live)` one is proven by the live verification.
+    criteria: tuple[str, ...] = ()
 
     @property
     def scenarios(self) -> tuple[str, ...]:
         """Every scenario the ticket is answerable for, proven here or by the journey."""
         return self.reqs + self.e2e_reqs
 
+    @property
+    def deliverables(self) -> tuple[str, ...]:
+        """What the ticket must deliver, whatever the format: its scenarios or its criteria."""
+        return self.scenarios or self.criteria
+
+
+def section(body: str, heading: str) -> str:
+    """The text under `## <heading>` up to the next `## `, stripped; "" when there is none."""
+    match = re.search(rf"^##\s+{re.escape(heading)}\s*$(.*?)(?=^##\s|\Z)", body or "", re.MULTILINE | re.DOTALL | re.IGNORECASE)
+    return match.group(1).strip() if match else ""
+
 
 def _fields(body: str) -> dict[str, str]:
-    match = _SECTION.search(body or "")
-    if match is None:
-        raise ContractError("Abschnitt '## Agent' fehlt")
+    if not re.search(r"^##\s+Agent\s*$", body or "", re.MULTILINE | re.IGNORECASE):
+        raise ContractError("section '## Agent' is missing")
     fields: dict[str, str] = {}
-    for key, value in _FIELD.findall(match.group(1)):
+    for key, value in _FIELD.findall(section(body, "Agent")):
         fields[key.lower()] = value.split("#", 1)[0].strip()
     return fields
 
 
-def parse_ticket(body: str) -> TicketContract:
+def parse_ticket(body: str, contract: str = REQ_IDS, ticket_types: tuple[str, ...] = TICKET_TYPES) -> TicketContract:
     fields = _fields(body)
     ticket_type = fields.get("type", "")
-    if ticket_type not in TICKET_TYPES:
-        raise ContractError(f"type muss eines von {', '.join(TICKET_TYPES)} sein, ist '{ticket_type}'")
+    if ticket_type not in ticket_types:
+        raise ContractError(f"type must be one of {', '.join(ticket_types)}, is '{ticket_type}'")
+    if contract == ACCEPTANCE_CRITERIA:
+        criteria = tuple(_CHECKBOX.findall(section(body, "Acceptance criteria")))
+        if not criteria:
+            raise ContractError("section '## Acceptance criteria' with at least one `- [ ]` criterion is missing")
+        return TicketContract(type=ticket_type, criteria=criteria)
     reqs = tuple(_REQ.findall(fields.get("reqs", "")))
     e2e_reqs = tuple(_REQ.findall(fields.get("e2e-reqs", "")))
     if e2e_reqs and ticket_type != "impl":
-        raise ContractError(f"e2e-reqs gibt es nur bei type 'impl', nicht bei '{ticket_type}'")
+        raise ContractError(f"e2e-reqs only exist for type 'impl', not for '{ticket_type}'")
     if overlap := set(reqs) & set(e2e_reqs):
-        raise ContractError(f"{', '.join(sorted(overlap))} steht unter reqs und e2e-reqs; ein Szenario hat genau einen Beleg")
+        raise ContractError(f"{', '.join(sorted(overlap))} is under reqs and e2e-reqs; a scenario has exactly one proof")
     if ticket_type in ("impl", "journey") and not reqs + e2e_reqs:
-        raise ContractError(f"type '{ticket_type}' braucht mindestens eine REQ-ID unter reqs")
+        raise ContractError(f"type '{ticket_type}' needs at least one REQ-ID under reqs")
     return TicketContract(type=ticket_type, reqs=reqs, e2e_reqs=e2e_reqs)
 
 
 def parse_epic_branch(body: str) -> str:
     branch = _fields(body).get("epic", "")
     if not _EPIC.match(branch):
-        raise ContractError(f"epic muss die Form epic/<slug> haben, ist '{branch}'")
+        raise ContractError(f"epic must have the form epic/<slug>, is '{branch}'")
     return branch
+
+
+def epic_plan(body: str, contract: str) -> str:
+    """What the live verification drives at the epic's end: the journey list or the flows."""
+    return section(body, "Journeys" if contract == REQ_IDS else "Live verification")
+
+
+def epic_prd(body: str) -> str:
+    """The epic body without the `## Agent` section the supervisor reads (acceptance-criteria context)."""
+    text = re.sub(r"^##\s+Agent\s*$.*?(?=^##\s|\Z)", "", body or "", flags=re.MULTILINE | re.DOTALL).strip()
+    return text[-30_000:]
 
 
 def slugify(title: str, max_len: int = 40) -> str:
@@ -88,9 +129,8 @@ def slugify(title: str, max_len: int = 40) -> str:
 
 
 def task_branch(number: int, title: str, ticket_type: str, epic_branch: str | None) -> str:
-    # `task/` marks a branch into an epic: CI skips the specs-coverage check there, since the
-    # epic's scenarios are only all covered once its last ticket is in. A standalone ticket
-    # against develop keeps `fix/` or `feature/`.
+    # `task/` marks a branch into an epic; a standalone ticket against the integration branch
+    # keeps `fix/` or `feature/`, as Gitflow names them.
     if epic_branch:
         prefix = "task"
     else:

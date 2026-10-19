@@ -74,7 +74,7 @@ def push_protected(config: Config, sha: str, branch: str, github: GitHub, reason
     staging = STAGING_PREFIX + branch.replace("/", "-")
     git("push", "--force", "origin", f"{sha}:refs/heads/{staging}", config=config)
     try:
-        github.set_status(sha, context=REVIEW_CONTEXT, state="success", description=f"Supervisor-Commit: {reason}")
+        github.set_status(sha, context=REVIEW_CONTEXT, state="success", description=f"Supervisor commit: {reason}")
         git("push", "origin", f"{sha}:refs/heads/{branch}", config=config)
     finally:
         github.delete_branch(staging)
@@ -85,6 +85,6 @@ def ensure_branch(config: Config, github: GitHub, branch: str, *, from_ref: str)
     if remote_branch_exists(config, branch):
         return
     sha = rev(config, f"origin/{from_ref}")
-    github.set_status(sha, context=REVIEW_CONTEXT, state="success", description=f"Basis von {branch}")
+    github.set_status(sha, context=REVIEW_CONTEXT, state="success", description=f"Base of {branch}")
     git("push", "origin", f"{sha}:refs/heads/{branch}", config=config)
     fetch(config)

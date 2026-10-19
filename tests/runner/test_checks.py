@@ -50,17 +50,21 @@ class Coverage(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             checker = checks.Checker(Path(tmp), Path(tmp) / "out", compare_ref="base", deadline=time.monotonic() + 600)
             checker.coverage["web-app"] = {"apps/web-app/src/a.ts": {1: 1}, "apps/web-app/src/b.ts": {1: 1}}
+            (Path(tmp) / "apps/web-app/src").mkdir(parents=True)
+            (Path(tmp) / "apps/web-app/src/a.ts").write_text("")
 
-            def script(directory, args, env=None):
+            def run_tests(cmd, *, cwd, out_path, env=None):
+                directory = out_path.parent
+                self.assertIn("--coverage.include=src/a.ts", cmd)
                 (directory / "coverage-web-app").mkdir()
                 # The run also reached b.ts partially; only a.ts was asked for.
                 (directory / "coverage-web-app" / "lcov.info").write_text(
                     "SF:src/a.ts\nDA:1,0\nDA:2,0\nend_of_record\nSF:src/b.ts\nDA:1,0\nend_of_record\n"
                 )
                 (directory / "tests-web-app.json").write_text(json.dumps({"testResults": []}))
-                return 0, directory / "output.log"
+                return 0
 
-            with mock.patch.object(checker, "_script", side_effect=script):
+            with mock.patch.object(checker, "_run", side_effect=run_tests):
                 found = checker.tests(
                     "web-app", "related", ["apps/web-app/src/a.ts"], coverage=["apps/web-app/src/a.ts", "apps/web-app/src/gone.ts"]
                 )
@@ -70,13 +74,14 @@ class Coverage(unittest.TestCase):
     def test_red_run_without_a_report_is_one_run_finding(self):
         with tempfile.TemporaryDirectory() as tmp:
             checker = checks.Checker(Path(tmp), Path(tmp) / "out", compare_ref="base", deadline=time.monotonic() + 600)
+            (Path(tmp) / "apps/backend/src").mkdir(parents=True)
+            (Path(tmp) / "apps/backend/src/a.ts").write_text("")
 
-            def script(directory, args, env=None):
-                out = directory / "output.log"
-                out.write_text("Error: Cannot find module x")
-                return 1, out
+            def run_tests(cmd, *, cwd, out_path, env=None):
+                out_path.write_text("Error: Cannot find module x")
+                return 1
 
-            with mock.patch.object(checker, "_script", side_effect=script):
+            with mock.patch.object(checker, "_run", side_effect=run_tests):
                 found = checker.tests("backend", "related", ["apps/backend/src/a.ts"])
         self.assertEqual([(f.app, f.check, f.name) for f in found], [("backend", "test", "(run)")])
         self.assertIn("Cannot find module", found[0].message)

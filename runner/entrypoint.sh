@@ -36,6 +36,6 @@ done
 docker ps -aq | xargs -r docker rm -f >/dev/null 2>&1 || true
 docker volume prune -af >/dev/null 2>&1 || true
 docker network prune -f >/dev/null 2>&1 || true
-touch /run/veridu-ready
+touch /run/ticketloop-ready
 
 exec sleep infinity
