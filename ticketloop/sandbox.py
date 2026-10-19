@@ -1,9 +1,9 @@
 """Everything that executes repository code runs in a Sysbox run container, never on the host.
 
-One container per job (`veridu-run-<job id>`), started from the run image
-(tools/agent-runner): its own dockerd for the job's Compose stacks, its own network
-namespace on the `veridu-runs` network (internet yes; private ranges, the tailnet and the
-host no, see tools/agent-server/provision.sh), memory/CPU/pids limits from the config.
+One container per job (`ticketloop-<project>-run-<job id>`), started from the project's run
+image (runner/Dockerfile plus the project's layer): its own dockerd for the job's Compose
+stacks, its own network namespace on the run network (internet yes; private ranges, the
+tailnet and the host no, see server/provision.sh), memory/CPU/pids limits from the config.
 
 What the container sees of the host: the supervisor's trusted clone, read-only, at
 /mirror. Besides that it gets its own anonymous volume at /vol (pnpm store and workspace on one
@@ -13,11 +13,12 @@ job log. No GitHub token ever goes in: the container gets the model credentials 
 Commits leave as a git bundle on `docker exec`'s stdout, into a file the supervisor owns
 (workspace.import_head).
 
-Each slot keeps one Docker volume as the inner /var/lib/docker, so Postgres, Keycloak and
-Mongo images are pulled once per slot, not once per job. Two jobs never share a slot.
+Each project's slot keeps one Docker volume as the inner /var/lib/docker, so the images of the
+project's test stacks are pulled once per slot, not once per job. Two jobs never share a slot.
 
 Starting a container takes minutes (dockerd, copying the pnpm store onto /vol), so the tick
-keeps one started ahead of any job (`prewarm`), and the next job adopts it by renaming it to its
+keeps one per project with work started ahead of its next job (`prewarm`), and the next job of
+that project adopts it by renaming it to its
 own name. A job that adopted it starts the next one right away, so the step after it (started by
 the job's follow-up tick, jobs.follow_up) finds one warm too. A warm container has never run a job: adopting it carries nothing from one job to the
 next. It is only adopted while its fingerprint (image, run arguments, run.env) is current.
@@ -47,13 +48,12 @@ from ticketloop.shell import CommandError, log, run, run_logged
 
 # Never handed into a run container.
 SECRET_VARS = frozenset({"GITHUB_BOT_TOKEN", "GH_TOKEN", "GITHUB_TOKEN", "GH_ENTERPRISE_TOKEN"})
-NAME_PREFIX = "veridu-run-"
-JOB_LABEL = "veridu.job"
-SLOT_LABEL = "veridu.slot"
-WARM_LABEL = "veridu.warm"
-WARM_NAME = NAME_PREFIX + "warm"
+PROJECT_LABEL = "ticketloop.project"
+JOB_LABEL = "ticketloop.job"
+SLOT_LABEL = "ticketloop.slot"
+WARM_LABEL = "ticketloop.warm"
 WARM_JOB = "warm"
-READY_FILE = "/run/veridu-ready"
+READY_FILE = "/run/ticketloop-ready"
 CONTAINER_JOB_DIR = "/job"
 OPENCODE_AUTH_IN_CONTAINER = "/root/.local/share/opencode/auth.json"
 WORK_IN_CONTAINER = "/vol/work"
@@ -77,12 +77,20 @@ class Box:
     ready_sec: float = 0.0
 
 
-def container_name(job_id: str, step: str = "") -> str:
-    return NAME_PREFIX + job_id + (f"-{step}" if step else "")
+def name_prefix(config: Config) -> str:
+    return f"ticketloop-{config.project}-run-"
 
 
-def slot_volume(slot: int) -> str:
-    return f"{NAME_PREFIX}docker-{slot}"
+def container_name(config: Config, job_id: str, step: str = "") -> str:
+    return name_prefix(config) + job_id + (f"-{step}" if step else "")
+
+
+def warm_name(config: Config) -> str:
+    return name_prefix(config) + "warm"
+
+
+def slot_volume(config: Config, slot: int) -> str:
+    return f"{name_prefix(config)}docker-{slot}"
 
 
 def env_file_problems(path: Path) -> list[str]:
@@ -107,7 +115,7 @@ def run_args(config: Config, *, name: str, job_id: str, slot: int) -> list[str]:
         "--name",
         name,
         "--hostname",
-        "veridu-run",
+        "ticketloop-run",
         f"--runtime={config.run_runtime}",
         f"--network={config.run_network}",
         f"--memory={config.run_memory}",
@@ -115,13 +123,15 @@ def run_args(config: Config, *, name: str, job_id: str, slot: int) -> list[str]:
         f"--cpus={config.run_cpus}",
         f"--pids-limit={config.run_pids}",
         "--label",
+        f"{PROJECT_LABEL}={config.project}",
+        "--label",
         f"{JOB_LABEL}={job_id}",
         "--label",
         f"{SLOT_LABEL}={slot}",
         "--volume",
         f"{config.repo_dir}:/mirror:ro",
         "--volume",
-        f"{slot_volume(slot)}:/var/lib/docker",
+        f"{slot_volume(config, slot)}:/var/lib/docker",
         # Anonymous: created with the container, removed with it (`docker rm -v`).
         "--volume",
         "/vol",
@@ -137,7 +147,7 @@ def run_args(config: Config, *, name: str, job_id: str, slot: int) -> list[str]:
 def fingerprint(config: Config, image_id: str) -> str:
     """What a warm container must match to be adopted: image, run arguments and run.env."""
     env = config.run_env_file.read_bytes() if config.run_env_file.is_file() else b""
-    args = run_args(config, name=WARM_NAME, job_id=WARM_JOB, slot=0)
+    args = run_args(config, name=warm_name(config), job_id=WARM_JOB, slot=0)
     digest = hashlib.sha256(json.dumps([image_id, args]).encode() + b"\0" + env)
     return digest.hexdigest()[:16]
 
@@ -146,23 +156,39 @@ def _image_id(config: Config) -> str:
     return run(["docker", "image", "inspect", "--format", "{{.Id}}", config.run_image], check=False).stdout.strip()
 
 
-def live_containers() -> list[str]:
-    """Names of every run container that exists (running or not), the warm one included."""
-    result = run(["docker", "ps", "--all", "--filter", f"label={JOB_LABEL}", "--format", "{{.Names}}"], check=False)
-    return [name for name in result.stdout.split() if name.startswith(NAME_PREFIX)]
+def live_containers(config: Config) -> list[str]:
+    """Names of every run container of the project that exists (running or not), the warm one included."""
+    result = run(
+        ["docker", "ps", "--all", "--filter", f"label={PROJECT_LABEL}={config.project}", "--format", "{{.Names}}"],
+        check=False,
+    )
+    return [name for name in result.stdout.split() if name.startswith(name_prefix(config))]
 
 
-def owner(name: str, live_jobs: frozenset[str]) -> str | None:
-    """The live job a container name belongs to: `veridu-run-<job>` or `veridu-run-<job>-<step>`."""
+def owner(config: Config, name: str, live_jobs: frozenset[str]) -> str | None:
+    """The live job a container name belongs to: `<prefix><job>` or `<prefix><job>-<step>`."""
     for job_id in live_jobs:
-        own = container_name(job_id)
+        own = container_name(config, job_id)
         if name == own or name.startswith(own + "-"):
             return job_id
     return None
 
 
-def _used_slots() -> set[int]:
-    result = run(["docker", "ps", "--all", "--filter", f"label={SLOT_LABEL}", "--format", '{{.Label "' + SLOT_LABEL + '"}}'], check=False)
+def _used_slots(config: Config) -> set[int]:
+    result = run(
+        [
+            "docker",
+            "ps",
+            "--all",
+            "--filter",
+            f"label={PROJECT_LABEL}={config.project}",
+            "--filter",
+            f"label={SLOT_LABEL}",
+            "--format",
+            '{{.Label "' + SLOT_LABEL + '"}}',
+        ],
+        check=False,
+    )
     return {int(value) for value in result.stdout.split() if value.isdigit()}
 
 
@@ -171,10 +197,10 @@ def remove(name: str) -> None:
     run(["docker", "rm", "--force", "--volumes", name], check=False)
 
 
-def remove_orphans(live_jobs: frozenset[str]) -> None:
+def remove_orphans(config: Config, live_jobs: frozenset[str]) -> None:
     """A container whose job process is gone (crash, reboot) holds a slot for nothing."""
-    for name in live_containers():
-        if name != WARM_NAME and owner(name, live_jobs) is None:
+    for name in live_containers(config):
+        if name != warm_name(config) and owner(config, name, live_jobs) is None:
             log(f"removing orphaned run container {name}")
             remove(name)
 
@@ -182,7 +208,7 @@ def remove_orphans(live_jobs: frozenset[str]) -> None:
 def _warm_state(config: Config) -> tuple[bool, str] | None:
     """(running, fingerprint label) of the warm container, None if there is none."""
     result = run(
-        ["docker", "inspect", "--format", '{{.State.Running}}\t{{index .Config.Labels "' + WARM_LABEL + '"}}', WARM_NAME],
+        ["docker", "inspect", "--format", '{{.State.Running}}\t{{index .Config.Labels "' + WARM_LABEL + '"}}', warm_name(config)],
         check=False,
     )
     if result.returncode != 0:
@@ -191,8 +217,8 @@ def _warm_state(config: Config) -> tuple[bool, str] | None:
     return running == "true", label
 
 
-def _next_slot() -> int:
-    used = _used_slots()
+def _next_slot(config: Config) -> int:
+    used = _used_slots(config)
     return next(n for n in range(1, len(used) + 2) if n not in used)
 
 
@@ -207,7 +233,7 @@ def _slots_lock(config: Config) -> Iterator[None]:
 
 
 def prewarm(config: Config) -> None:
-    """Keep one run container started ahead of the next job; replace it when it went stale."""
+    """Keep one run container of the project started ahead of its next job; replace it when it went stale."""
     if not config.prewarm:
         return
     with _slots_lock(config):
@@ -220,17 +246,25 @@ def prewarm(config: Config) -> None:
             running, label = state
             if running and label == current:
                 return
-            log(f"replacing {'stale' if running else 'stopped'} warm run container")
-            remove(WARM_NAME)
-        slot = _next_slot()
-        args = run_args(config, name=WARM_NAME, job_id=WARM_JOB, slot=slot)
+            log(f"{config.project}: replacing {'stale' if running else 'stopped'} warm run container")
+            remove(warm_name(config))
+        slot = _next_slot(config)
+        args = run_args(config, name=warm_name(config), job_id=WARM_JOB, slot=slot)
         args[-1:-1] = ["--label", f"{WARM_LABEL}={current}", f"--cpu-shares={WARM_CPU_SHARES}"]
         result = run(args, check=False)
         if result.returncode != 0:
-            log(f"prewarm failed: {(result.stderr or result.stdout).strip()[-300:]}")
-            remove(WARM_NAME)
+            log(f"{config.project}: prewarm failed: {(result.stderr or result.stdout).strip()[-300:]}")
+            remove(warm_name(config))
             return
-        log(f"prewarming run container on slot {slot}")
+        log(f"{config.project}: prewarming run container on slot {slot}")
+
+
+def discard_warm(config: Config) -> None:
+    """No work queued for the project: its warm container would only hold memory."""
+    with _slots_lock(config):
+        if _warm_state(config) is not None:
+            log(f"{config.project}: removing the warm run container (nothing queued)")
+            remove(warm_name(config))
 
 
 def _refill(config: Config) -> None:
@@ -251,10 +285,10 @@ def _adopt(config: Config, name: str) -> int | None:
     running, label = state
     image_id = _image_id(config)
     if not running or not image_id or label != fingerprint(config, image_id):
-        remove(WARM_NAME)
+        remove(warm_name(config))
         return None
-    slot = run(["docker", "inspect", "--format", '{{index .Config.Labels "' + SLOT_LABEL + '"}}', WARM_NAME], check=False)
-    if not slot.stdout.strip().isdigit() or run(["docker", "rename", WARM_NAME, name], check=False).returncode != 0:
+    slot = run(["docker", "inspect", "--format", '{{index .Config.Labels "' + SLOT_LABEL + '"}}', warm_name(config)], check=False)
+    if not slot.stdout.strip().isdigit() or run(["docker", "rename", warm_name(config), name], check=False).returncode != 0:
         return None
     if run(["docker", "update", f"--cpu-shares={DEFAULT_CPU_SHARES}", name], check=False).returncode != 0:
         log(f"{name}: could not restore the CPU weight; the job runs at the warm weight")
@@ -266,14 +300,14 @@ def _adopt(config: Config, name: str) -> int | None:
 def container(config: Config, job_id: str, step: str = "") -> Iterator[Box]:
     """Start a run container for `job_id` (the systemd job that owns it), wait for its dockerd,
     remove it afterwards whatever happened. `step` names a second container of the same job."""
-    name = container_name(job_id, step)
+    name = container_name(config, job_id, step)
     started = time.monotonic()
     remove(name)
     with _slots_lock(config):
         slot = _adopt(config, name)
         warm = slot is not None
         if slot is None:
-            slot = _next_slot()
+            slot = _next_slot(config)
             run(run_args(config, name=name, job_id=job_id, slot=slot))
     if warm:
         _refill(config)
@@ -389,7 +423,7 @@ def isolation_problems(config: Config) -> list[str]:
         problems.append(f"runtime {config.run_runtime} is not registered with Docker (Sysbox not installed?)")
     network = run(["docker", "network", "inspect", config.run_network], check=False)
     if network.returncode != 0:
-        problems.append(f"network {config.run_network} is missing (tools/agent-server/provision.sh creates it)")
+        problems.append(f"network {config.run_network} is missing (server/provision.sh creates it)")
     else:
         options = json.loads(network.stdout)[0].get("Options") or {}
         if options.get("com.docker.network.bridge.enable_icc") != "false":

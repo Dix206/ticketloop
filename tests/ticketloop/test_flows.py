@@ -21,7 +21,7 @@ def _ctx(tmp: Path, **kw) -> flows.Context:
 class RunStep(unittest.TestCase):
     def run_steps(self, tmp: Path, *steps: dict):
         ctx = _ctx(tmp)
-        box = sandbox.Box(name="veridu-run-review.pr12", job_id="review.pr12", slot=1, warm=True, ready_sec=4.0)
+        box = sandbox.Box(name="ticketloop-shop-run-review.pr12", job_id="review.pr12", slot=1, warm=True, ready_sec=4.0)
         calls = []
         with (
             mock.patch.object(flows.mirror, "show") as show,
@@ -165,7 +165,7 @@ class ChainedFlows(unittest.TestCase):
         @contextlib.contextmanager
         def container(config, job_id, step=""):
             opened.append(job_id)
-            yield sandbox.Box(name=f"veridu-run-{job_id}", job_id=job_id, slot=1)
+            yield sandbox.Box(name=f"ticketloop-shop-run-{job_id}", job_id=job_id, slot=1)
 
         with mock.patch.object(flows.sandbox, "container", side_effect=container):
             yield
@@ -182,7 +182,7 @@ class ChainedFlows(unittest.TestCase):
             ):
                 flows.review(ctx, 12)
         self.assertEqual(opened, ["review.pr12"])
-        self.assertEqual(calls, [("review", "veridu-run-review.pr12"), ("review-fix", "veridu-run-review.pr12")])
+        self.assertEqual(calls, [("review", "ticketloop-shop-run-review.pr12"), ("review-fix", "ticketloop-shop-run-review.pr12")])
         read.assert_called_once_with(ctx.github, ctx.config, 12)
         self.assertEqual(next_step.call_args.args[:2], ("review", "fresh pr"))
 
@@ -198,7 +198,7 @@ class ChainedFlows(unittest.TestCase):
             ):
                 flows.pr_describe(ctx, 12)
         self.assertEqual(opened, ["pr-describe.pr12"])
-        self.assertEqual(calls, [("describe", "veridu-run-pr-describe.pr12"), ("live", "veridu-run-pr-describe.pr12")])
+        self.assertEqual(calls, [("describe", "ticketloop-shop-run-pr-describe.pr12"), ("live", "ticketloop-shop-run-pr-describe.pr12")])
 
     def test_a_standalone_fix_gets_a_container_of_its_own(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -272,17 +272,18 @@ class MirrorSteps(unittest.TestCase):
         ):
             mirror.show(config, "review.pr12", Path(tmp) / "x.log", frozenset(), step="review-fix")
         close.assert_not_called()
-        self.assertIn("run · review.pr12 → review-fix", herdr.call_args_list[0].args[0])
+        self.assertIn("shop · review.pr12 → review-fix", herdr.call_args_list[0].args[0])
 
     def test_step_workspaces_live_and_close_with_their_job(self):
         listing = {
             "workspaces": [
-                {"label": "run · review.pr12 → review-fix", "workspace_id": "w1"},
-                {"label": "run · review.pr9 → review-fix", "workspace_id": "w2"},
+                {"label": "shop · review.pr12 → review-fix", "workspace_id": "w1"},
+                {"label": "shop · review.pr9 → review-fix", "workspace_id": "w2"},
+                {"label": "news · review.pr9 → review-fix", "workspace_id": "w3"},
             ]
         }
         with mock.patch.object(mirror, "_herdr", return_value=listing), mock.patch.object(mirror, "run") as run:
-            mirror._close_finished(frozenset({"review.pr12"}))
+            mirror._close_finished(CONFIG, frozenset({"review.pr12"}))
         self.assertEqual([c.args[0][-1] for c in run.call_args_list], ["w2"])
 
 

@@ -1,0 +1,520 @@
+"""What the loop does in one project: `.ticketloop/project.yaml`, parsed and checked.
+
+The file lives in the project repo and is read from the integration branch of the trusted
+clone, never from a branch under work. Every field except `apps` and `models` has a default;
+an unknown key is an error, so a typo does not silently fall back to a default.
+
+Schema version 1. A later version keeps reading version 1 (with a warning) until every
+project has moved; see docs/adr/0005.
+"""
+
+from __future__ import annotations
+
+import re
+from collections.abc import Mapping
+from dataclasses import asdict, dataclass, field
+from pathlib import Path
+from typing import Any
+
+import yaml
+
+SCHEMA = 1
+CONTRACTS = ("req-ids", "acceptance-criteria")
+TICKET_TYPES = ("impl", "fix", "journey")
+SUB_PR_MERGES = ("auto-merge", "supervisor")
+GATE_CHECKS = ("static", "related-tests", "diff-coverage", "specs-coverage", "script-checks")
+TEST_RUNNERS = ("jest", "vitest", "playwright")
+PROMPT_SLOTS = ("test_commands", "domain_docs", "rules", "seed_rule", "review_notes")
+# Static checks whose output the core parses: eslint as JSON, typecheck as `tsc --pretty false`.
+PARSED_STATIC = ("eslint", "typecheck")
+_NAME = re.compile(r"^[a-z0-9][a-z0-9-]*$")
+
+
+class ConfigError(ValueError):
+    """Every problem of a configuration at once, one per line."""
+
+    def __init__(self, source: str, problems: list[str]) -> None:
+        super().__init__(f"{source}:\n" + "\n".join(f"  - {problem}" for problem in problems))
+        self.source = source
+        self.problems = problems
+
+
+@dataclass(frozen=True)
+class TestSpec:
+    runner: str
+    # The test runner's executable as run from the app directory, e.g. `./node_modules/.bin/vitest`.
+    command: str
+    args: tuple[str, ...] = ()
+    env: Mapping[str, str] = field(default_factory=dict)
+    # Measured for diff coverage (gate check `diff-coverage`).
+    coverage: bool = False
+    # A shell command run in the app directory before the tests (e.g. free the ports a web server needs).
+    before: str = ""
+
+
+@dataclass(frozen=True)
+class AppSpec:
+    name: str
+    # Repo-relative directory of the app's package.
+    dir: str
+    # check name → command, in the order they run; run with bash from the app directory.
+    static: tuple[tuple[str, str], ...] = ()
+    # fnmatch patterns relative to the app directory (`*` crosses `/`): files prettier formats.
+    format: tuple[str, ...] = ()
+    # ... and files `eslint --fix` touches.
+    lint: tuple[str, ...] = ("*.ts", "*.tsx", "*.js", "*.jsx", "*.mjs", "*.cjs")
+    # Shell commands run in the app directory after `eslint --fix` touched files (regenerated, not judged).
+    autofix_extra: tuple[str, ...] = ()
+    install: bool = True
+    tests: TestSpec | None = None
+    # A change under these paths or to these top-level names can reach every test of the app.
+    suite_wide_paths: tuple[str, ...] = ()
+    suite_wide_names: tuple[str, ...] = ("package.json", "pnpm-lock.yaml")
+
+
+@dataclass(frozen=True)
+class GateSpec:
+    checks: tuple[str, ...] = ("static", "related-tests")
+    rounds: int = 4
+    timeout_sec: int = 2 * 3600
+    test_timeout_factor: int = 3
+    # Compose file (repo-relative) the tests need running, and which of its services (empty: all).
+    services_compose: str = ""
+    services_up: tuple[str, ...] = ()
+    # Environment for the gate's checks and the agents' own test runs.
+    env: Mapping[str, str] = field(default_factory=dict)
+    # Paths taken from the integration branch (not the branch under work) for the checks to run.
+    trusted_paths: tuple[str, ...] = ("scripts",)
+    diff_coverage_script: str = ""
+    specs_coverage_script: str = ""
+
+
+@dataclass(frozen=True)
+class CiSpec:
+    # Case-insensitive substrings of CI check names → app, first match wins.
+    check_apps: tuple[tuple[str, str], ...] = ()
+    # ... → script check (a name from `script_checks`, or `specs-coverage`).
+    check_scripts: tuple[tuple[str, str], ...] = ()
+    # A failed step whose name matches is a test step (its app's report says it more precisely).
+    test_step: str = r"\btests?\b|playwright"
+    # Checks the container cannot re-run: fixed from their log, judged by the next CI run.
+    ci_only: str = r"semgrep|vulnerab|jscpd|duplication|coverage"
+
+
+@dataclass(frozen=True)
+class JourneySpec:
+    """The epic's journey ticket (`journey` type): which app runs them and where they live."""
+
+    app: str = ""
+    glob: str = ""
+
+
+@dataclass(frozen=True)
+class LiveSpec:
+    skill: str = ""
+    ui_paths: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True)
+class Models:
+    implementer: str
+    reviewer: str
+    resolver: str
+    fixer: str
+    claude: str = "opus"
+
+
+@dataclass(frozen=True)
+class Limits:
+    review_rounds: int = 2
+    resolver_attempts: int = 2
+    restarts: int = 1
+    pr_fix_rounds: int = 5
+    pr_fix_local_rounds: int = 2
+    infra_retries: int = 1
+    agent_timeout_sec: int = 3 * 3600
+
+
+@dataclass(frozen=True)
+class RunSpec:
+    memory: str = "4g"
+    cpus: str = "3"
+    pids: int = 4096
+
+
+@dataclass(frozen=True)
+class ImageSpec:
+    # Changes under these paths on the integration branch rebuild the project image.
+    inputs: tuple[str, ...] = (".ticketloop", ":(glob)**/pnpm-lock.yaml")
+    build_args: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True)
+class ProjectSpec:
+    apps: tuple[AppSpec, ...]
+    models: Models
+    schema: int = SCHEMA
+    integration: str = "develop"
+    protected: tuple[str, ...] = ("develop", "main")
+    contract: str = "acceptance-criteria"
+    contract_doc: str = ""
+    ticket_types: tuple[str, ...] = ("impl", "fix")
+    sub_pr_merge: str = "auto-merge"
+    gate: GateSpec = field(default_factory=GateSpec)
+    lint_warnings_fail: bool = False
+    script_checks: tuple[tuple[str, str], ...] = ()
+    ci: CiSpec = field(default_factory=CiSpec)
+    journeys: JourneySpec = field(default_factory=JourneySpec)
+    live: LiveSpec = field(default_factory=LiveSpec)
+    limits: Limits = field(default_factory=Limits)
+    run: RunSpec = field(default_factory=RunSpec)
+    image: ImageSpec = field(default_factory=ImageSpec)
+
+    def app(self, name: str) -> AppSpec | None:
+        return next((app for app in self.apps if app.name == name), None)
+
+    @property
+    def app_names(self) -> tuple[str, ...]:
+        return tuple(app.name for app in self.apps)
+
+    @property
+    def static_checks(self) -> tuple[str, ...]:
+        """Every static check name any app runs, in first-seen order."""
+        return tuple(dict.fromkeys(name for app in self.apps for name, _ in app.static))
+
+    def runner_view(self) -> dict[str, Any]:
+        """What the run container needs, as JSON for context.json (the runner reads no YAML)."""
+        return asdict(self)
+
+
+# ── parsing ──────────────────────────────────────────────────────────────────
+
+
+class _Reader:
+    """Typed access to one mapping of the YAML, collecting problems instead of raising."""
+
+    def __init__(self, data: Any, path: str, problems: list[str]) -> None:
+        self.path = path
+        self.problems = problems
+        if data is None:
+            data = {}
+        if not isinstance(data, dict):
+            self._problem("", f"must be a mapping, is {type(data).__name__}")
+            data = {}
+        self.data: dict[str, Any] = data
+        self.seen: set[str] = set()
+
+    def _where(self, key: str) -> str:
+        return f"{self.path}.{key}" if self.path and key else self.path or key
+
+    def _problem(self, key: str, message: str) -> None:
+        self.problems.append(f"{self._where(key) or '(top level)'}: {message}")
+
+    def has(self, key: str) -> bool:
+        return key in self.data
+
+    def raw(self, key: str) -> Any:
+        self.seen.add(key)
+        return self.data.get(key)
+
+    def str_(self, key: str, default: str = "", *, required: bool = False, choices: tuple[str, ...] = ()) -> str:
+        value = self.raw(key)
+        if value is None:
+            if required:
+                self._problem(key, "is required")
+            return default
+        if not isinstance(value, str):
+            self._problem(key, f"must be a string, is {type(value).__name__}")
+            return default
+        if choices and value not in choices:
+            self._problem(key, f"must be one of {', '.join(choices)}, is {value!r}")
+            return default
+        return value
+
+    def int_(self, key: str, default: int, *, minimum: int = 0) -> int:
+        value = self.raw(key)
+        if value is None:
+            return default
+        if isinstance(value, bool) or not isinstance(value, int):
+            self._problem(key, f"must be an integer, is {value!r}")
+            return default
+        if value < minimum:
+            self._problem(key, f"must be at least {minimum}, is {value}")
+            return default
+        return value
+
+    def bool_(self, key: str, default: bool) -> bool:
+        value = self.raw(key)
+        if value is None:
+            return default
+        if not isinstance(value, bool):
+            self._problem(key, f"must be true or false, is {value!r}")
+            return default
+        return value
+
+    def list_(self, key: str, default: tuple[str, ...] = (), *, choices: tuple[str, ...] = ()) -> tuple[str, ...]:
+        value = self.raw(key)
+        if value is None:
+            return default
+        if not isinstance(value, list) or not all(isinstance(item, str) for item in value):
+            self._problem(key, "must be a list of strings")
+            return default
+        bad = [item for item in value if choices and item not in choices]
+        if bad:
+            self._problem(key, f"unknown {', '.join(map(repr, bad))}; allowed: {', '.join(choices)}")
+            return tuple(item for item in value if item not in bad)
+        return tuple(value)
+
+    def pairs(self, key: str) -> tuple[tuple[str, str], ...]:
+        """A mapping of strings, order kept."""
+        value = self.raw(key)
+        if value is None:
+            return ()
+        if not isinstance(value, dict) or not all(isinstance(k, str) and isinstance(v, str) for k, v in value.items()):
+            self._problem(key, "must be a mapping of strings to strings")
+            return ()
+        return tuple(value.items())
+
+    def env(self, key: str) -> dict[str, str]:
+        value = self.raw(key)
+        if value is None:
+            return {}
+        if not isinstance(value, dict) or not all(isinstance(k, str) and isinstance(v, (str, int)) for k, v in value.items()):
+            self._problem(key, "must be a mapping of names to strings")
+            return {}
+        return {k: str(v) for k, v in value.items()}
+
+    def sub(self, key: str) -> _Reader:
+        return _Reader(self.raw(key), self._where(key), self.problems)
+
+    def done(self) -> None:
+        for key in sorted(set(self.data) - self.seen):
+            self._problem(key, "unknown key")
+
+
+def _test_spec(reader: _Reader) -> TestSpec:
+    spec = TestSpec(
+        runner=reader.str_("runner", "vitest", required=True, choices=TEST_RUNNERS),
+        command=reader.str_("command", required=True),
+        args=reader.list_("args"),
+        env=reader.env("env"),
+        coverage=reader.bool_("coverage", False),
+        before=reader.str_("before"),
+    )
+    reader.done()
+    return spec
+
+
+def _app_spec(name: str, reader: _Reader) -> AppSpec:
+    if not _NAME.match(name):
+        reader._problem("", "app names are lower-case letters, digits and dashes")
+    tests = _test_spec(reader.sub("tests")) if reader.has("tests") else None
+    suite = reader.sub("suite_wide")
+    defaults = AppSpec(name=name, dir="")
+    spec = AppSpec(
+        name=name,
+        dir=reader.str_("dir", f"apps/{name}").rstrip("/"),
+        static=reader.pairs("static"),
+        format=reader.list_("format"),
+        lint=reader.list_("lint", defaults.lint),
+        autofix_extra=reader.list_("autofix_extra"),
+        install=reader.bool_("install", True),
+        tests=tests,
+        suite_wide_paths=suite.list_("paths"),
+        suite_wide_names=suite.list_("names", defaults.suite_wide_names),
+    )
+    suite.done()
+    reader.done()
+    return spec
+
+
+def parse(data: Any, source: str = "project.yaml") -> ProjectSpec:
+    """A ProjectSpec from the loaded YAML, or ConfigError with every problem found."""
+    problems: list[str] = []
+    top = _Reader(data, "", problems)
+
+    schema = top.int_("schema", SCHEMA, minimum=1)
+    if schema > SCHEMA:
+        problems.append(f"schema: version {schema} is newer than this core understands ({SCHEMA}); deploy the core first")
+
+    branches = top.sub("branches")
+    integration = branches.str_("integration", "develop")
+    protected = branches.list_("protected", ("develop", "main"))
+    branches.done()
+
+    contract = top.str_("contract", "acceptance-criteria", choices=CONTRACTS)
+    ticket_types = top.list_("ticket_types", ("impl", "fix"), choices=TICKET_TYPES)
+    if "journey" in ticket_types and contract != "req-ids":
+        problems.append("ticket_types: `journey` needs contract `req-ids` (a journey proves scenarios by REQ-ID)")
+    if not ticket_types:
+        problems.append("ticket_types: at least one type")
+
+    merge = top.sub("merge")
+    sub_pr_merge = merge.str_("sub_pr", "auto-merge", choices=SUB_PR_MERGES)
+    merge.done()
+
+    gate_reader = top.sub("gate")
+    services = gate_reader.sub("services")
+    gate = GateSpec(
+        checks=gate_reader.list_("checks", GateSpec.checks, choices=GATE_CHECKS),
+        rounds=gate_reader.int_("rounds", GateSpec.rounds, minimum=1),
+        timeout_sec=gate_reader.int_("timeout_sec", GateSpec.timeout_sec, minimum=60),
+        test_timeout_factor=gate_reader.int_("test_timeout_factor", GateSpec.test_timeout_factor, minimum=1),
+        services_compose=services.str_("compose"),
+        services_up=services.list_("up"),
+        env=gate_reader.env("env"),
+        trusted_paths=gate_reader.list_("trusted_paths", GateSpec.trusted_paths),
+        diff_coverage_script=gate_reader.str_("diff_coverage_script"),
+        specs_coverage_script=gate_reader.str_("specs_coverage_script"),
+    )
+    services.done()
+    gate_reader.done()
+    if "diff-coverage" in gate.checks and not gate.diff_coverage_script:
+        problems.append("gate.diff_coverage_script: required by gate check `diff-coverage`")
+    if "specs-coverage" in gate.checks and not gate.specs_coverage_script:
+        problems.append("gate.specs_coverage_script: required by gate check `specs-coverage`")
+
+    lint = top.sub("lint")
+    warnings_fail = lint.bool_("warnings_fail", False)
+    lint.done()
+
+    apps_raw = top.raw("apps")
+    apps: list[AppSpec] = []
+    if not isinstance(apps_raw, dict) or not apps_raw:
+        problems.append("apps: at least one app (a mapping of name → settings)")
+    else:
+        for name, settings in apps_raw.items():
+            apps.append(_app_spec(str(name), _Reader(settings, f"apps.{name}", problems)))
+
+    script_checks = top.pairs("script_checks")
+
+    ci_reader = top.sub("ci")
+    ci = CiSpec(
+        check_apps=ci_reader.pairs("check_apps"),
+        check_scripts=ci_reader.pairs("check_scripts"),
+        test_step=ci_reader.str_("test_step", CiSpec.test_step),
+        ci_only=ci_reader.str_("ci_only", CiSpec.ci_only),
+    )
+    ci_reader.done()
+    for pattern_key, pattern in (("ci.test_step", ci.test_step), ("ci.ci_only", ci.ci_only)):
+        try:
+            re.compile(pattern)
+        except re.error as error:
+            problems.append(f"{pattern_key}: not a regular expression ({error})")
+
+    journeys_reader = top.sub("journeys")
+    journeys = JourneySpec(app=journeys_reader.str_("app"), glob=journeys_reader.str_("glob"))
+    journeys_reader.done()
+    if "journey" in ticket_types and not (journeys.app and journeys.glob):
+        problems.append("journeys: `app` and `glob` are required for ticket type `journey`")
+
+    live_reader = top.sub("live")
+    live = LiveSpec(skill=live_reader.str_("skill"), ui_paths=live_reader.list_("ui_paths"))
+    live_reader.done()
+
+    models_reader = top.sub("models")
+    models = Models(
+        implementer=models_reader.str_("implementer", required=True),
+        reviewer=models_reader.str_("reviewer", required=True),
+        resolver=models_reader.str_("resolver", required=True),
+        fixer=models_reader.str_("fixer", required=True),
+        claude=models_reader.str_("claude", "opus"),
+    )
+    models_reader.done()
+
+    limits_reader = top.sub("limits")
+    base = Limits()
+    limits = Limits(
+        review_rounds=limits_reader.int_("review_rounds", base.review_rounds),
+        resolver_attempts=limits_reader.int_("resolver_attempts", base.resolver_attempts),
+        restarts=limits_reader.int_("restarts", base.restarts),
+        pr_fix_rounds=limits_reader.int_("pr_fix_rounds", base.pr_fix_rounds, minimum=1),
+        pr_fix_local_rounds=limits_reader.int_("pr_fix_local_rounds", base.pr_fix_local_rounds),
+        infra_retries=limits_reader.int_("infra_retries", base.infra_retries),
+        agent_timeout_sec=limits_reader.int_("agent_timeout_sec", base.agent_timeout_sec, minimum=60),
+    )
+    limits_reader.done()
+
+    run_reader = top.sub("run")
+    run_raw_cpus = run_reader.raw("cpus")
+    run = RunSpec(
+        memory=run_reader.str_("memory", RunSpec.memory),
+        cpus=str(run_raw_cpus) if isinstance(run_raw_cpus, (int, float, str)) and not isinstance(run_raw_cpus, bool) else RunSpec.cpus,
+        pids=run_reader.int_("pids", RunSpec.pids, minimum=64),
+    )
+    run_reader.done()
+
+    image_reader = top.sub("image")
+    image = ImageSpec(
+        inputs=image_reader.list_("inputs", ImageSpec.inputs),
+        build_args=image_reader.list_("build_args"),
+    )
+    image_reader.done()
+
+    contract_doc = top.str_("contract_doc")
+    top.done()
+
+    names = [app.name for app in apps]
+    for app in apps:
+        if app.tests is not None and app.tests.coverage and "diff-coverage" not in gate.checks:
+            problems.append(f"apps.{app.name}.tests.coverage: set, but gate check `diff-coverage` is off")
+    if journeys.app and journeys.app not in names:
+        problems.append(f"journeys.app: {journeys.app!r} is not an app")
+    for needle, app_name in ci.check_apps:
+        if app_name not in names:
+            problems.append(f"ci.check_apps.{needle}: {app_name!r} is not an app")
+    known_scripts = {name for name, _ in script_checks} | {"specs-coverage"}
+    for needle, script in ci.check_scripts:
+        if script not in known_scripts:
+            problems.append(f"ci.check_scripts.{needle}: {script!r} is neither a script check nor specs-coverage")
+
+    if problems:
+        raise ConfigError(source, problems)
+    return ProjectSpec(
+        apps=tuple(apps),
+        models=models,
+        schema=schema,
+        integration=integration,
+        protected=protected,
+        contract=contract,
+        contract_doc=contract_doc,
+        ticket_types=ticket_types,
+        sub_pr_merge=sub_pr_merge,
+        gate=gate,
+        lint_warnings_fail=warnings_fail,
+        script_checks=script_checks,
+        ci=ci,
+        journeys=journeys,
+        live=live,
+        limits=limits,
+        run=run,
+        image=image,
+    )
+
+
+def loads(text: str, source: str = "project.yaml") -> ProjectSpec:
+    try:
+        data = yaml.safe_load(text)
+    except yaml.YAMLError as error:
+        raise ConfigError(source, [f"not valid YAML: {error}"]) from error
+    return parse(data, source)
+
+
+def load(path: Path) -> ProjectSpec:
+    return loads(path.read_text(encoding="utf-8"), str(path))
+
+
+def load_slots(prompts_dir: Path) -> dict[str, str]:
+    """The project's prompt slot texts (`.ticketloop/prompts/<slot>.md`); a missing slot is empty."""
+    slots = {}
+    for slot in PROMPT_SLOTS:
+        path = prompts_dir / f"{slot}.md"
+        slots[slot] = path.read_text(encoding="utf-8").strip() if path.is_file() else ""
+    return slots
+
+
+def unknown_slots(prompts_dir: Path) -> list[str]:
+    """Files under prompts/ that name no slot: most likely a typo."""
+    if not prompts_dir.is_dir():
+        return []
+    return sorted(path.name for path in prompts_dir.glob("*.md") if path.stem not in PROMPT_SLOTS)

@@ -1,4 +1,4 @@
-"""Entry point: python3 -m ticketloop {bootstrap,build-image,tick,job,status}."""
+"""Entry point: python3 -m ticketloop {bootstrap,build-image,tick,job,status,validate}."""
 
 from __future__ import annotations
 
@@ -8,58 +8,92 @@ import sys
 import time
 import traceback
 import uuid
+from pathlib import Path
 
 from ticketloop import config as config_module
-from ticketloop import coordination, deploy, flows, jobs, sandbox, snapshot, timeline
+from ticketloop import deploy, flows, jobs, pool, project, projects, sandbox, snapshot, timeline
 from ticketloop.github import GitHub
 from ticketloop.model import NEEDS_HUMAN, Action
 from ticketloop.shell import log
 from ticketloop.tick import tick
 
 
-def _bootstrap(cfg: config_module.Config) -> int:
-    created = GitHub(cfg.repo).ensure_labels()
-    for directory in (cfg.logs_dir, cfg.state_dir, cfg.runs_dir):
+def _bootstrap(core: config_module.CoreConfig) -> int:
+    for directory in (core.logs_dir, core.state_dir, core.registry_dir):
         directory.mkdir(parents=True, exist_ok=True)
-    print(f"labels created: {', '.join(created) or 'none (all present)'}")
-    problems = sandbox.isolation_problems(cfg)
+    configs, problems = projects.load_all(core)
+    failed = bool(problems)
     for problem in problems:
-        print(f"ISOLATION: {problem}", file=sys.stderr)
-    print("run containers: " + ("FAILED" if problems else f"ok ({cfg.run_runtime}, {cfg.run_network}, {cfg.run_image})"))
-    return 1 if problems else 0
-
-
-def _status(cfg: config_module.Config) -> int:
-    snap = snapshot.build(GitHub(cfg.repo), cfg, jobs.live_jobs())
-    pool_dir = coordination.directory()
-    pool = coordination.read_pool(pool_dir, jobs.PROJECT, now=time.time(), live_units=jobs.live_jobs)
-    _, projects = coordination.read_settings(pool_dir, jobs.PROJECT)
-    print(
-        f"live jobs ({len(snap.live_jobs)} + {pool.other_live} of other projects / {pool.slots} slots"
-        f" shared by {', '.join(projects)}): {', '.join(sorted(snap.live_jobs)) or '-'}"
-    )
-    for rival in pool.rivals:
-        print(f"waiting in {rival.project}: {rival.count} in-flight job(s) since {time.strftime('%H:%M', time.localtime(rival.since))}")
-    containers = sandbox.live_containers()
-    print(f"run containers: {', '.join(sorted(containers)) or '-'}{'' if cfg.prewarm else ' (prewarm off)'}")
-    for ticket in snap.tickets:
-        blockers = f" blocked by {list(ticket.open_blockers)}" if ticket.open_blockers else ""
-        error = f" CONTRACT: {ticket.contract_error}" if ticket.contract_error else ""
-        print(f"ticket #{ticket.number} {sorted(ticket.issue.labels)} → {ticket.epic_branch or cfg.develop}{blockers}{error}")
-    for pr in snap.pull_requests:
-        print(f"pr #{pr.number} {pr.head} → {pr.base} mergeable={pr.mergeable_state} review={pr.review_state} {pr.marker}")
-    for epic in snap.epics:
+        print(f"PROJECT {problem.name}: {problem.reason}", file=sys.stderr)
+    for cfg in configs:
+        for directory in (cfg.logs_dir, cfg.state_dir, cfg.runs_dir):
+            directory.mkdir(parents=True, exist_ok=True)
+        created = GitHub(cfg.repo, cfg.token).ensure_labels()
+        print(f"{cfg.project}: labels created: {', '.join(created) or 'none (all present)'}")
+        isolation = sandbox.isolation_problems(cfg)
+        for line in isolation:
+            print(f"{cfg.project}: ISOLATION: {line}", file=sys.stderr)
         print(
-            f"epic #{epic.number} {epic.branch} subs {epic.total_sub_issues - epic.open_sub_issues}/{epic.total_sub_issues}"
-            f" pr={epic.pr.number if epic.pr else '-'} checks={epic.checks} {epic.marker}"
+            f"{cfg.project}: run containers " + ("FAILED" if isolation else f"ok ({cfg.run_runtime}, {cfg.run_network}, {cfg.run_image})")
         )
+        failed = failed or bool(isolation)
+    return 1 if failed else 0
+
+
+def _status(core: config_module.CoreConfig) -> int:
+    configs, problems = projects.load_all(core)
+    live = {cfg.project: jobs.live_jobs(cfg.project) for cfg in configs}
+    print(f"slots: {sum(len(v) for v in live.values())} of {core.slots} in use")
+    paused = pool.paused_models(core.state_dir, time.time())
+    if paused:
+        print(f"paused models: {', '.join(sorted(paused))}")
+    for problem in problems:
+        print(f"project {problem.name}: PAUSED ({problem.reason})")
+    for cfg in configs:
+        snap = snapshot.build(GitHub(cfg.repo, cfg.token), cfg, live[cfg.project])
+        containers = sandbox.live_containers(cfg)
+        print(
+            f"\n== {cfg.project} ({cfg.repo}) live jobs: {', '.join(sorted(snap.live_jobs)) or '-'}; containers: {', '.join(sorted(containers)) or '-'}"
+        )
+        for ticket in snap.tickets:
+            blockers = f" blocked by {list(ticket.open_blockers)}" if ticket.open_blockers else ""
+            error = f" CONTRACT: {ticket.contract_error}" if ticket.contract_error else ""
+            print(f"ticket #{ticket.number} {sorted(ticket.issue.labels)} → {ticket.epic_branch or cfg.develop}{blockers}{error}")
+        for pr in snap.pull_requests:
+            print(f"pr #{pr.number} {pr.head} → {pr.base} mergeable={pr.mergeable_state} review={pr.review_state} {pr.marker}")
+        for epic in snap.epics:
+            print(
+                f"epic #{epic.number} {epic.branch} subs {epic.total_sub_issues - epic.open_sub_issues}/{epic.total_sub_issues}"
+                f" pr={epic.pr.number if epic.pr else '-'} checks={epic.checks} {epic.marker}"
+            )
     return 0
 
 
-def _job(cfg: config_module.Config, kind: str, target: int, extra: dict) -> int:
+def _validate(path: Path) -> int:
+    """Check a project's configuration against the schema this core understands."""
+    file = path / ".ticketloop" / "project.yaml" if path.is_dir() else path
+    try:
+        spec = project.load(file)
+    except FileNotFoundError:
+        print(f"{file}: not found", file=sys.stderr)
+        return 1
+    except project.ConfigError as error:
+        print(error, file=sys.stderr)
+        return 1
+    stray = project.unknown_slots(file.parent / "prompts")
+    for name in stray:
+        print(f"warning: prompts/{name} names no prompt slot ({', '.join(project.PROMPT_SLOTS)})", file=sys.stderr)
+    print(f"{file}: ok (schema {spec.schema}, contract {spec.contract}, apps {', '.join(spec.app_names)})")
+    return 0
+
+
+def _job(core: config_module.CoreConfig, name: str, kind: str, target: int, extra: dict) -> int:
+    cfg = projects.load_one(core, name, fetch=False)
     run_id = f"{time.strftime('%Y%m%d-%H%M%S')}-{uuid.uuid4().hex[:6]}"
-    ctx = flows.Context(config=cfg, github=GitHub(cfg.repo), run_id=run_id, deadline=time.monotonic() + jobs.runtime_max_sec(kind, cfg))
-    log(f"job {kind} #{target} run {run_id}")
+    ctx = flows.Context(
+        config=cfg, github=GitHub(cfg.repo, cfg.token), run_id=run_id, deadline=time.monotonic() + jobs.runtime_max_sec(kind, cfg)
+    )
+    log(f"{name}: job {kind} #{target} run {run_id}")
     handlers = {
         "implement": lambda: flows.implement(ctx, target),
         "review": lambda: flows.review(ctx, target),
@@ -98,36 +132,54 @@ def _job(cfg: config_module.Config, kind: str, target: int, extra: dict) -> int:
             runs=ctx.runs,
         )
         timeline.record(ctx.github, kind=kind, target=target, item=item)
-        jobs.follow_up(Action(kind, target).job_id)
+        jobs.follow_up(name, Action(kind, target).job_id)
     return 0
+
+
+def _build_image(core: config_module.CoreConfig, args: argparse.Namespace) -> int:
+    configs, problems = projects.load_all(core, fetch=not args.deploy_core)
+    for problem in problems:
+        log(f"project {problem.name} skipped: {problem.reason}")
+    if not args.deploy_core:
+        return deploy.build_now(core, configs)
+    wanted = dict(item.split("=", 1) for item in args.deploy_project)
+    plan = deploy.Plan(core=args.deploy_core, base=args.with_base, projects=wanted)
+    return deploy.build_staged(core, configs, plan)
 
 
 def main(argv: list[str] | None = None) -> None:
     parser = argparse.ArgumentParser(prog="ticketloop")
     commands = parser.add_subparsers(dest="command", required=True)
-    commands.add_parser("bootstrap", help="create labels and directories, check the run-container setup (idempotent)")
-    build_parser = commands.add_parser(
-        "build-image", help="build the run image from origin/develop now (ticks deploy develop by themselves)"
+    commands.add_parser("bootstrap", help="create labels and directories, check every project's run-container setup (idempotent)")
+    build_parser = commands.add_parser("build-image", help="build the base image and every project image now (ticks deploy by themselves)")
+    build_parser.add_argument("--deploy-core", metavar="SHA", help="build for this core commit under the staged tag (the deploy unit)")
+    build_parser.add_argument("--with-base", action="store_true", help="with --deploy-core: rebuild the base image too")
+    build_parser.add_argument(
+        "--deploy-project", action="append", default=[], metavar="NAME=SHA", help="with --deploy-core: a project image to build"
     )
-    build_parser.add_argument("--deploy", metavar="SHA", help="build SHA under the staged tag (what the veridu-deploy unit runs)")
-    tick_parser = commands.add_parser("tick", help="one supervisor tick")
+    tick_parser = commands.add_parser("tick", help="one supervisor tick over every project")
     tick_parser.add_argument("--dry-run", action="store_true", help="decide and print, change nothing")
-    tick_parser.add_argument("--finished", help="job id whose end started this tick (set by the job itself)")
-    commands.add_parser("status", help="print the snapshot the next tick would decide on")
+    tick_parser.add_argument("--finished", help="<project>:<job id> whose end started this tick (set by the job itself)")
+    commands.add_parser("status", help="print the snapshots the next tick would decide on")
+    validate_parser = commands.add_parser("validate", help="check a project's .ticketloop/project.yaml")
+    validate_parser.add_argument("path", nargs="?", type=Path, default=Path("."), help="project directory or project.yaml (default: .)")
     job_parser = commands.add_parser("job", help="run one job in the foreground (normally via systemd-run)")
+    job_parser.add_argument("--project", required=True)
     job_parser.add_argument("kind")
     job_parser.add_argument("target", type=int)
     job_parser.add_argument("--extra", default="{}")
     args = parser.parse_args(argv)
 
-    cfg = config_module.load()
+    if args.command == "validate":
+        sys.exit(_validate(args.path))
+    core = config_module.load_core()
     if args.command == "bootstrap":
-        sys.exit(_bootstrap(cfg))
+        sys.exit(_bootstrap(core))
     if args.command == "build-image":
-        sys.exit(deploy.build_staged(cfg, args.deploy) if args.deploy else deploy.build_image(cfg, cfg.run_image))
+        sys.exit(_build_image(core, args))
     if args.command == "status":
-        sys.exit(_status(cfg))
+        sys.exit(_status(core))
     if args.command == "tick":
-        tick(cfg, dry_run=args.dry_run, finished=args.finished)
+        tick(core, dry_run=args.dry_run, finished=args.finished)
         sys.exit(0)
-    sys.exit(_job(cfg, args.kind, args.target, json.loads(args.extra)))
+    sys.exit(_job(core, args.project, args.kind, args.target, json.loads(args.extra)))

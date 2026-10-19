@@ -1,0 +1,160 @@
+from __future__ import annotations
+
+import tempfile
+import textwrap
+import unittest
+from pathlib import Path
+
+from ticketloop import project, registry
+from ticketloop.project import ConfigError
+
+MINIMAL = """
+apps:
+  backend:
+    static:
+      eslint: pnpm exec eslint .
+models:
+  implementer: m-impl
+  reviewer: m-review
+  resolver: m-resolve
+  fixer: m-fix
+"""
+
+
+def problems(text: str) -> list[str]:
+    try:
+        project.loads(textwrap.dedent(text))
+    except ConfigError as error:
+        return error.problems
+    return []
+
+
+class Parse(unittest.TestCase):
+    def test_a_minimal_file_gets_the_defaults(self):
+        spec = project.loads(MINIMAL)
+        self.assertEqual(spec.integration, "develop")
+        self.assertEqual(spec.contract, "acceptance-criteria")
+        self.assertEqual(spec.ticket_types, ("impl", "fix"))
+        self.assertEqual(spec.sub_pr_merge, "auto-merge")
+        self.assertEqual(spec.gate.checks, ("static", "related-tests"))
+        self.assertEqual(spec.apps[0].dir, "apps/backend")
+        self.assertEqual(spec.apps[0].static, (("eslint", "pnpm exec eslint ."),))
+        self.assertEqual(spec.models.claude, "opus")
+
+    def test_static_checks_keep_their_order(self):
+        spec = project.loads(
+            MINIMAL.replace(
+                "      eslint: pnpm exec eslint .",
+                "      typecheck: pnpm typecheck\n      eslint: pnpm exec eslint .\n      knip: pnpm knip",
+            )
+        )
+        self.assertEqual([name for name, _ in spec.apps[0].static], ["typecheck", "eslint", "knip"])
+
+    def test_an_unknown_key_is_an_error_not_a_silent_default(self):
+        self.assertIn("gate.round: unknown key", problems(MINIMAL + "gate:\n  round: 3\n"))
+
+    def test_every_problem_is_reported_at_once(self):
+        found = problems("contract: specs\nticket_types: [impl, chore]\n")
+        self.assertTrue(any(p.startswith("contract:") for p in found))
+        self.assertTrue(any(p.startswith("ticket_types:") for p in found))
+        self.assertTrue(any(p.startswith("apps:") for p in found))
+        self.assertTrue(any(p.startswith("models.implementer:") for p in found))
+
+    def test_journey_tickets_need_req_ids_and_a_journey_app(self):
+        found = problems(MINIMAL + "ticket_types: [impl, journey]\n")
+        self.assertTrue(any("journey` needs contract `req-ids`" in p for p in found))
+        self.assertTrue(any(p.startswith("journeys:") for p in found))
+
+    def test_coverage_checks_need_their_script(self):
+        found = problems(MINIMAL + "gate:\n  checks: [static, diff-coverage, specs-coverage]\n")
+        self.assertIn("gate.diff_coverage_script: required by gate check `diff-coverage`", found)
+        self.assertIn("gate.specs_coverage_script: required by gate check `specs-coverage`", found)
+
+    def test_ci_mappings_must_name_known_apps_and_scripts(self):
+        found = problems(MINIMAL + "ci:\n  check_apps: {cms: payload}\n  check_scripts: {legal: legal-documents}\n")
+        self.assertIn("ci.check_apps.cms: 'payload' is not an app", found)
+        self.assertIn("ci.check_scripts.legal: 'legal-documents' is neither a script check nor specs-coverage", found)
+
+    def test_a_newer_schema_asks_for_the_core_first(self):
+        found = problems(MINIMAL + "schema: 2\n")
+        self.assertTrue(any("newer than this core" in p for p in found))
+
+    def test_broken_yaml_is_a_config_error(self):
+        self.assertTrue(problems("apps: [unclosed")[0].startswith("not valid YAML"))
+
+    def test_bad_regular_expressions_are_caught(self):
+        self.assertTrue(any(p.startswith("ci.ci_only:") for p in problems(MINIMAL + "ci:\n  ci_only: '(unclosed'\n")))
+
+    def test_the_runner_view_is_plain_json(self):
+        import json
+
+        json.dumps(project.loads(MINIMAL).runner_view())
+
+
+class Examples(unittest.TestCase):
+    """Every example configuration loads; together they use every strategy value."""
+
+    EXAMPLES = Path(__file__).resolve().parents[2] / "examples"
+
+    def specs(self) -> list[project.ProjectSpec]:
+        return [project.load(path) for path in sorted(self.EXAMPLES.glob("*/.ticketloop/project.yaml"))]
+
+    def test_examples_load(self):
+        self.assertGreaterEqual(len(self.specs()), 2)
+
+    def test_examples_cover_every_strategy_value(self):
+        specs = self.specs()
+        self.assertEqual({spec.contract for spec in specs}, set(project.CONTRACTS))
+        self.assertEqual({spec.sub_pr_merge for spec in specs}, set(project.SUB_PR_MERGES))
+        self.assertEqual({t for spec in specs for t in spec.ticket_types}, set(project.TICKET_TYPES))
+        self.assertEqual({c for spec in specs for c in spec.gate.checks}, set(project.GATE_CHECKS))
+        self.assertEqual({spec.lint_warnings_fail for spec in specs}, {True, False})
+        self.assertEqual({app.tests.runner for spec in specs for app in spec.apps if app.tests}, set(project.TEST_RUNNERS))
+
+    def test_example_prompt_files_name_known_slots(self):
+        for prompts in self.EXAMPLES.glob("*/.ticketloop/prompts"):
+            self.assertEqual(project.unknown_slots(prompts), [], prompts)
+
+
+class Registry(unittest.TestCase):
+    def write(self, directory: Path, name: str, text: str) -> Path:
+        path = directory / f"{name}.yaml"
+        path.write_text(textwrap.dedent(text))
+        return path
+
+    def test_loads_every_entry_and_reports_broken_ones(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            directory = Path(tmp)
+            self.write(
+                directory,
+                "shop",
+                """
+                name: shop
+                repo: example-org/shop
+                token_file: /opt/ticketloop/secrets/shop.token
+                git_identity: {name: shop-bot, email: shop-bot@users.noreply.github.com}
+                """,
+            )
+            self.write(directory, "broken", "name: other\nrepo: nope\n")
+            entries, errors = registry.load(directory)
+        self.assertEqual([entry.name for entry in entries], ["shop"])
+        self.assertEqual(entries[0].branch, "develop")
+        self.assertEqual(entries[0].evidence_repo, "")
+        self.assertEqual(len(errors), 1)
+        joined = "\n".join(errors[0].problems)
+        self.assertIn("repo: must be owner/name", joined)
+        self.assertIn("token_file: is required", joined)
+
+    def test_the_name_must_match_the_file(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = self.write(
+                Path(tmp),
+                "shop",
+                "name: store\nrepo: o/r\ntoken_file: /t\ngit_identity: {name: n, email: e}\n",
+            )
+            with self.assertRaises(ConfigError):
+                registry.load_entry(path)
+
+
+if __name__ == "__main__":
+    unittest.main()

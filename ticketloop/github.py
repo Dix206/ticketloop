@@ -1,4 +1,4 @@
-"""Thin wrapper over the `gh` CLI. Every call goes through the bot's token (`gh auth`)."""
+"""Thin wrapper over the `gh` CLI. Every call carries the project's bot token (`GH_TOKEN`)."""
 
 from __future__ import annotations
 
@@ -42,8 +42,14 @@ def _items(data: Any, key: str) -> list[dict[str, Any]]:
 
 
 class GitHub:
-    def __init__(self, repo: str) -> None:
+    def __init__(self, repo: str, token: str = "") -> None:
         self.repo = repo
+        # One process serves several projects: the token goes with every call, never into os.environ.
+        self.token = token
+
+    def _run(self, cmd: list[str], **kwargs: Any) -> Any:
+        env = {"GH_TOKEN": self.token} if self.token else None
+        return run(cmd, env=env, **kwargs)
 
     # ── transport ────────────────────────────────────────────────────────────
 
@@ -53,7 +59,7 @@ class GitHub:
             cmd.append("--paginate")
         if body is not None:
             cmd += ["--input", "-"]
-        result = run(cmd, input_text=json.dumps(body) if body is not None else None)
+        result = self._run(cmd, input_text=json.dumps(body) if body is not None else None)
         return _decode_pages(result.stdout) if result.stdout.strip() else None
 
     def api_or_none(self, path: str) -> Any:
@@ -180,7 +186,11 @@ class GitHub:
         cmd = ["gh", "pr", "merge", str(number), f"--{method}", "--repo", self.repo]
         if auto:
             cmd.append("--auto")
-        run(cmd)
+        self._run(cmd)
+
+    def merge_head(self, number: int, *, sha: str, method: str) -> None:
+        """Merge the PR only if its head is still `sha` (the commit the verdict belongs to)."""
+        self.api(f"repos/{{repo}}/pulls/{number}/merge", method="PUT", body={"merge_method": method, "sha": sha})
 
     def close_pull_request(self, number: int, comment: str) -> None:
         self.comment(number, comment)
@@ -255,13 +265,13 @@ class GitHub:
 
     def failed_log(self, run_id: str, job_id: str) -> str:
         """`gh run view --log-failed` of one job: "<job>\t<step>\t<line>" for every failed step."""
-        result = run(["gh", "run", "view", run_id, "--job", job_id, "--log-failed", "--repo", self.repo], check=False)
+        result = self._run(["gh", "run", "view", run_id, "--job", job_id, "--log-failed", "--repo", self.repo], check=False)
         return result.stdout or result.stderr
 
     def download_test_reports(self, run_id: str, directory: Path) -> None:
         """The run's *-test-report artifacts (JSON test results). A run without them is fine."""
         directory.mkdir(parents=True, exist_ok=True)
-        run(
+        self._run(
             ["gh", "run", "download", run_id, "--repo", self.repo, "--dir", str(directory), "--pattern", "*-test-report"],
             check=False,
         )

@@ -18,7 +18,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from ticketloop import contract, decide, evidence, jobs, mirror, sandbox, snapshot, timeline, workspace
+from ticketloop import contract, decide, evidence, jobs, mirror, pool, sandbox, snapshot, timeline, workspace
 from ticketloop.config import Config
 from ticketloop.github import GitHub
 from ticketloop.model import (
@@ -190,7 +190,7 @@ def run_step(
         ),
         encoding="utf-8",
     )
-    mirror.show(config, box.job_id, log_path, jobs.live_jobs(), step=step)
+    mirror.show(config, box.job_id, log_path, jobs.live_jobs(config.project), step=step)
     inherited = box.name in ctx.used
     ctx.used.add(box.name)
     started = time.monotonic()
@@ -287,7 +287,7 @@ def implement(ctx: Context, number: int) -> None:
     github.add_labels(number, RUNNING)
     github.comment(
         number,
-        f"🤖 Run `{ctx.run_id}` gestartet: Unit `veridu-job-{job_id}`, Container `{sandbox.container_name(job_id)}`, "
+        f"🤖 Run `{ctx.run_id}` gestartet: Unit `{jobs.unit_prefix(config.project)}{job_id}`, Container `{sandbox.container_name(config, job_id)}`, "
         f"Branch `{branch}` (Basis `{base}`), Log `{log_path}`.",
     )
 
@@ -419,6 +419,9 @@ def _pause_for_rate_limit(ctx: Context, number: int, *, outcome: Outcome, log_pa
     """Model quota exhausted: not the ticket's fault. Back to the queue, pulled again after a pause."""
     github = ctx.github
     retry_after = int(time.time()) + ctx.config.rate_limit_pause_sec
+    if ctx.config.core_state_dir is not None:
+        # The quota is the model's, not the ticket's: no project starts a job that needs it meanwhile.
+        pool.pause(ctx.config.core_state_dir, pool.models_of("implement", ctx.config), seconds=ctx.config.rate_limit_pause_sec)
     github.update_marker(number, retry_after=retry_after)
     github.remove_label(number, RUNNING)
     github.add_labels(number, READY)

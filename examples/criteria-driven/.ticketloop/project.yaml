@@ -1,0 +1,74 @@
+# A project whose tickets list acceptance criteria, on a GitHub plan without rulesets (the
+# supervisor merges sub-PRs itself), with static checks and related tests only.
+schema: 1
+
+branches:
+  integration: develop
+  protected: [develop, main, "release/*"]
+
+contract: acceptance-criteria
+contract_doc: .agents/skills/to-tickets/TICKET_CONTRACT.md
+ticket_types: [impl, fix]
+
+merge:
+  sub_pr: supervisor
+
+gate:
+  checks: [static, related-tests]
+  services:
+    compose: docker-compose.local.yml
+    up: [backend_db_test]
+
+lint:
+  warnings_fail: false
+
+apps:
+  backend:
+    static:
+      eslint: pnpm exec eslint "{src,test}/**/*.ts"
+      typecheck: pnpm typecheck
+      knip: pnpm run knip
+      depcruise: pnpm run depcruise
+    format: ["src/*.ts", "test/*.ts"]
+    lint: ["src/*.ts", "test/*.ts"]
+    # The API contract the web app builds against: regenerated, not judged.
+    autofix_extra: ["pnpm run openapi:export"]
+    tests:
+      runner: jest
+      command: node ./node_modules/jest/bin/jest.js
+    suite_wide:
+      paths: [src/test/, test/jest.setup.ts, test/jest.auth.setup.ts, test/mock_objects/]
+      names: [package.json, pnpm-lock.yaml, jest.config.js, babel.config.js]
+  web-app:
+    static:
+      eslint: pnpm exec eslint .
+      typecheck: pnpm typecheck
+      knip: pnpm run knip
+      depcruise: pnpm run depcruise
+    format: ["src/*.ts", "src/*.tsx"]
+    tests:
+      runner: vitest
+      command: ./node_modules/.bin/vitest
+    suite_wide:
+      paths: [src/test/]
+
+ci:
+  check_apps:
+    backend: backend
+    web app: web-app
+    webapp: web-app
+  test_step: '\btests?\b'
+
+live:
+  skill: verify-news
+  ui_paths: [apps/web-app/src]
+
+models:
+  implementer: opencode-go/deepseek-v4.1-flash
+  reviewer: opencode-go/gpt-6-luna
+  resolver: opencode-go/deepseek-v4.1-flash
+  fixer: opencode-go/deepseek-v4.1-flash
+
+run:
+  memory: 3g
+  cpus: 3

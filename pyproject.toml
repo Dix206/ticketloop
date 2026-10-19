@@ -4,7 +4,9 @@ version = "0.1.0"
 description = "Turns GitHub issues into reviewed, verified pull requests with coding agents in isolated containers."
 readme = "README.md"
 requires-python = ">=3.12"
-dependencies = []
+dependencies = [
+    "pyyaml>=6.0.3",
+]
 
 [project.scripts]
 ticketloop = "ticketloop.cli:main"
@@ -14,6 +16,7 @@ dev = [
     "mypy>=1.18",
     "pytest>=8.4",
     "ruff>=0.13",
+    "types-pyyaml>=6.0.12.20260906",
 ]
 
 [build-system]
