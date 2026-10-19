@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import dataclasses
 import time
 from typing import Any
 
@@ -186,4 +187,103 @@ def build(github: GitHub, config: Config, live_jobs: frozenset[str]) -> Snapshot
         merged_open_issues=tuple(merged_open),
         live_jobs=live_jobs,
         now=time.time(),
+    )
+
+
+# ── recording ────────────────────────────────────────────────────────────────
+# A snapshot as JSON: recorded on a real project (`ticketloop snapshot`), it is a fixture that
+# shows whether a change to decide keeps every decision (docs/design.md §12, step 2).
+
+
+def to_json(snap: Snapshot) -> dict[str, Any]:
+    def issue(value: Issue) -> dict[str, Any]:
+        return {"number": value.number, "title": value.title, "body": value.body, "labels": sorted(value.labels)}
+
+    def pull_request(value: PullRequest) -> dict[str, Any]:
+        data = dataclasses.asdict(value)
+        data["labels"] = sorted(value.labels)
+        return data
+
+    def ticket(value: Ticket) -> dict[str, Any]:
+        return {
+            "issue": issue(value.issue),
+            "contract": dataclasses.asdict(value.contract) if value.contract else None,
+            "contract_error": value.contract_error,
+            "epic_number": value.epic_number,
+            "epic_branch": value.epic_branch,
+            "open_blockers": list(value.open_blockers),
+            "has_open_pr": value.has_open_pr,
+            "marker": value.marker,
+        }
+
+    def epic_(value: Epic) -> dict[str, Any]:
+        return {
+            "issue": issue(value.issue),
+            "branch": value.branch,
+            "branch_error": value.branch_error,
+            "open_sub_issues": value.open_sub_issues,
+            "total_sub_issues": value.total_sub_issues,
+            "pr": pull_request(value.pr) if value.pr else None,
+            "checks": value.checks,
+            "marker": value.marker,
+            "pr_merged": value.pr_merged,
+        }
+
+    return {
+        "tickets": [ticket(t) for t in snap.tickets],
+        "pull_requests": [pull_request(p) for p in snap.pull_requests],
+        "epics": [epic_(e) for e in snap.epics],
+        "merged_open_issues": list(snap.merged_open_issues),
+        "live_jobs": sorted(snap.live_jobs),
+        "now": snap.now,
+    }
+
+
+def from_json(data: dict[str, Any]) -> Snapshot:
+    def issue(raw: dict[str, Any]) -> Issue:
+        return Issue(number=raw["number"], title=raw["title"], body=raw["body"], labels=frozenset(raw["labels"]))
+
+    def pull_request(raw: dict[str, Any]) -> PullRequest:
+        return PullRequest(**{**raw, "labels": frozenset(raw["labels"])})
+
+    def ticket(raw: dict[str, Any]) -> Ticket:
+        parsed = raw["contract"]
+        return Ticket(
+            issue=issue(raw["issue"]),
+            contract=contract.TicketContract(
+                type=str(parsed["type"]),
+                reqs=tuple(parsed.get("reqs") or ()),
+                e2e_reqs=tuple(parsed.get("e2e_reqs") or ()),
+                criteria=tuple(parsed.get("criteria") or ()),
+            )
+            if parsed
+            else None,
+            contract_error=raw["contract_error"],
+            epic_number=raw["epic_number"],
+            epic_branch=raw["epic_branch"],
+            open_blockers=tuple(raw["open_blockers"]),
+            has_open_pr=raw["has_open_pr"],
+            marker=raw["marker"],
+        )
+
+    def epic_(raw: dict[str, Any]) -> Epic:
+        return Epic(
+            issue=issue(raw["issue"]),
+            branch=raw["branch"],
+            branch_error=raw["branch_error"],
+            open_sub_issues=raw["open_sub_issues"],
+            total_sub_issues=raw["total_sub_issues"],
+            pr=pull_request(raw["pr"]) if raw["pr"] else None,
+            checks=raw["checks"],
+            marker=raw["marker"],
+            pr_merged=raw["pr_merged"],
+        )
+
+    return Snapshot(
+        tickets=tuple(ticket(t) for t in data["tickets"]),
+        pull_requests=tuple(pull_request(p) for p in data["pull_requests"]),
+        epics=tuple(epic_(e) for e in data["epics"]),
+        merged_open_issues=tuple(data["merged_open_issues"]),
+        live_jobs=frozenset(data["live_jobs"]),
+        now=float(data["now"]),
     )

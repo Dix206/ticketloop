@@ -1,0 +1,13 @@
+# Installed by server/provision.sh (@RUNS_SUBNET@ is filled in there).
+[Unit]
+Description=ticketloop run network egress firewall (run containers: internet only)
+After=docker.service
+PartOf=docker.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/local/sbin/ticketloop-runs-firewall @RUNS_SUBNET@
+
+[Install]
+WantedBy=docker.service

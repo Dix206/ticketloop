@@ -51,3 +51,27 @@ class OneTarget(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class Recording(unittest.TestCase):
+    def test_a_snapshot_survives_json_and_decides_the_same(self):
+        import json
+
+        from tests.ticketloop.test_decide import CONFIG, epic, pr, snap, ticket
+        from ticketloop.decide import candidates
+        from ticketloop.model import READY, RUNNING
+        from ticketloop.snapshot import from_json, to_json
+
+        original = snap(
+            [ticket(10, READY), ticket(11, RUNNING)],
+            prs=[
+                pr(20, review_state="failure"),
+                pr(21, base="develop", checks={"CI": "failure"}, marker={"review": "pass", "finished": True}),
+            ],
+            epics=[epic()],
+            merged=[7],
+            jobs=["review.pr5"],
+        )
+        restored = from_json(json.loads(json.dumps(to_json(original))))
+        self.assertEqual(restored, original)
+        self.assertEqual(candidates(restored, CONFIG), candidates(original, CONFIG))

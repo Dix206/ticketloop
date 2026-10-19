@@ -158,3 +158,28 @@ class Registry(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ConfigOverride(unittest.TestCase):
+    def test_a_local_config_dir_replaces_the_integration_branch(self):
+        from unittest import mock
+
+        from tests.ticketloop.test_tick import core_config
+        from ticketloop import projects
+
+        examples = Path(__file__).resolve().parents[2] / "examples" / "criteria-driven" / ".ticketloop"
+        with tempfile.TemporaryDirectory() as tmp:
+            token = Path(tmp) / "t"
+            token.write_text("secret\n")
+            entry = registry.Entry(name="news", repo="o/news", token_file=token, git_name="n", git_email="e", config_dir=examples)
+            with (
+                mock.patch.object(projects, "ensure_clone"),
+                mock.patch.object(projects, "_git"),
+                mock.patch.object(projects, "read_at", side_effect=AssertionError("must not read the branch")),
+                mock.patch.object(projects, "log"),
+            ):
+                config = projects.load(core_config(Path(tmp)), entry)
+        self.assertEqual(config.spec.contract, "acceptance-criteria")
+        self.assertEqual(config.token, "secret")
+        self.assertEqual(config.run_image, "ticketloop-news:latest")
+        self.assertIn("CONTEXT.md", config.prompt_slots["domain_docs"])

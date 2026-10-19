@@ -30,6 +30,9 @@ class Entry:
     enabled: bool = True
     # Model credentials for this project's run containers; empty: the server-wide run.env.
     run_env_file: Path | None = None
+    # Read `.ticketloop/` from this directory instead of the integration branch: for trying a
+    # configuration (`tick --dry-run`) before it is merged. Never for a project in production.
+    config_dir: Path | None = None
 
     def token(self) -> str:
         return self.token_file.read_text(encoding="utf-8").strip()
@@ -50,6 +53,7 @@ def parse(data: Any, source: str) -> Entry:
     git_email = identity.str_("email", required=True)
     identity.done()
     run_env = reader.str_("run_env_file")
+    config_dir = reader.str_("config_dir")
     entry = Entry(
         name=name,
         repo=repo,
@@ -60,6 +64,7 @@ def parse(data: Any, source: str) -> Entry:
         branch=reader.str_("branch", "develop"),
         enabled=reader.bool_("enabled", True),
         run_env_file=Path(run_env) if run_env else None,
+        config_dir=Path(config_dir) if config_dir else None,
     )
     reader.done()
     if problems:

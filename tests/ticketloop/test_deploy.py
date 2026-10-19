@@ -36,11 +36,13 @@ class Server:
         dirty="",
         unit_active=False,
         bootstrap=0,
+        uv=0,
     ):
         self.head, self.target = head, target
         self.images = images or {}
         self.core_changed, self.project_changed = set(core_changed), set(project_changed)
         self.branch, self.dirty, self.unit_active, self.bootstrap = branch, dirty, unit_active, bootstrap
+        self.uv = uv
         self.calls: list[list[str]] = []
 
     def __call__(self, cmd, **kwargs):
@@ -67,6 +69,8 @@ class Server:
             code, out = (0, value) if value else (1, "")
         elif cmd[1:4] == ["-m", "ticketloop", "bootstrap"]:
             code = self.bootstrap
+        elif cmd[0] == "uv":
+            code = self.uv
         return subprocess.CompletedProcess(cmd, code, out, "")
 
     def ran(self, *prefix: str) -> bool:
@@ -183,6 +187,12 @@ class DeployStep(unittest.TestCase):
         server = Server(images=self.staged(), core_changed={(OLD, NEW)}, bootstrap=1)
         self.step(server)
         self.assertTrue(server.ran("systemctl", "--user", "stop", deploy.jobs.TIMER_UNIT))
+
+    def test_a_failed_dependency_sync_pauses_the_loop_before_bootstrap(self):
+        server = Server(images=self.staged(), core_changed={(OLD, NEW)}, uv=1)
+        self.step(server)
+        self.assertTrue(server.ran("systemctl", "--user", "stop", deploy.jobs.TIMER_UNIT))
+        self.assertFalse(server.ran(deploy.jobs.sys.executable, "-m", "ticketloop", "bootstrap"))
 
     def test_never_moves_a_checkout_on_a_branch(self):
         server = Server(images=self.staged(), core_changed={(OLD, NEW)}, branch=True)

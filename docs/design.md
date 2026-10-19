@@ -278,6 +278,12 @@ repeat. Exits: green; only flakes left (green with a note); round budget; same f
 (no progress); wall clock (timeout, no infra restart); infrastructure (restart the run, no
 re-prompt). Test timeouts × `test_timeout_factor` in the container.
 
+What the checks are comes from the project's configuration, handed to the runner in
+`context.json` by the supervisor (read from the integration branch). Project scripts (diff and
+spec coverage, script checks) are taken from the integration branch of the trusted clone
+(`gate.trusted_paths`, exported from `/mirror` at job start), never from the branch under work
+or the image.
+
 ### 6.3 Runner primitives
 
 The run image exposes single steps, each `docker exec <container> ticketloop-runner <step> …`,
@@ -293,8 +299,9 @@ input from `/job/context.json`, output to `/job/<step>.json`:
 | `bundle`                     | write the commits since a base as a git bundle to stdout                               |
 
 The commands behind `check` come from the project's `project.yaml` (§7.2), run by the core's
-gate primitives. This replaces today's `scripts/quality/check.sh` and `scripts/lib/app-checks.sh`
-in the projects.
+gate primitives (`runner/checks.py`); the projects need no gate scripts of their own. Until step 3,
+the runner still runs a whole job kind per call (`python3 -m runner <kind>`); the primitives
+above are the target shape.
 
 ## 7. Project interface
 
@@ -321,52 +328,47 @@ enabled: true
   FLOWS.md            # generated, via bot PR
 ```
 
-`project.yaml` (schema versioned; every field except `apps` has a core default):
+`project.yaml` (schema 1; every field except `apps` and `models` has a core default; an unknown
+key is an error). The complete reference is `ticketloop/project.py`; two full configurations are
+under [`examples/`](../examples). Shape:
 
 ```yaml
 schema: 1
-branches:
-  integration: develop
-  protected: [develop, main, "release/*"]
-contract: acceptance-criteria          # strategy
+branches: {integration: develop, protected: [develop, main, "release/*"]}
+contract: acceptance-criteria            # req-ids | acceptance-criteria
 contract_doc: .agents/skills/to-tickets/TICKET_CONTRACT.md
-ticket_types: [impl, fix]
-merge: { sub_pr: supervisor }
+ticket_types: [impl, fix]                # journey needs req-ids and `journeys`
+merge: {sub_pr: supervisor}              # auto-merge | supervisor
 gate:
-  checks: [static, related-tests]
-  services: { compose: docker-compose.local.yml, up: [backend_db_test] }
+  checks: [static, related-tests]        # + diff-coverage, specs-coverage, script-checks
   rounds: 4
   timeout_sec: 7200
-lint: { warnings_fail: false }
+  test_timeout_factor: 3
+  services: {compose: docker-compose.local.yml, up: [backend_db_test]}
+  env: {}                                # for the gate's checks and the agents' own test runs
+  trusted_paths: [scripts]               # taken from the integration branch for the checks
+  diff_coverage_script: ""               # required by diff-coverage
+  specs_coverage_script: ""              # required by specs-coverage
+lint: {warnings_fail: false}
 apps:
   backend:
-    dir: apps/backend
-    toolchain: node-pnpm
-    static:
+    dir: apps/backend                    # default apps/<name>
+    static:                              # check → command, in order, run in the app directory
       eslint: pnpm exec eslint "{src,test}/**/*.ts"
       typecheck: pnpm typecheck
-      knip: pnpm knip
-      depcruise: pnpm depcruise
-    tests: { runner: jest, command: node ./node_modules/jest/bin/jest.js --runInBand }
-    format_globs: ["src/**/*.ts", "test/**/*.ts"]
-    suite_wide: [src/test/, test/jest.setup.ts, package.json, pnpm-lock.yaml, jest.config.js]
+    format: ["src/*.ts", "test/*.ts"]    # fnmatch, relative to the app; prettier --write
+    lint: ["src/*.ts", "test/*.ts"]      # eslint --fix (default: every js/ts file)
     autofix_extra: ["pnpm run openapi:export"]
-  web-app: { … }
-script_checks: {}                      # name → script path, re-run locally and on the integration branch
-ci:
-  check_apps: { backend: backend, "web app": web-app }
-  check_scripts: {}
-live:
-  skill: verify-shop
-  ui_paths: [apps/web-app/src]
-models:
-  implementer: opencode-go/deepseek-v4.1-flash
-  reviewer: opencode-go/gpt-6-luna
-  resolver: opencode-go/deepseek-v4.1-flash
-  fixer: opencode-go/deepseek-v4.1-flash
-  claude: opus
-run: { memory: 3g, cpus: 3 }
-image_inputs: ["apps/*/pnpm-lock.yaml"]  # changes here rebuild the project image
+    tests: {runner: jest, command: node ./node_modules/jest/bin/jest.js, args: [], env: {}, coverage: false, before: ""}
+    suite_wide: {paths: [src/test/], names: [package.json, pnpm-lock.yaml]}
+script_checks: {}                        # name → script path (from trusted_paths)
+ci: {check_apps: {backend: backend}, check_scripts: {}, test_step: '\btests?\b', ci_only: 'semgrep|vulnerab|jscpd|duplication|coverage'}
+journeys: {app: "", glob: ""}            # the journey ticket's app and files
+live: {skill: verify-shop, ui_paths: [apps/web-app/src]}
+models: {implementer: …, reviewer: …, resolver: …, fixer: …, claude: opus}
+limits: {review_rounds: 2, resolver_attempts: 2, restarts: 1, pr_fix_rounds: 5, pr_fix_local_rounds: 2, infra_retries: 1, agent_timeout_sec: 10800}
+run: {memory: 4g, cpus: 3, pids: 4096}
+image: {inputs: [.ticketloop, ":(glob)**/pnpm-lock.yaml"], build_args: []}
 ```
 
 `examples/` holds complete configurations that together exercise every strategy value; the
@@ -417,18 +419,23 @@ its feature map, `journey`), `AGENTS.md`, project scripts referenced by name
 
 ## 9. Images and deploy
 
-- **Base image** `ticketloop-runner:<core-sha>`: Node 24 (checksum-verified), corepack,
-  Docker CE inside, opencode and Claude Code (pinnable by build args), Playwright Chromium in
-  the version the pinned `@playwright/mcp` depends on, runner, gate primitives, opencode base
-  permissions (deny reading `.env` files by every tool, allow `*.env.example`).
-- **Project image** `ticketloop-<project>:<core-sha>-<project-sha>`: the project's
-  `.ticketloop/Dockerfile` (`FROM ticketloop-runner:<core-sha>`): pnpm pin if the project has no
-  `packageManager`, pnpm store fetched for its apps, extra tooling.
+- **Base image** `ticketloop-runner` (`runner/Dockerfile`, labelled with its core commit): Node 24
+  (checksum-verified), corepack, Docker CE inside, opencode and Claude Code (pinnable by build
+  args), Playwright Chromium in the version the pinned `@playwright/mcp` depends on, the runner,
+  opencode base permissions (no tool reads `.env` files, `*.env.example` allowed). No project code.
+- **Project image** `ticketloop-<project>` (labelled with core and project commit): the project's
+  `.ticketloop/Dockerfile` (`ARG BASE_IMAGE` / `FROM ${BASE_IMAGE}`) on a clean export of its
+  integration branch: pnpm pin if the project has no `packageManager`, the pnpm store seeded for
+  its apps (`/opt/pnpm-store`), extra tooling. Builds go to `:next` and are switched to `:latest`.
+- **Roles** are written into the container's global opencode config per job
+  (`~/.config/opencode/agents/ticketloop-<role>.md`) with the project's models.
 - **Core deploy:** a merge to `main` → build base → build every project image → switch the
   core checkout and all images together once no job of any project is live. New jobs are held
   while switched images wait.
-- **Project deploy:** a change on a project's integration branch to `.ticketloop/**` or
-  `image_inputs` → rebuild and switch that project only.
+- **Project deploy:** a change on a project's integration branch to `image.inputs` (default
+  `.ticketloop` and every `pnpm-lock.yaml`) → rebuild and switch that project only.
+- After moving the core checkout the supervisor runs `uv sync --frozen --no-dev` and
+  `ticketloop bootstrap`; if either fails, the timer is stopped and the loop stays paused.
 - A failed build is not retried for the same commit; the old images keep running.
 
 ## 10. Server layout and identifiers
@@ -451,12 +458,12 @@ its feature map, `journey`), `AGENTS.md`, project scripts referenced by name
 | systemd              | `ticketloop.{service,timer}`, `ticketloop-deploy`, `ticketloop-job-<project>-<kind>.<target>`, `ticketloop-tick-after-<job>` |
 | containers           | `ticketloop-<project>-run-<job>`, `ticketloop-<project>-run-warm` |
 | Docker labels        | `ticketloop.project`, `ticketloop.job`, `ticketloop.slot`, `ticketloop.warm` |
-| network              | `ticketloop-runs` (no inter-container traffic; private ranges, tailnet, link-local and host blocked) |
+| network              | `ticketloop-runs` (no inter-container traffic; private ranges, VPN overlays, link-local and host blocked) |
 | marker / tags        | `<!-- ticketloop {…} -->`, `<!-- ticketloop-timeline -->`, `<!-- ticketloop-ui-screenshots -->` |
-| CLI                  | `ticketloop tick \| graph \| validate \| bootstrap \| build-image` |
+| CLI                  | `ticketloop tick \| status \| snapshot \| validate \| bootstrap \| build-image \| job` (`graph` in step 2) |
 
-Server provisioning (`provision.sh`, firewall, isolation check) and its documentation live in
-this repo, free of host-specific values.
+Server provisioning (`server/provision.sh`, firewall, isolation check, systemd units) lives in
+this repo, free of host-specific values; how to use it: [operations.md](operations.md).
 
 ## 11. Repo layout
 
@@ -464,7 +471,7 @@ this repo, free of host-specific values.
 ticketloop/
   ticketloop/           supervisor: tick, snapshot, decide, lifecycles, flows, executor,
                         strategies, github, sandbox, deploy, registry, config schema, graph
-  runner/               runner primitives, gate primitives, prompts, roles, Dockerfile
+  runner/               job runner, gate primitives, prompts, roles, contract texts, base Dockerfile
   server/               provisioning, firewall, isolation check, systemd units
   examples/             project configurations covering every strategy value
   docs/                 design (this file), flows/ (generated), operations, adr/, glossary

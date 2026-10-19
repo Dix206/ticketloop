@@ -69,6 +69,27 @@ def _status(core: config_module.CoreConfig) -> int:
     return 0
 
 
+def _snapshot(core: config_module.CoreConfig, name: str, out: Path | None) -> int:
+    """Record what the next tick would decide on, with the actions decide derives from it."""
+    from ticketloop.decide import candidates
+
+    cfg = projects.load_one(core, name)
+    snap = snapshot.build(GitHub(cfg.repo, cfg.token), cfg, jobs.live_jobs(cfg.project))
+    actions, in_flight, new = candidates(snap, cfg)
+    record = {
+        "project": name,
+        "snapshot": snapshot.to_json(snap),
+        "candidates": [[a.kind, a.target, a.detail] for a in [*actions, *in_flight, *new]],
+    }
+    text = json.dumps(record, indent=2, ensure_ascii=False)
+    if out is None:
+        print(text)
+    else:
+        out.write_text(text + "\n", encoding="utf-8")
+        print(f"{name}: snapshot with {len(record['candidates'])} candidate action(s) written to {out}")
+    return 0
+
+
 def _validate(path: Path) -> int:
     """Check a project's configuration against the schema this core understands."""
     file = path / ".ticketloop" / "project.yaml" if path.is_dir() else path
@@ -161,6 +182,9 @@ def main(argv: list[str] | None = None) -> None:
     tick_parser.add_argument("--dry-run", action="store_true", help="decide and print, change nothing")
     tick_parser.add_argument("--finished", help="<project>:<job id> whose end started this tick (set by the job itself)")
     commands.add_parser("status", help="print the snapshots the next tick would decide on")
+    snapshot_parser = commands.add_parser("snapshot", help="record a project's snapshot and the actions decide derives from it, as JSON")
+    snapshot_parser.add_argument("--project", required=True)
+    snapshot_parser.add_argument("--out", type=Path, help="file to write (default: stdout)")
     validate_parser = commands.add_parser("validate", help="check a project's .ticketloop/project.yaml")
     validate_parser.add_argument("path", nargs="?", type=Path, default=Path("."), help="project directory or project.yaml (default: .)")
     job_parser = commands.add_parser("job", help="run one job in the foreground (normally via systemd-run)")
@@ -179,6 +203,8 @@ def main(argv: list[str] | None = None) -> None:
         sys.exit(_build_image(core, args))
     if args.command == "status":
         sys.exit(_status(core))
+    if args.command == "snapshot":
+        sys.exit(_snapshot(core, args.project, args.out))
     if args.command == "tick":
         tick(core, dry_run=args.dry_run, finished=args.finished)
         sys.exit(0)
