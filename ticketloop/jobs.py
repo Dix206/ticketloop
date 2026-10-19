@@ -2,6 +2,8 @@
 
 Liveness is asked from systemd directly: a unit that is not active is not running,
 whatever a label on GitHub claims. That is what crash recovery relies on.
+
+Unit names carry the project: `ticketloop-job-<project>-<kind>.<target>`.
 """
 
 from __future__ import annotations
@@ -13,22 +15,28 @@ import time
 from pathlib import Path
 
 from ticketloop.config import Config
-from ticketloop.coordination import unit_prefix
 from ticketloop.model import CHAINS, Action
 from ticketloop.shell import log, run
 
-# This project's name in the server-wide slot pool (AGENT_PROJECTS, coordination.py).
-PROJECT = "veridu"
-UNIT_PREFIX = unit_prefix(PROJECT)
-# Not under UNIT_PREFIX: a follow-up tick is no job and holds no slot.
-FOLLOW_UP_PREFIX = "veridu-tick-after-"
-TIMER_UNIT = "veridu-supervisor.timer"
+JOB_PREFIX = "ticketloop-job-"
+# Not under JOB_PREFIX: a follow-up tick is no job and holds no slot.
+FOLLOW_UP_PREFIX = "ticketloop-tick-after-"
+TIMER_UNIT = "ticketloop.timer"
 TOOLS_DIR = Path(__file__).resolve().parents[1]
-ENV_FILE = Path("/opt/veridu-agent/deployment/.env")
 
 
-def live_jobs(prefix: str = UNIT_PREFIX) -> frozenset[str]:
-    """Live job ids of this project, or of another one's `prefix` (all run as user `agent`)."""
+def env_file() -> Path:
+    """The core settings systemd loads into every unit."""
+    return Path(os.environ.get("TICKETLOOP_ROOT", "").strip() or "/opt/ticketloop") / "config.env"
+
+
+def unit_prefix(project: str) -> str:
+    return f"{JOB_PREFIX}{project}-"
+
+
+def live_jobs(project: str) -> frozenset[str]:
+    """Live job ids (`<kind>.<target>`) of one project."""
+    prefix = unit_prefix(project)
     result = run(
         [
             "systemctl",
@@ -64,12 +72,12 @@ def systemd_run(unit: str, args: list[str], *properties: str) -> list[str]:
         f"--setenv=PATH={os.environ.get('PATH', '')}",
         *(f"--property={value}" for value in properties),
     ]
-    if ENV_FILE.is_file():
-        cmd.append(f"--property=EnvironmentFile={ENV_FILE}")
+    if env_file().is_file():
+        cmd.append(f"--property=EnvironmentFile={env_file()}")
     return [*cmd, sys.executable, "-m", "ticketloop", *args]
 
 
-def wait_until_gone(job_id: str, *, timeout_sec: float = 120, poll_sec: float = 2) -> bool:
+def wait_until_gone(project: str, job_id: str, *, timeout_sec: float = 120, poll_sec: float = 2) -> bool:
     """Wait for the job's unit to end; False if it is still live after `timeout_sec`.
 
     A follow-up tick starts while the job that started it is still in its last lines. Until its
@@ -77,7 +85,7 @@ def wait_until_gone(job_id: str, *, timeout_sec: float = 120, poll_sec: float = 
     next) would fail in systemd-run with "unit already exists".
     """
     deadline = time.monotonic() + timeout_sec
-    while job_id in live_jobs():
+    while job_id in live_jobs(project):
         if time.monotonic() >= deadline:
             return False
         time.sleep(poll_sec)
@@ -90,26 +98,27 @@ def runtime_max_sec(kind: str, config: Config) -> int:
 
 
 def launch(action: Action, config: Config) -> None:
-    unit = f"{UNIT_PREFIX}{action.job_id}"
-    args = ["job", action.kind, str(action.target), "--extra", json.dumps(action.extra)]
+    unit = f"{unit_prefix(config.project)}{action.job_id}"
+    args = ["job", "--project", config.project, action.kind, str(action.target), "--extra", json.dumps(action.extra)]
     log(f"launch {unit}")
     run(systemd_run(unit, args, f"RuntimeMaxSec={runtime_max_sec(action.kind, config)}"))
 
 
-def follow_up(job_id: str) -> None:
+def follow_up(project: str, job_id: str) -> None:
     """A tick right after a job, so its next step does not wait for the timer (up to 5 min).
 
     Called from the job's last lines, while its own unit is still active: the tick is told which
     job finished and waits until that unit is gone (wait_until_gone), or it would see the target
-    busy and start nothing. Its own unit, so it outlives the job's. A job stopped from outside (`systemctl stop`, OOM, RuntimeMaxSec) never gets here;
-    the timer picks up after it. With the timer stopped the loop is paused, and stays so. Never
-    fails the job.
+    busy and start nothing. Its own unit, so it outlives the job's. A job stopped from outside
+    (`systemctl stop`, OOM, RuntimeMaxSec) never gets here; the timer picks up after it. With the
+    timer stopped the loop is paused, and stays so. Never fails the job.
     """
     try:
         if run(["systemctl", "--user", "is-active", "--quiet", TIMER_UNIT], check=False).returncode != 0:
             log(f"{TIMER_UNIT} not active: no follow-up tick")
             return
-        result = run(systemd_run(f"{FOLLOW_UP_PREFIX}{job_id}", ["tick", "--finished", job_id]), check=False)
+        unit = f"{FOLLOW_UP_PREFIX}{project}-{job_id}"
+        result = run(systemd_run(unit, ["tick", "--finished", f"{project}:{job_id}"]), check=False)
     except Exception as error:  # noqa: BLE001 - the timer ticks anyway
         log(f"follow-up tick not started: {error!r}")
         return

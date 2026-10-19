@@ -1,25 +1,26 @@
-"""One tick: snapshot → decide → execute. Takes seconds; agents run in launched jobs."""
+"""One tick over every project: snapshot → decide → share the slots → execute. Takes seconds."""
 
 from __future__ import annotations
 
 import fcntl
 import time
-from collections.abc import Iterator
+from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
+from dataclasses import dataclass
 from pathlib import Path
 
-from ticketloop import coordination, deploy, jobs, sandbox, snapshot
-from ticketloop.config import Config
-from ticketloop.decide import decide, in_flight_jobs
+from ticketloop import deploy, jobs, pool, projects, sandbox, snapshot
+from ticketloop.config import Config, CoreConfig
+from ticketloop.decide import candidates
 from ticketloop.github import GitHub
 from ticketloop.model import BLOCKED, JOB_KINDS, NEEDS_HUMAN, READY, RUNNING, Action, Snapshot
 from ticketloop.shell import CommandError, log
 
 
 @contextmanager
-def tick_lock(config: Config, *, wait: bool = False) -> Iterator[bool]:
-    config.state_dir.mkdir(parents=True, exist_ok=True)
-    with (config.state_dir / "tick.lock").open("w") as handle:
+def tick_lock(state_dir: Path, *, wait: bool = False) -> Iterator[bool]:
+    state_dir.mkdir(parents=True, exist_ok=True)
+    with (state_dir / "tick.lock").open("w") as handle:
         try:
             fcntl.flock(handle, fcntl.LOCK_EX | (0 if wait else fcntl.LOCK_NB))
         except BlockingIOError:
@@ -28,73 +29,96 @@ def tick_lock(config: Config, *, wait: bool = False) -> Iterator[bool]:
         yield True
 
 
-def tick(config: Config, *, dry_run: bool = False, finished: str | None = None) -> list[Action]:
-    """`finished`: the job whose last lines started this tick (jobs.follow_up). Such a tick first
-    waits until that job's unit is gone, so it counts as finished and its id can be launched
-    again; then it waits for a running tick instead of skipping: that one may have seen the job
-    still live."""
-    if finished is not None and not jobs.wait_until_gone(finished):
-        log(f"{finished} still live; this tick counts it as running")
-    with tick_lock(config, wait=finished is not None) as acquired:
+def tick(core: CoreConfig, *, dry_run: bool = False, finished: str | None = None) -> dict[str, list[Action]]:
+    """`finished`: `<project>:<job id>` of the job whose last lines started this tick
+    (jobs.follow_up). Such a tick first waits until that job's unit is gone, so it counts as
+    finished and its id can be launched again; then it waits for a running tick instead of
+    skipping: that one may have seen the job still live."""
+    if finished is not None:
+        project, _, job_id = finished.partition(":")
+        if not jobs.wait_until_gone(project, job_id):
+            log(f"{finished} still live; this tick counts it as running")
+    with tick_lock(core.state_dir, wait=finished is not None) as acquired:
         if not acquired:
             log("another tick is running; skipping")
-            return []
-        if dry_run:
-            return _tick(config, dry_run=True, pool_dir=coordination.directory())
-        # Ticks of every project on this host take turns, so two never hand out the same slot.
-        pool_dir = coordination.directory()
-        with coordination.lock(pool_dir) as pooled:
-            if pooled is False:
-                log(f"slot pool lock {pool_dir} still held by another project's tick; skipping")
-                return []
-            if pooled is None:
-                log(f"slot pool {pool_dir} not usable: this project runs on its own")
-            return _tick(config, dry_run=False, pool_dir=pool_dir if pooled else None)
+            return {}
+        configs, problems = projects.load_all(core)
+        for problem in problems:
+            log(f"project {problem.name} paused: {problem.reason}")
+        return run_tick(core, configs, dry_run=dry_run)
 
 
-def _tick(config: Config, *, dry_run: bool, pool_dir: Path | None) -> list[Action]:
-    github = GitHub(config.repo)
-    live = jobs.live_jobs()
-    hold = False
+@dataclass
+class _Plan:
+    config: Config
+    github: GitHub
+    snap: Snapshot
+    actions: list[Action]
+    want: pool.Want
+
+
+def run_tick(core: CoreConfig, configs: Sequence[Config], *, dry_run: bool = False) -> dict[str, list[Action]]:
+    now = time.time()
+    live = {config.project: jobs.live_jobs(config.project) for config in configs}
+    held: frozenset[str] = frozenset()
     if not dry_run:
-        # Before deciding: a crashed job's container must not hold a slot volume.
-        sandbox.remove_orphans(live)
+        for config in configs:
+            # Before deciding: a crashed job's container must not hold a slot volume.
+            sandbox.remove_orphans(config, live[config.project])
         try:
-            hold = deploy.step(config, live)
+            held = deploy.step(core, configs, live)
         except (CommandError, OSError) as error:
             # Deploying is never a reason to stop the loop.
             log(f"deploy step skipped: {error}")
-    snap = snapshot.build(github, config, live)
-    now = time.time()
-    pool = (
-        coordination.read_pool(pool_dir, jobs.PROJECT, now=now, live_units=jobs.live_jobs)
-        if pool_dir is not None
-        else coordination.Pool(project=jobs.PROJECT)
-    )
-    actions = decide(snap, config, pool)
-    in_flight = {(a.kind, a.target) for a in in_flight_jobs(snap, config)}
-    started = 0
-    for action in actions:
-        if hold and action.kind in JOB_KINDS:
-            log(f"held for deploy: {action.kind} #{action.target}")
-            continue
-        log(f"{'[dry-run] ' if dry_run else ''}{action.kind} #{action.target} {action.detail}".rstrip())
-        if not dry_run:
-            execute(action, github, config, snap)
-        started += (action.kind, action.target) in in_flight
-    if not dry_run:
-        if pool_dir is not None:
-            # Held for deploy, this project could not use a slot anyway: it claims none.
-            unmet = 0 if hold else max(0, len(in_flight) - started)
-            try:
-                coordination.write_demand(pool_dir, jobs.PROJECT, unmet=unmet, now=now, previous=pool)
-            except OSError as error:
-                log(f"slot pool demand not written: {error}")
+
+    paused = pool.paused_models(core.state_dir, now)
+    plans: list[_Plan] = []
+    for config in configs:
+        github = GitHub(config.repo, config.token)
         try:
-            sandbox.prewarm(config)
+            snap = snapshot.build(github, config, live[config.project])
         except CommandError as error:
-            log(f"prewarm skipped: {error}")
-    return actions
+            log(f"{config.project}: snapshot failed, skipped this tick: {error}")
+            continue
+        actions, in_flight, new = candidates(snap, config)
+        startable_in_flight = pool.startable(in_flight, config, paused)
+        startable_new = pool.startable(new, config, paused)
+        for action in [*in_flight, *new]:
+            if action not in startable_in_flight and action not in startable_new:
+                log(f"{config.project}: {action.kind} #{action.target} waits: a model it needs is paused")
+        if config.project in held:
+            for action in [*startable_in_flight, *startable_new]:
+                log(f"{config.project}: held for deploy: {action.kind} #{action.target}")
+            startable_in_flight, startable_new = [], []
+        plans.append(_Plan(config, github, snap, actions, pool.Want(config.project, tuple(startable_in_flight), tuple(startable_new))))
+
+    free = core.slots - sum(len(jobs_) for jobs_ in live.values())
+    state = pool.read_state(core.state_dir)
+    picked, next_state = pool.allocate([plan.want for plan in plans], free=free, state=state, now=now)
+
+    done: dict[str, list[Action]] = {}
+    for plan in plans:
+        todo = plan.actions + picked.get(plan.config.project, [])
+        for action in todo:
+            log(f"{'[dry-run] ' if dry_run else ''}{plan.config.project}: {action.kind} #{action.target} {action.detail}".rstrip())
+            if not dry_run:
+                execute(action, plan.github, plan.config, plan.snap)
+        done[plan.config.project] = todo
+
+    if not dry_run:
+        try:
+            pool.write_state(core.state_dir, next_state)
+        except OSError as error:
+            log(f"slot pool state not written: {error}")
+        for plan in plans:
+            try:
+                if plan.want.in_flight or plan.want.new:
+                    sandbox.prewarm(plan.config)
+                else:
+                    sandbox.discard_warm(plan.config)
+            except CommandError as error:
+                log(f"{plan.config.project}: prewarm skipped: {error}")
+    return done
 
 
 def execute(action: Action, github: GitHub, config: Config, snap: Snapshot) -> None:
@@ -107,6 +131,7 @@ def execute(action: Action, github: GitHub, config: Config, snap: Snapshot) -> N
         "reject-contract": _reject_contract,
         "needs-human": _needs_human,
         "update-branch": _update_branch,
+        "merge-sub-pr": _merge_sub_pr,
         "discard": _discard,
         "close-epic": _close_epic,
     }[action.kind]
@@ -158,6 +183,15 @@ def _update_branch(action: Action, github: GitHub, config: Config, snap: Snapsho
     except CommandError as error:
         # A conflict shows up as `dirty` in the next snapshot and goes to the resolver.
         log(f"update-branch #{pr.number} failed: {error.output[-300:]}")
+
+
+def _merge_sub_pr(action: Action, github: GitHub, config: Config, snap: Snapshot) -> None:
+    """agent-review green on the head: squash it into the epic (what auto-merge does where rulesets exist)."""
+    try:
+        github.merge_head(action.target, sha=str(action.extra["sha"]), method="squash")
+    except CommandError as error:
+        # A new head, a conflict, a race with a human: the next snapshot decides again.
+        log(f"merge-sub-pr #{action.target} not merged: {error.output[-300:]}")
 
 
 def _discard(action: Action, github: GitHub, config: Config, snap: Snapshot) -> None:

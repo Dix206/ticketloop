@@ -5,7 +5,6 @@ import unittest
 
 from ticketloop.config import Config
 from ticketloop.contract import TicketContract
-from ticketloop.coordination import Demand, Pool
 from ticketloop.decide import decide as decide_in_pool
 from ticketloop.decide import next_step
 from ticketloop.model import BLOCKED, CHAINS, NEEDS_HUMAN, READY, RUNNING, Epic, Issue, PullRequest, Snapshot, Ticket
@@ -33,27 +32,29 @@ CONFIG = Config(
     agent_timeout_sec=60,
     rate_limit_pause_sec=600,
     state_dir=None,  # type: ignore[arg-type]
-    run_image="veridu-run:test",
+    run_image="ticketloop-shop:test",
     image_build_args=(),
     run_runtime="sysbox-runc",
-    run_network="veridu-runs",
+    run_network="ticketloop-runs",
     run_memory="5g",
     run_cpus="3",
     run_pids=4096,
     run_dns=("1.1.1.1",),
     run_env_file=None,  # type: ignore[arg-type]
     run_opencode_auth=None,  # type: ignore[arg-type]
-    git_name="veridu-agent",
+    git_name="shop-bot",
     git_email="bot@example.org",
     herdr_mirror=False,
+    project="shop",
 )
 
-# Three server-wide slots and no other project: the rules below are about one project.
-POOL = Pool(project="veridu", slots=3)
+# Three slots and no other project: the rules below are about one project (pool.py shares
+# slots between projects, tests/ticketloop/test_pool.py).
+SLOTS = 3
 
 
-def decide(snapshot, config, pool=POOL):
-    return decide_in_pool(snapshot, config, pool)
+def decide(snapshot, config):
+    return decide_in_pool(snapshot, config, free=SLOTS - len(snapshot.live_jobs))
 
 
 def ticket(number: int, *labels: str, epic: int | None = 1, blockers: tuple[int, ...] = (), **kw) -> Ticket:
@@ -132,19 +133,9 @@ class PullTickets(unittest.TestCase):
         actions = decide(snap([ticket(10, READY)], prs=[pr(20)], jobs=["x.a", "x.b"]), CONFIG)
         self.assertEqual(kinds(actions), [("review", 20)])
 
-    def test_jobs_of_other_projects_take_from_the_same_slots(self):
-        pool = dataclasses.replace(POOL, other_live=2)
-        actions = decide(snap([ticket(10, READY), ticket(11, READY)]), CONFIG, pool)
-        self.assertEqual(kinds(actions), [("implement", 10)])
-
-    def test_new_tickets_wait_while_another_project_waits_with_in_flight_work(self):
-        pool = dataclasses.replace(POOL, slots=1, rivals=(Demand("rundruf", 1, since=900.0),))
-        self.assertEqual(decide(snap([ticket(10, READY)]), CONFIG, pool), [])
-
-    def test_in_flight_work_waiting_longer_than_the_other_projects_gets_the_slot(self):
-        pool = dataclasses.replace(POOL, slots=1, rivals=(Demand("rundruf", 1, since=900.0),), own_since=800.0)
-        actions = decide(snap([ticket(10, READY)], prs=[pr(20)]), CONFIG, pool)
-        self.assertEqual(kinds(actions), [("review", 20)])
+    def test_no_free_slot_starts_no_job(self):
+        actions = decide_in_pool(snap([ticket(10, READY)], prs=[pr(20)]), CONFIG, free=0)
+        self.assertEqual(actions, [])
 
     def test_ticket_with_open_pr_or_human_label_is_not_pulled(self):
         tickets = [ticket(10, READY, has_open_pr=True), ticket(11, READY, NEEDS_HUMAN), ticket(12, READY, BLOCKED)]

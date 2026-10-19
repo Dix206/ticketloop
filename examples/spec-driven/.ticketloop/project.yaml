@@ -1,0 +1,131 @@
+# A project whose tickets name scenario IDs from a spec (`REQ-…`), with a journey ticket at
+# the end of every epic, GitHub rulesets that auto-merge sub-PRs, and every gate check on.
+schema: 1
+
+branches:
+  integration: develop
+  protected: [develop, stage, main]
+
+contract: req-ids
+contract_doc: .agents/skills/to-tickets/TICKET_CONTRACT.md
+ticket_types: [impl, fix, journey]
+
+merge:
+  sub_pr: auto-merge
+
+gate:
+  checks: [static, related-tests, diff-coverage, specs-coverage, script-checks]
+  rounds: 4
+  timeout_sec: 7200
+  test_timeout_factor: 3
+  services:
+    compose: apps/backend/docker-compose.test.yml
+  env:
+    # Global thresholds only make sense for a complete run; the gate measures diff coverage itself.
+    COVERAGE_THRESHOLDS: "off"
+  trusted_paths: [scripts]
+  diff_coverage_script: scripts/quality/diff-coverage-check.sh
+  specs_coverage_script: scripts/quality/specs_coverage_check.sh
+
+lint:
+  warnings_fail: true
+
+apps:
+  backend:
+    static:
+      eslint: pnpm exec eslint "{src,apps,libs,test}/**/*.ts" --max-warnings=0
+      typecheck: pnpm typecheck
+      knip: pnpm run knip
+      depcruise: pnpm run depcruise
+    format: ["src/*.ts", "test/*.ts"]
+    lint: ["src/*.ts", "apps/*.ts", "libs/*.ts", "test/*.ts"]
+    tests:
+      runner: jest
+      command: node ./node_modules/jest/bin/jest.js
+      env:
+        NODE_OPTIONS: --experimental-vm-modules --max-old-space-size=8192
+      coverage: true
+    suite_wide:
+      paths: [src/test/, test/jest.setup.ts, test/mocks/]
+      names: [package.json, pnpm-lock.yaml, jest-e2e.json]
+  web-app:
+    static:
+      eslint: pnpm exec eslint . --max-warnings=0
+      typecheck: pnpm typecheck
+      knip: pnpm run knip
+      depcruise: pnpm run depcruise
+    format: ["src/*.ts", "src/*.tsx"]
+    tests:
+      runner: vitest
+      command: ./node_modules/.bin/vitest
+      coverage: true
+    suite_wide:
+      paths: [src/test/]
+  cms:
+    static:
+      eslint: pnpm exec eslint . --max-warnings=0
+      typecheck: pnpm typecheck
+    format: ["src/*.ts", "src/*.tsx", "src/*.js", "src/*.jsx"]
+    tests:
+      runner: vitest
+      command: ./node_modules/.bin/vitest
+      args: [--config, ./vitest.config.mts]
+      env:
+        NODE_OPTIONS: --no-deprecation
+  auth-theme:
+    dir: apps/auth/theme
+    static:
+      eslint: pnpm exec eslint . --max-warnings=0
+      typecheck: pnpm typecheck
+    format: ["src/*.ts", "src/*.tsx"]
+    tests:
+      runner: vitest
+      command: ./node_modules/.bin/vitest
+  e2e:
+    static:
+      eslint: pnpm exec eslint . --max-warnings=0
+    format: ["tests/*.ts", "playwright*.config.ts", "globalSetup.ts"]
+    tests:
+      runner: playwright
+      command: pnpm exec playwright test
+      before: source ../../scripts/lib/e2e-free-ports.sh && e2e_free_playwright_web_server_ports
+
+script_checks:
+  legal-documents: scripts/quality/legal-documents-check.sh
+  persisted-cache-fixture: scripts/quality/persisted-cache-fixture-check.sh
+
+ci:
+  check_apps:
+    backend: backend
+    web app: web-app
+    webapp: web-app
+    cms: cms
+    e2e quality: e2e
+    playwright: e2e
+    auth: auth-theme
+  check_scripts:
+    legal document: legal-documents
+    persisted cache: persisted-cache-fixture
+    specs coverage: specs-coverage
+
+journeys:
+  app: e2e
+  glob: apps/e2e/tests/journeys/*.spec.ts
+
+live:
+  skill: verify-shop
+  ui_paths: [apps/web-app/src]
+
+models:
+  implementer: opencode-go/deepseek-v4.1-flash
+  reviewer: opencode-go/gpt-6-luna
+  resolver: opencode-go/deepseek-v4-pro
+  fixer: opencode-go/deepseek-v4.1-flash
+  claude: opus
+
+run:
+  memory: 5g
+  cpus: 3
+
+image:
+  inputs: [.ticketloop, ":(glob)apps/*/pnpm-lock.yaml", apps/e2e/package.json]

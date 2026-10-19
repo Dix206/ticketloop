@@ -4,14 +4,13 @@ No I/O here. Every rule from docs/engeneering/agent-workflow.md that decides *wh
 happens next lives in this file, so it can be tested against snapshot fixtures.
 
 Non-job actions (labels, comments, merges) cost no slot. Job actions occupy one slot each of
-the server-wide pool (coordination.py); in-flight work (PRs, epics) is served before new
-tickets are pulled.
+the server-wide pool (pool.py); in-flight work (PRs, epics) is served before new tickets are
+pulled.
 """
 
 from __future__ import annotations
 
 from ticketloop.config import Config
-from ticketloop.coordination import Pool, allocate
 from ticketloop.model import (
     BLOCKED,
     CHAINS,
@@ -35,23 +34,24 @@ from ticketloop.model import (
 MAX_JOB_ATTEMPTS = 2
 
 
-# No pool (no shared.env): the project has one slot to itself.
-_NO_POOL = Pool()
+def decide(snapshot: Snapshot, config: Config, *, free: int = 1) -> list[Action]:
+    """One project on its own with `free` slots: non-job actions, then in-flight work, then new tickets.
 
-
-def decide(snapshot: Snapshot, config: Config, pool: Pool = _NO_POOL) -> list[Action]:
-    """`pool`: the server-wide slots shared with other projects (supervisor/coordination.py)."""
-    actions, in_flight, new = _candidates(snapshot, config)
-    take_in_flight, take_new = allocate(pool, own_live=len(snapshot.live_jobs), in_flight=len(in_flight), new=len(new), now=snapshot.now)
-    return actions + in_flight[:take_in_flight] + new[:take_new]
+    With several projects the tick asks `candidates` and lets the slot pool share the slots
+    (pool.py); this is the same rule for a single project.
+    """
+    actions, in_flight, new = candidates(snapshot, config)
+    take_in_flight = in_flight[: max(0, free)]
+    take_new = new[: max(0, free - len(take_in_flight))] if len(take_in_flight) == len(in_flight) else []
+    return actions + take_in_flight + take_new
 
 
 def in_flight_jobs(snapshot: Snapshot, config: Config) -> list[Action]:
     """The jobs on PRs and epics already under way this snapshot calls for, slots aside."""
-    return _candidates(snapshot, config)[1]
+    return candidates(snapshot, config)[1]
 
 
-def _candidates(snapshot: Snapshot, config: Config) -> tuple[list[Action], list[Action], list[Action]]:
+def candidates(snapshot: Snapshot, config: Config) -> tuple[list[Action], list[Action], list[Action]]:
     """(non-job actions, in-flight jobs, new tickets to pull)."""
     actions: list[Action] = []
     actions += [Action("close-merged", number) for number in snapshot.merged_open_issues]

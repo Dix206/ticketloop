@@ -14,7 +14,7 @@ from ticketloop import flows, sandbox
 def _config(tmp: Path, **overrides):
     return dataclasses.replace(
         CONFIG,
-        repo_dir=Path("/opt/veridu-agent/repo"),
+        repo_dir=Path("/opt/ticketloop/projects/shop/repo"),
         state_dir=tmp,
         run_env_file=tmp / "run.env",
         run_opencode_auth=tmp / "auth.json",
@@ -25,21 +25,22 @@ def _config(tmp: Path, **overrides):
 class RunArgs(unittest.TestCase):
     def test_container_is_isolated_and_limited(self):
         with tempfile.TemporaryDirectory() as tmp:
-            args = sandbox.run_args(_config(Path(tmp)), name="veridu-run-implement.issue1", job_id="implement.issue1", slot=2)
+            args = sandbox.run_args(_config(Path(tmp)), name="ticketloop-shop-run-implement.issue1", job_id="implement.issue1", slot=2)
         joined = " ".join(args)
         self.assertEqual(args[:3], ["docker", "run", "--detach"])
         self.assertIn("--runtime=sysbox-runc", args)
-        self.assertIn("--network=veridu-runs", args)
+        self.assertIn("--network=ticketloop-runs", args)
         self.assertIn("--memory=5g", args)
         self.assertIn("--memory-swap=5g", args)
         self.assertIn("--cpus=3", args)
         self.assertIn("--pids-limit=4096", args)
         self.assertEqual(args[args.index("--dns") + 1], "1.1.1.1")
-        self.assertIn("/opt/veridu-agent/repo:/mirror:ro", args)
-        self.assertIn("veridu-run-docker-2:/var/lib/docker", args)
+        self.assertIn("/opt/ticketloop/projects/shop/repo:/mirror:ro", args)
+        self.assertIn("ticketloop-shop-run-docker-2:/var/lib/docker", args)
         # The container's own volume for the pnpm store and workspace, removed with it.
-        self.assertEqual(args[args.index("veridu-run-docker-2:/var/lib/docker") + 2], "/vol")
-        self.assertEqual(args[-1], "veridu-run:test")
+        self.assertEqual(args[args.index("ticketloop-shop-run-docker-2:/var/lib/docker") + 2], "/vol")
+        self.assertEqual(args[-1], "ticketloop-shop:test")
+        self.assertEqual(args[args.index("--label") + 1], "ticketloop.project=shop")
         # The only host paths a run sees: the trusted clone (read-only). No socket, no home, no privileges.
         for forbidden in ("docker.sock", "--privileged", "/home/", "deployment", "--cap-add"):
             self.assertNotIn(forbidden, joined)
@@ -53,28 +54,33 @@ class RunArgs(unittest.TestCase):
         self.assertEqual(args[args.index("--env-file") + 1], str(config.run_env_file))
 
     def test_container_names_follow_the_job(self):
-        self.assertEqual(sandbox.container_name("implement.issue7"), "veridu-run-implement.issue7")
-        self.assertEqual(sandbox.container_name("implement.issue7", "sync"), "veridu-run-implement.issue7-sync")
+        self.assertEqual(sandbox.container_name(CONFIG, "implement.issue7"), "ticketloop-shop-run-implement.issue7")
+        self.assertEqual(sandbox.container_name(CONFIG, "implement.issue7", "sync"), "ticketloop-shop-run-implement.issue7-sync")
+
+    def test_projects_never_share_a_container_or_slot_volume(self):
+        other = dataclasses.replace(CONFIG, project="news")
+        self.assertNotEqual(sandbox.warm_name(CONFIG), sandbox.warm_name(other))
+        self.assertNotEqual(sandbox.slot_volume(CONFIG, 1), sandbox.slot_volume(other, 1))
 
 
 class Ownership(unittest.TestCase):
     def test_owner_is_read_from_the_name(self):
         live = frozenset({"implement.issue7", "review.pr4"})
-        self.assertEqual(sandbox.owner("veridu-run-implement.issue7", live), "implement.issue7")
-        self.assertEqual(sandbox.owner("veridu-run-implement.issue7-sync", live), "implement.issue7")
-        self.assertEqual(sandbox.owner("veridu-run-review.pr4", live), "review.pr4")
+        self.assertEqual(sandbox.owner(CONFIG, "ticketloop-shop-run-implement.issue7", live), "implement.issue7")
+        self.assertEqual(sandbox.owner(CONFIG, "ticketloop-shop-run-implement.issue7-sync", live), "implement.issue7")
+        self.assertEqual(sandbox.owner(CONFIG, "ticketloop-shop-run-review.pr4", live), "review.pr4")
         # A prefix of another job's id is not ownership.
-        self.assertIsNone(sandbox.owner("veridu-run-review.pr46", live))
-        self.assertIsNone(sandbox.owner("veridu-run-implement.issue8", live))
+        self.assertIsNone(sandbox.owner(CONFIG, "ticketloop-shop-run-review.pr46", live))
+        self.assertIsNone(sandbox.owner(CONFIG, "ticketloop-shop-run-implement.issue8", live))
 
     def test_warm_container_is_never_an_orphan(self):
         removed = []
         with (
-            mock.patch.object(sandbox, "live_containers", return_value=[sandbox.WARM_NAME, "veridu-run-review.pr9"]),
+            mock.patch.object(sandbox, "live_containers", return_value=[sandbox.warm_name(CONFIG), "ticketloop-shop-run-review.pr9"]),
             mock.patch.object(sandbox, "remove", side_effect=removed.append),
         ):
-            sandbox.remove_orphans(frozenset())
-        self.assertEqual(removed, ["veridu-run-review.pr9"])
+            sandbox.remove_orphans(CONFIG, frozenset())
+        self.assertEqual(removed, ["ticketloop-shop-run-review.pr9"])
 
 
 class Container(unittest.TestCase):

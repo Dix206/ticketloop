@@ -21,7 +21,9 @@ _SHA = re.compile(r"[0-9a-f]{40}")
 
 
 def git(*args: str, config: Config, check: bool = True) -> str:
-    return run(["git", "-C", str(config.repo_dir), *args], check=check).stdout.strip()
+    """git in the trusted clone; fetch and push authenticate with the project's token (gh's credential helper)."""
+    env = {"GH_TOKEN": config.token, "GIT_TERMINAL_PROMPT": "0"} if config.token else None
+    return run(["git", "-C", str(config.repo_dir), *args], env=env, check=check).stdout.strip()
 
 
 def fetch(config: Config) -> None:
