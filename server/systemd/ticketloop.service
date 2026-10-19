@@ -1,0 +1,14 @@
+# One tick over every registered project. A systemd *user* unit of the loop's user; see
+# docs/operations.md. On the host the loop needs python (via uv), git, gh, docker and, for the
+# read-only job view, herdr: Node, pnpm and the agent CLIs live in the run images.
+[Unit]
+Description=ticketloop supervisor tick
+
+[Service]
+Type=oneshot
+WorkingDirectory=/opt/ticketloop/core
+EnvironmentFile=-/opt/ticketloop/config.env
+Environment=PYTHONPATH=/opt/ticketloop/core
+Environment=PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin
+ExecStart=/opt/ticketloop/core/.venv/bin/python -m ticketloop tick
+TimeoutStartSec=10min

@@ -247,6 +247,12 @@ def _switch(core: CoreConfig, plan: Plan, *, core_moves: bool) -> None:
     if not core_moves:
         log(f"deployed images of {', '.join(sorted(plan.projects))}")
         return
+    # The supervisor's own dependencies, as the new commit's lockfile pins them.
+    synced = run(["uv", "sync", "--frozen", "--no-dev"], cwd=CHECKOUT_DIR, check=False)
+    if synced.returncode != 0:
+        log(f"deployed core {plan.core[:8]}, but uv sync failed; loop paused:\n{(synced.stdout + synced.stderr).strip()[-2000:]}")
+        run(["systemctl", "--user", "stop", jobs.TIMER_UNIT], check=False)
+        return
     run(["systemctl", "--user", "daemon-reload"], check=False)
     # The new code checks the server; this process still runs the old one.
     result = run(

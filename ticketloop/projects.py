@@ -63,10 +63,16 @@ def load(core: CoreConfig, entry: registry.Entry, *, fetch: bool = True) -> Conf
     if fetch:
         _git(repo_dir, "fetch", "origin", "--prune", "--quiet", token=token)
     ref = f"origin/{entry.branch}"
-    text = read_at(repo_dir, ref, PROJECT_FILE)
-    if text is None:
-        raise project.ConfigError(f"{entry.name}:{ref}:{PROJECT_FILE}", ["missing"])
-    spec = project.loads(text, f"{entry.name}:{ref}:{PROJECT_FILE}")
+    if entry.config_dir is not None:
+        log(f"{entry.name}: configuration from {entry.config_dir}, not from {ref}")
+        spec = project.load(entry.config_dir / "project.yaml")
+        slots = project.load_slots(entry.config_dir / "prompts")
+    else:
+        text = read_at(repo_dir, ref, PROJECT_FILE)
+        if text is None:
+            raise project.ConfigError(f"{entry.name}:{ref}:{PROJECT_FILE}", ["missing"])
+        spec = project.loads(text, f"{entry.name}:{ref}:{PROJECT_FILE}")
+        slots = read_slots(repo_dir, ref)
     return for_project(
         core,
         name=entry.name,
@@ -77,7 +83,7 @@ def load(core: CoreConfig, entry: registry.Entry, *, fetch: bool = True) -> Conf
         evidence_repo=entry.evidence_repo,
         run_env_file=entry.run_env_file,
         spec=spec,
-        prompt_slots=read_slots(repo_dir, ref),
+        prompt_slots=slots,
     )
 
 

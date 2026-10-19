@@ -1,0 +1,147 @@
+# Operations
+
+How to set up a server for ticketloop, register projects and run the loop day to day. The
+design behind it: [design.md](design.md); the decisions: [adr/](adr/README.md).
+
+## What runs where
+
+```
+/opt/ticketloop/
+  core/                 checkout of this repo, detached at a commit of `main` (deployed by the loop)
+  config.env            core settings (TICKETLOOP_*), loaded by every unit
+  run.env               model credentials for run containers (never a GitHub token)
+  projects.d/<name>.yaml   the registry, one file per project
+  secrets/<name>.token     each project's bot token (0600)
+  state/  logs/         core state (tick lock, slot pool, model pauses, deploy marker) and build logs
+  projects/<name>/
+    repo/               trusted clone (fetched and pushed only by the supervisor; read-only /mirror in runs)
+    runs/  logs/  state/   job output, job logs, the project's slot lock and bundles
+```
+
+- `ticketloop.timer` (systemd user unit of the loop's user) runs one tick every 5 minutes; every job
+  starts one more tick when it ends.
+- Each job is a transient unit `ticketloop-job-<project>-<kind>.<target>` and runs its repository
+  work in a Sysbox container `ticketloop-<project>-run-<job>`.
+- Images: `ticketloop-runner` (base, from the core) and `ticketloop-<project>` (the project's
+  `.ticketloop/Dockerfile` on top).
+
+## 1. Prepare the server
+
+Ubuntu 24.04, ideally NVMe (the bottleneck of a run is I/O), 4–5 GB RAM per slot plus the host.
+Without nested virtualisation is fine: Sysbox needs none.
+
+1. Create the loop's user (default `agent`), give it SSH access, keep private network access
+   (e.g. a VPN) and SSH hardening to your usual setup.
+2. As root: `sudo bash server/provision.sh` (from a checkout of this repo). It installs Docker and
+   Sysbox, creates the run network `ticketloop-runs` with its firewall, swap, uv, the directory
+   layout and enables lingering for the user.
+3. As the loop's user (log in again for the docker group): `bash server/check-isolation.sh`.
+   Every line must say ok.
+
+## 2. Install the core
+
+As the loop's user:
+
+```bash
+git clone <core repo> /opt/ticketloop/core          # a read-only deploy key is enough
+cd /opt/ticketloop/core
+git checkout --detach origin/main                    # the loop moves a detached checkout only
+uv sync --frozen --no-dev
+gh auth setup-git                                    # git push over https asks gh, which uses each project's GH_TOKEN
+mkdir -p ~/.config/systemd/user
+ln -sf /opt/ticketloop/core/server/systemd/ticketloop.{service,timer} ~/.config/systemd/user/
+systemctl --user daemon-reload
+```
+
+`/opt/ticketloop/config.env` (all optional, defaults in parentheses):
+
+| Variable                           | Meaning                                                              |
+| ---------------------------------- | -------------------------------------------------------------------- |
+| `TICKETLOOP_SLOTS` (1)             | jobs of all projects together                                        |
+| `TICKETLOOP_RUN_NETWORK` (ticketloop-runs) | Docker network of the run containers (provision.sh sets it)  |
+| `TICKETLOOP_RUN_RUNTIME` (sysbox-runc) | container runtime                                                |
+| `TICKETLOOP_RUN_DNS` (1.1.1.1 9.9.9.9) | public resolvers for runs                                        |
+| `TICKETLOOP_RUN_ENV_FILE` (/opt/ticketloop/run.env) | model credentials for the containers               |
+| `TICKETLOOP_RUN_OPENCODE_AUTH` (~/.local/share/opencode/auth.json) | opencode login copied into each run  |
+| `TICKETLOOP_PREWARM` (1)           | keep one container per project with work started ahead             |
+| `TICKETLOOP_HERDR_MIRROR` (1)      | open a read-only herdr workspace per job                            |
+| `TICKETLOOP_AUTO_DEPLOY` (1)       | follow `main` and the projects' integration branches                |
+| `TICKETLOOP_RATE_LIMIT_PAUSE_SEC` (2700) | pause of a model that hit its quota, for every project        |
+| `TICKETLOOP_IMAGE_BUILD_ARGS` ()   | build args of the base image, e.g. `OPENCODE_VERSION=1.2.3`         |
+
+`/opt/ticketloop/run.env`: the model credentials the agents need, e.g.
+`CLAUDE_CODE_OAUTH_TOKEN=…` (from `claude setup-token`). Log in to opencode once
+(`opencode auth login`); its auth file is copied into each run. A GitHub variable in `run.env`
+makes `bootstrap` fail on purpose.
+
+## 3. Register a project
+
+**In the project repo** (merged into its integration branch): a `.ticketloop/` directory with
+
+- `project.yaml`: apps, checks, strategies, models; see [`examples/`](../examples) and
+  `ticketloop validate <repo>` to check it;
+- `prompts/<slot>.md` (optional): project rules for the prompts (`test_commands`, `rules`,
+  `review_notes`, `seed_rule`, `domain_docs`);
+- `Dockerfile`: `ARG BASE_IMAGE=ticketloop-runner:latest` / `FROM ${BASE_IMAGE}`, plus the
+  project's toolchain and a seeded pnpm store (`pnpm fetch --store-dir /opt/pnpm-store`).
+
+The project's CI must upload JSON test results as artifacts named `*-test-report` and ignore
+pushes to `supervisor-staging/**`. Its skills (ticket writing, `pr`, `branch-review`, the verify
+skill named in `live.skill`) stay in the project.
+
+**On GitHub**: a bot account with a fine-grained token for the repo: Contents, Pull requests,
+Issues: read and write; Actions: read; Commit statuses: read and write. For an evidence repo,
+Contents: write there too. Rulesets are optional; with rulesets that require `agent-review` on
+`epic/**`, set `merge.sub_pr: auto-merge`, without them `supervisor`.
+
+**On the server**:
+
+```bash
+install -m 600 /dev/stdin /opt/ticketloop/secrets/shop.token <<< "<bot token>"
+cat > /opt/ticketloop/projects.d/shop.yaml <<'YAML'
+name: shop
+repo: example-org/shop
+token_file: /opt/ticketloop/secrets/shop.token
+git_identity: {name: shop-bot, email: shop-bot@users.noreply.github.com}
+evidence_repo: example-org/shop-agent-evidence   # optional
+branch: develop                                  # where .ticketloop/ is read from
+YAML
+cd /opt/ticketloop/core
+.venv/bin/python -m ticketloop build-image    # trusted clone, base and project images (later: the loop follows by itself)
+.venv/bin/python -m ticketloop bootstrap      # labels, directories, isolation checks per project
+.venv/bin/python -m ticketloop tick --dry-run # what the first tick would do
+systemctl --user enable --now ticketloop.timer
+```
+
+A project that does not load (missing or invalid `project.yaml`, unreadable token) is paused
+alone; the tick logs why.
+
+To try a configuration before it is merged, point `config_dir` in the registry file at a
+directory with `project.yaml` and `prompts/`, and run `tick --dry-run`. Remove `config_dir`
+before the project runs for real: the loop must read its configuration from the integration
+branch.
+
+## 4. Day to day
+
+| Task                         | How                                                                                    |
+| ---------------------------- | -------------------------------------------------------------------------------------- |
+| What would happen next       | `python -m ticketloop status` (slots, paused models, every project's tickets, PRs, epics) |
+| Pause / resume the loop      | `systemctl --user stop ticketloop.timer` / `start`; running jobs finish                 |
+| Pause one project            | `enabled: false` in its registry file                                                   |
+| Follow a job                 | herdr workspace `<project> · <job>`, or `projects/<name>/logs/<key>.<run>.log`          |
+| Running jobs                 | `systemctl --user list-units 'ticketloop-job-*'`, `docker ps --filter label=ticketloop.job` |
+| A job's supervisor output    | `journalctl --user -u ticketloop-job-<project>-<kind>.<target>`                         |
+| Deploy                       | automatic: a merge to the core's `main` or a project's image inputs; build log under `logs/` and `projects/<name>/logs/`; a failed build waits for the next commit |
+| Record a snapshot            | `python -m ticketloop snapshot --project <name> --out <file>`                          |
+| Validate a project file      | `python -m ticketloop validate <path>` (also works on a developer machine)              |
+
+What the labels mean on GitHub: `agent:ready` (queue), `agent:running` (a run works on it),
+`agent:blocked` (self-repair exhausted; a postmortem comment says why; remove it and set
+`agent:ready` to retry), `needs-human` (a negative verdict, a spent limit, or "done, please
+merge"). A run that died (`agent:running` without a live unit) is cleaned up by the next tick.
+
+## 5. Remove a project
+
+Disable it (`enabled: false`), wait until none of its jobs is live, then delete its registry file,
+token and `projects/<name>/`, and its images (`docker image rm ticketloop-<name>:latest`) and slot
+volumes (`docker volume ls | grep ticketloop-<name>-run-docker`).
