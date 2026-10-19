@@ -47,6 +47,7 @@ git clone <core repo> /opt/ticketloop/core          # a read-only deploy key is 
 cd /opt/ticketloop/core
 git checkout --detach origin/main                    # the loop moves a detached checkout only
 uv sync --frozen --no-dev
+gh auth setup-git                                    # git push over https asks gh, which uses each project's GH_TOKEN
 mkdir -p ~/.config/systemd/user
 ln -sf /opt/ticketloop/core/server/systemd/ticketloop.{service,timer} ~/.config/systemd/user/
 systemctl --user daemon-reload
@@ -106,8 +107,8 @@ evidence_repo: example-org/shop-agent-evidence   # optional
 branch: develop                                  # where .ticketloop/ is read from
 YAML
 cd /opt/ticketloop/core
+.venv/bin/python -m ticketloop build-image    # trusted clone, base and project images (later: the loop follows by itself)
 .venv/bin/python -m ticketloop bootstrap      # labels, directories, isolation checks per project
-.venv/bin/python -m ticketloop build-image    # base and project images (later: the loop follows by itself)
 .venv/bin/python -m ticketloop tick --dry-run # what the first tick would do
 systemctl --user enable --now ticketloop.timer
 ```
