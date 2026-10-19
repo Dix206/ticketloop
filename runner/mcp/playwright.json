@@ -1,0 +1,19 @@
+{
+  "mcpServers": {
+    "playwright": {
+      "command": "npx",
+      "args": [
+        "-y",
+        "@playwright/mcp@0.0.83",
+        "--headless",
+        "--isolated",
+        "--browser",
+        "chromium",
+        "--viewport-size",
+        "1280,900",
+        "--output-dir",
+        "${VERIFY_EVIDENCE_DIR:-/tmp/veridu-verify-evidence}"
+      ]
+    }
+  }
+}
