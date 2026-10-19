@@ -104,9 +104,7 @@ class Coverage(unittest.TestCase):
         self.assertEqual(evidence.judged("PASS", None), "PASS+NOTES")
 
     def test_summary_line(self):
-        self.assertEqual(
-            evidence.summary_line(self.entries()), "UI: 1 von 3 Dateien gezeigt, 1 begründet ausgelassen, ⚠️ 1 ohne Begründung"
-        )
+        self.assertEqual(evidence.summary_line(self.entries()), "UI: 1 von 3 Dateien gezeigt, 1 begründet ausgelassen, ⚠️ 1 ohne Begründung")
         self.assertEqual(evidence.summary_line([]), "UI: keine geänderten UI-Dateien")
         self.assertIn("nicht belegt", evidence.summary_line(None))
 

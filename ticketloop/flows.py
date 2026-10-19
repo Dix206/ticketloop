@@ -146,9 +146,7 @@ def run_in_container(
 ) -> Outcome:
     """The job's step in a fresh run container of its own."""
     with sandbox.container(ctx.config, job_id) as box:
-        return run_step(
-            ctx, box, kind=kind, key=key, inputs=inputs, log_path=log_path, take_commits=take_commits, ci_dir=ci_dir
-        )
+        return run_step(ctx, box, kind=kind, key=key, inputs=inputs, log_path=log_path, take_commits=take_commits, ci_dir=ci_dir)
 
 
 def run_step(
@@ -327,7 +325,9 @@ def implement(ctx: Context, number: int) -> None:
             try:
                 outcome = attempt_in_container()
             except CommandError as error:
-                outcome = normalise({"ok": False, "kind": "infra", "detail": str(error)}, exit_code=1, log_path=log_path, job_dir=ctx.job_dir(key))
+                outcome = normalise(
+                    {"ok": False, "kind": "infra", "detail": str(error)}, exit_code=1, log_path=log_path, job_dir=ctx.job_dir(key)
+                )
             if outcome.kind != "infra":
                 break
             log(f"infra failure on attempt {attempt + 1}: {outcome.detail[:300]}")
@@ -358,7 +358,9 @@ def implement(ctx: Context, number: int) -> None:
         _block(
             ctx,
             number,
-            outcome=normalise({"ok": False, "kind": "crash", "detail": repr(error)}, exit_code=1, log_path=log_path, job_dir=ctx.job_dir(key)),
+            outcome=normalise(
+                {"ok": False, "kind": "crash", "detail": repr(error)}, exit_code=1, log_path=log_path, job_dir=ctx.job_dir(key)
+            ),
             log_path=log_path,
             branch=branch,
         )
@@ -402,9 +404,7 @@ def _merge_develop_into(ctx: Context, box: sandbox.Box, epic_branch: str) -> boo
     config = ctx.config
     key = f"sync-{epic_branch.replace('/', '-')}"
     workspace.fetch(config)
-    outcome = run_step(
-        ctx, box, kind="sync", key=key, inputs={"branch": epic_branch}, log_path=ctx.log_path(key), step="sync"
-    )
+    outcome = run_step(ctx, box, kind="sync", key=key, inputs={"branch": epic_branch}, log_path=ctx.log_path(key), step="sync")
     if outcome.kind == "conflict":
         return False
     if not outcome.ok:
@@ -543,9 +543,7 @@ def _review(ctx: Context, number: int, box: sandbox.Box) -> None:
             github.update_marker(number, review="pass")
         return
 
-    comments = [
-        {"path": str(f["path"]), "line": _line(f.get("line")), "side": "RIGHT", "body": str(f["body"])} for f in findings
-    ]
+    comments = [{"path": str(f["path"]), "line": _line(f.get("line")), "side": "RIGHT", "body": str(f["body"])} for f in findings]
     github.post_review(number, sha=sha, body=f"{REVIEW_HEADER_FAIL}\n\n{verdict.get('summary', '')}", comments=comments)
     github.set_status(sha, context=REVIEW_CONTEXT, state="failure", description=f"{len(findings)} Findings")
     ctx.result = f"❌ rot, {len(findings)} Findings (PR #{number})"
@@ -825,19 +823,14 @@ def _fix_pull_request(
         workspace.push(config, outcome.sha, branch)
     github.update_marker(owner, last_fix_range=f"{before}..{outcome.sha}")
     local = "grün" if outcome.gate_ok else f"rot (`{outcome.detail}`)"
-    ctx.result = (
-        f"🔧 Runde {len(rounds)} gepusht: {outcome.extra.get('findings', '?')} Befunde aus {', '.join(red)}, "
-        f"lokal {local}"
-    )
+    ctx.result = f"🔧 Runde {len(rounds)} gepusht: {outcome.extra.get('findings', '?')} Befunde aus {', '.join(red)}, lokal {local}"
 
 
 def epic_fix(ctx: Context, number: int, red: list[str]) -> None:
     config, github = ctx.config, ctx.github
     _, branch = _epic(github, number)
     pr = _epic_pr(github, number, branch, config.develop)
-    _fix_pull_request(
-        ctx, owner=number, pr=pr, branch=branch, red=red, job_key=epic_key(number), protected=True, humans=[number, pr]
-    )
+    _fix_pull_request(ctx, owner=number, pr=pr, branch=branch, red=red, job_key=epic_key(number), protected=True, humans=[number, pr])
 
 
 # ── standalone ticket into develop ───────────────────────────────────────────
@@ -1061,10 +1054,7 @@ def _proposal_note(evidence_dir: Path) -> str:
     proposals = evidence_dir / "map-proposals.md"
     if not proposals.exists():
         return ""
-    note = (
-        f"\n🗺️ Vorschläge für die Feature-Map: `{proposals}` "
-        "(beim nächsten `/maintain-verification-skill` übernehmen)"
-    )
+    note = f"\n🗺️ Vorschläge für die Feature-Map: `{proposals}` (beim nächsten `/maintain-verification-skill` übernehmen)"
     try:
         content = proposals.read_text(encoding="utf-8")
     except OSError:

@@ -69,29 +69,21 @@ def is_suite_wide(app: str, files: Iterable[str]) -> bool:
         inner = app_inner(app, path)
         if inner.startswith(_SUITE_WIDE_PATHS):
             return True
-        if "/" not in inner and (
-            inner in _SUITE_WIDE_NAMES or inner.startswith(("tsconfig", ".env")) or ".config." in inner
-        ):
+        if "/" not in inner and (inner in _SUITE_WIDE_NAMES or inner.startswith(("tsconfig", ".env")) or ".config." in inner):
             return True
     return False
 
 
 def related_files(app: str, files: Iterable[str]) -> list[str]:
     """The files of the change whose module graph decides which tests run."""
-    return [
-        path
-        for path in files_of(app, files)
-        if app_inner(app, path).startswith(_CODE_DIRS) and path.endswith(_CODE_SUFFIXES)
-    ]
+    return [path for path in files_of(app, files) if app_inner(app, path).startswith(_CODE_DIRS) and path.endswith(_CODE_SUFFIXES)]
 
 
 def coverage_sources(app: str, files: Iterable[str]) -> list[str]:
     """Changed sources whose coverage counts (diff-coverage-check.sh narrows them further)."""
     prefix = f"apps/{app}/{F.APP_SUBDIRS.get(app, '')}src/"
     return [
-        path
-        for path in files_of(app, files)
-        if path.startswith(prefix) and path.endswith((".ts", ".tsx")) and not _TEST_FILE.search(path)
+        path for path in files_of(app, files) if path.startswith(prefix) and path.endswith((".ts", ".tsx")) and not _TEST_FILE.search(path)
     ]
 
 

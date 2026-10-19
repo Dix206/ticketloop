@@ -57,7 +57,12 @@ class Findings(unittest.TestCase):
 
     def test_a_test_step_without_a_report_stays_a_step_finding(self):
         with tempfile.TemporaryDirectory() as tmp:
-            root = ci_dir(tmp, [{"name": "Backend Quality Checks", "log": "logs/3.log"}], {"3.log": "Backend\tRun tests with coverage thresholds\tthreshold not met\n"}, {})
+            root = ci_dir(
+                tmp,
+                [{"name": "Backend Quality Checks", "log": "logs/3.log"}],
+                {"3.log": "Backend\tRun tests with coverage thresholds\tthreshold not met\n"},
+                {},
+            )
             found = ci.findings(root)
         self.assertEqual([f.key for f in found], ["backend | Backend Quality Checks | Run tests with coverage thresholds"])
 

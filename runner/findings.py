@@ -91,9 +91,7 @@ def from_test_report(app: str, report: dict[str, Any]) -> list[Finding]:
         file = repo_path(str(result.get("name") or result.get("testFilePath") or ""), app)
         failed = [case for case in result.get("assertionResults") or [] if case.get("status") == "failed"]
         for case in failed:
-            findings.append(
-                Finding(app, "test", file, _case_name(case), clean("\n".join(case.get("failureMessages") or [])))
-            )
+            findings.append(Finding(app, "test", file, _case_name(case), clean("\n".join(case.get("failureMessages") or []))))
         if result.get("status") == "failed" and not failed:
             # The file failed outside a test case: import or syntax error, a failing hook.
             findings.append(Finding(app, "test", file, "(file)", clean(str(result.get("message") or ""))))
@@ -256,7 +254,9 @@ def render_report(findings: list[Finding], *, title: str, limit: int = 400_000) 
     for finding in findings:
         groups.setdefault((finding.check, finding.app, finding.file), []).append(finding)
 
-    parts = [f"# {title}\n\n{len(findings)} finding(s). Findings marked **flaky** failed in a run and passed when re-run without changes.\n"]
+    parts = [
+        f"# {title}\n\n{len(findings)} finding(s). Findings marked **flaky** failed in a run and passed when re-run without changes.\n"
+    ]
     size, omitted = len(parts[0]), 0
     for (check, app, file), items in groups.items():
         heading = f"## {check} · {app or 'repo'}" + (f" · `{file}`" if file else "")

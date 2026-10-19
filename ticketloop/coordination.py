@@ -103,9 +103,7 @@ def _fresh(path: Path, now: float) -> bool:
         return False
 
 
-def read_pool(
-    base: Path, project: str, *, now: float, live_units: Callable[[str], Iterable[str]]
-) -> Pool:
+def read_pool(base: Path, project: str, *, now: float, live_units: Callable[[str], Iterable[str]]) -> Pool:
     """Everything the tick needs from the other projects. `live_units(prefix)`: live job ids."""
     slots, projects = read_settings(base, project)
     others = [p for p in projects if p != project]

@@ -9,7 +9,13 @@ GATE = {
     "agent_sec": 600,
     "gate": {
         "rounds": [
-            {"round": 0, "check_sec": 252, "red": 3, "flaky": 1, "steps": [{"step": "static-backend", "sec": 40}, {"step": "tests-backend", "sec": 212}]},
+            {
+                "round": 0,
+                "check_sec": 252,
+                "red": 3,
+                "flaky": 1,
+                "steps": [{"step": "static-backend", "sec": 40}, {"step": "tests-backend", "sec": 212}],
+            },
             {"round": 1, "fix_sec": 570, "check_sec": 125, "red": 0, "flaky": 0, "steps": [{"step": "tests-backend", "sec": 125}]},
         ],
         "flaky": [],
@@ -35,7 +41,6 @@ class RunRecord(unittest.TestCase):
                 run = timeline.run_record(step="review", seconds=5, ok=True, kind="", extra=extra)
                 self.assertNotIn("rounds", run)
                 self.assertNotIn("agent_sec", run)
-
 
     def test_container_timing_is_kept(self):
         extra = {"agent_sec": 600, "prepare_sec": {"clone": 4.4, "install": 95}}
@@ -73,10 +78,17 @@ class Render(unittest.TestCase):
 
     def test_container_times_per_run(self):
         cold = timeline.run_record(
-            step="implement", seconds=900, ok=True, kind="", extra={"agent_sec": 600, "prepare_sec": {"clone": 4, "install": 95}},
-            ready_sec=190, container="kalt",
+            step="implement",
+            seconds=900,
+            ok=True,
+            kind="",
+            extra={"agent_sec": 600, "prepare_sec": {"clone": 4, "install": 95}},
+            ready_sec=190,
+            container="kalt",
         )
-        warm = timeline.run_record(step="review", seconds=300, ok=True, kind="", extra={"prepare_sec": {"clone": 3}}, ready_sec=2, container="warm")
+        warm = timeline.run_record(
+            step="review", seconds=300, ok=True, kind="", extra={"prepare_sec": {"clone": 3}}, ready_sec=2, container="warm"
+        )
         sync = timeline.run_record(step="sync", seconds=20, ok=True, kind="", extra={}, ready_sec=190, container="kalt")
         inherited = timeline.run_record(step="implement", seconds=900, ok=True, kind="", extra={}, container="geerbt")
         entries = [

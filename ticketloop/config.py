@@ -117,9 +117,7 @@ def load() -> Config:
         run_pids=_env_int("SUPERVISOR_RUN_PIDS", 4096),
         run_dns=tuple(_env("SUPERVISOR_RUN_DNS", "1.1.1.1 9.9.9.9").split()),
         run_env_file=Path(_env("SUPERVISOR_RUN_ENV_FILE", str(root / "deployment" / "run.env"))),
-        run_opencode_auth=Path(
-            _env("SUPERVISOR_RUN_OPENCODE_AUTH", str(Path.home() / ".local" / "share" / "opencode" / "auth.json"))
-        ),
+        run_opencode_auth=Path(_env("SUPERVISOR_RUN_OPENCODE_AUTH", str(Path.home() / ".local" / "share" / "opencode" / "auth.json"))),
         git_name=_env("SUPERVISOR_GIT_NAME", "veridu-agent"),
         git_email=_env("SUPERVISOR_GIT_EMAIL", "veridu-agent@users.noreply.github.com"),
         herdr_mirror=_env("SUPERVISOR_HERDR_MIRROR", "1") not in ("0", "false", "no"),

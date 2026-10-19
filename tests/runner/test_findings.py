@@ -11,9 +11,7 @@ from runner.findings import Finding
 class Paths(unittest.TestCase):
     def test_reports_from_any_machine_end_up_repo_relative(self):
         self.assertEqual(F.repo_path("/work/apps/web-app/src/a.test.tsx", "web-app"), "apps/web-app/src/a.test.tsx")
-        self.assertEqual(
-            F.repo_path("/home/runner/work/app/app/apps/backend/src/x.spec.ts", "backend"), "apps/backend/src/x.spec.ts"
-        )
+        self.assertEqual(F.repo_path("/home/runner/work/app/app/apps/backend/src/x.spec.ts", "backend"), "apps/backend/src/x.spec.ts")
         self.assertEqual(F.repo_path("src/a.ts", "web-app"), "apps/web-app/src/a.ts")
         self.assertEqual(F.repo_path("./src/a.ts", "web-app"), "apps/web-app/src/a.ts")
         self.assertEqual(F.repo_path("apps/web-app/src/a.ts", "web-app"), "apps/web-app/src/a.ts")
@@ -84,7 +82,10 @@ class Parsers(unittest.TestCase):
 
     def test_eslint_warnings_count_too(self):
         report = [
-            {"filePath": "/work/apps/e2e/tests/a.spec.ts", "messages": [{"line": 3, "column": 1, "severity": 1, "message": "no", "ruleId": "r"}]},
+            {
+                "filePath": "/work/apps/e2e/tests/a.spec.ts",
+                "messages": [{"line": 3, "column": 1, "severity": 1, "message": "no", "ruleId": "r"}],
+            },
             {"filePath": "/work/apps/e2e/tests/b.spec.ts", "messages": []},
         ]
         found = F.from_eslint_report("e2e", report)
@@ -142,7 +143,10 @@ class Identity(unittest.TestCase):
     def test_digest_ignores_order_messages_and_flakiness(self):
         a = Finding("web-app", "test", "f.ts", "x", "one")
         b = Finding("backend", "eslint", "g.ts", "", "two")
-        self.assertEqual(F.digest([a, b]), F.digest([Finding("backend", "eslint", "g.ts", "", "other"), Finding("web-app", "test", "f.ts", "x", flaky=True)]))
+        self.assertEqual(
+            F.digest([a, b]),
+            F.digest([Finding("backend", "eslint", "g.ts", "", "other"), Finding("web-app", "test", "f.ts", "x", flaky=True)]),
+        )
         self.assertNotEqual(F.digest([a]), F.digest([a, b]))
 
     def test_kind_names_the_gate_failure(self):

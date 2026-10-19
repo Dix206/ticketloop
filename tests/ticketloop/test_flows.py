@@ -65,7 +65,14 @@ class ImplementChain(unittest.TestCase):
                 return flows.Outcome(ok=True, kind="", detail="", commits=0, gate_ok=True, verdict=None, sha=None, job_dir=tmp)
             kind_ = outcomes.pop(0)
             return flows.Outcome(
-                ok=kind_ == "", kind=kind_, detail="", commits=1, gate_ok=True, verdict=None, sha="a" * 40 if kind_ == "" else None, job_dir=tmp
+                ok=kind_ == "",
+                kind=kind_,
+                detail="",
+                commits=1,
+                gate_ok=True,
+                verdict=None,
+                sha="a" * 40 if kind_ == "" else None,
+                job_dir=tmp,
             )
 
         raw = {"title": "T", "body": ""}
@@ -104,7 +111,10 @@ class ImplementChain(unittest.TestCase):
 class Continue(unittest.TestCase):
     def go(self, ctx, *, action="review-fix", then=None, read=None):
         ran = []
-        with mock.patch.object(flows.decide, "next_step", return_value=flows.decide.Action(action, 12) if action else None) as next_step, mock.patch.object(flows, "log"):
+        with (
+            mock.patch.object(flows.decide, "next_step", return_value=flows.decide.Action(action, 12) if action else None) as next_step,
+            mock.patch.object(flows, "log"),
+        ):
             flows._continue(ctx, "review", read or (lambda: "pr"), then or (lambda: ran.append("fix")))
         return ran, next_step
 
@@ -194,7 +204,9 @@ class ChainedFlows(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             ctx = _ctx(Path(tmp))
             with mock.patch.object(flows, "run_in_container", return_value="x") as own, mock.patch.object(flows, "run_step") as shared:
-                flows._run(ctx, None, job_id="review-fix.pr12", step="review-fix", kind="review-fix", key="k", inputs={}, log_path=Path(tmp))
+                flows._run(
+                    ctx, None, job_id="review-fix.pr12", step="review-fix", kind="review-fix", key="k", inputs={}, log_path=Path(tmp)
+                )
             own.assert_called_once()
             self.assertEqual(own.call_args.kwargs["job_id"], "review-fix.pr12")
             shared.assert_not_called()
@@ -253,13 +265,22 @@ class Deadline(unittest.TestCase):
 class MirrorSteps(unittest.TestCase):
     def test_a_step_gets_its_own_workspace_and_closes_nothing(self):
         config = dataclasses.replace(CONFIG, herdr_mirror=True)
-        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(mirror, "_herdr", return_value={"root_pane": {"pane_id": "p"}}) as herdr, mock.patch.object(mirror, "_close_finished") as close:
+        with (
+            tempfile.TemporaryDirectory() as tmp,
+            mock.patch.object(mirror, "_herdr", return_value={"root_pane": {"pane_id": "p"}}) as herdr,
+            mock.patch.object(mirror, "_close_finished") as close,
+        ):
             mirror.show(config, "review.pr12", Path(tmp) / "x.log", frozenset(), step="review-fix")
         close.assert_not_called()
         self.assertIn("run · review.pr12 → review-fix", herdr.call_args_list[0].args[0])
 
     def test_step_workspaces_live_and_close_with_their_job(self):
-        listing = {"workspaces": [{"label": "run · review.pr12 → review-fix", "workspace_id": "w1"}, {"label": "run · review.pr9 → review-fix", "workspace_id": "w2"}]}
+        listing = {
+            "workspaces": [
+                {"label": "run · review.pr12 → review-fix", "workspace_id": "w1"},
+                {"label": "run · review.pr9 → review-fix", "workspace_id": "w2"},
+            ]
+        }
         with mock.patch.object(mirror, "_herdr", return_value=listing), mock.patch.object(mirror, "run") as run:
             mirror._close_finished(frozenset({"review.pr12"}))
         self.assertEqual([c.args[0][-1] for c in run.call_args_list], ["w2"])
@@ -330,13 +351,17 @@ class LiveScreenshots(unittest.TestCase):
         github.pull_request.return_value = {"head": {"ref": "task/7-x", "sha": "abcdef1234567"}, "body": "## Zusammenfassung\n\nText"}
         github.read_marker.return_value = (1, {})
         github.comment.return_value = {"html_url": "https://github.com/o/r/pull/12#issuecomment-1"}
-        github.put_file.side_effect = lambda repo, path, content, message: {"content": {"html_url": f"https://github.com/{repo}/blob/main/{path}"}}
+        github.put_file.side_effect = lambda repo, path, content, message: {
+            "content": {"html_url": f"https://github.com/{repo}/blob/main/{path}"}
+        }
         job_dir = tmp / "job"
         (job_dir / "evidence").mkdir(parents=True)
         (job_dir / "evidence" / "REQ-X-001-S1-1.png").write_bytes(evidence.PNG_MAGIC)
         outcome = flows.normalise({"ok": True, "verdict": verdict}, exit_code=0, log_path=tmp / "log", job_dir=job_dir)
         with mock.patch.object(flows, "_run", return_value=outcome), mock.patch.object(flows.workspace, "fetch"):
-            flows._live(ctx, marker_number=12, pr_number=12, subject="PR #12", key="pr12", reqs=[], none="-", journeys="", labelled=[12], box=None)
+            flows._live(
+                ctx, marker_number=12, pr_number=12, subject="PR #12", key="pr12", reqs=[], none="-", journeys="", labelled=[12], box=None
+            )
         return github
 
     def test_screenshots_inline_in_comment_and_description(self):
@@ -394,7 +419,6 @@ class ProposalNote(unittest.TestCase):
             note = flows._proposal_note(evidence)
             self.assertIn("gekürzt", note)
             self.assertLess(len(note), 62_000)
-
 
 
 class ReviewSubject(unittest.TestCase):

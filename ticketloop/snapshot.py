@@ -66,9 +66,7 @@ def _pull_request(github: GitHub, config: Config, raw: dict[str, Any], detail: d
     )
 
 
-def _epic(
-    github: GitHub, config: Config, issue: Issue, pr_raw: dict[str, Any] | None, merged_prs: set[int] | frozenset[int]
-) -> Epic:
+def _epic(github: GitHub, config: Config, issue: Issue, pr_raw: dict[str, Any] | None, merged_prs: set[int] | frozenset[int]) -> Epic:
     branch, error = _epic_branch(issue)
     subs = github.sub_issues(issue.number)
     _, state = github.read_marker(issue.number)
@@ -178,8 +176,7 @@ def build(github: GitHub, config: Config, live_jobs: frozenset[str]) -> Snapshot
         {
             number
             for raw in recently_merged
-            if (number := contract.issue_number_of_branch(raw["head"]["ref"])) in open_numbers
-            and number not in pr_issue_numbers
+            if (number := contract.issue_number_of_branch(raw["head"]["ref"])) in open_numbers and number not in pr_issue_numbers
         }
     )
     return Snapshot(

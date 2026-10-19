@@ -105,20 +105,24 @@ yields the action.
 ```python
 SUB_PR = Lifecycle(
     "sub-pr",
-    derive=sub_pr_state,                       # snapshot item → state name
+    derive=sub_pr_state,  # snapshot item → state name
     states=[
-        State("conflicted", [
-            T(Guard("resolver attempts left", lambda pr, c: pr.marker.resolver_attempts < c.resolver_attempts),
-              Job("resolve")),
-            T(Guard("restarts left", ...), Action("discard")),
-            T(otherwise, NeedsHuman("conflict still unresolvable after a restart")),
-        ]),
+        State(
+            "conflicted",
+            [
+                T(Guard("resolver attempts left", lambda pr, c: pr.marker.resolver_attempts < c.resolver_attempts), Job("resolve")),
+                T(Guard("restarts left", ...), Action("discard")),
+                T(otherwise, NeedsHuman("conflict still unresolvable after a restart")),
+            ],
+        ),
         State("unreviewed", [T(always, Job("review"))]),
-        State("review-red", [
-            T(Guard("review rounds left", ...), Job("review-fix"),
-              limit=Limit("review_rounds")),
-            T(otherwise, NeedsHuman("agent-review red after {review_rounds} review fixes")),
-        ]),
+        State(
+            "review-red",
+            [
+                T(Guard("review rounds left", ...), Job("review-fix"), limit=Limit("review_rounds")),
+                T(otherwise, NeedsHuman("agent-review red after {review_rounds} review fixes")),
+            ],
+        ),
         State("review-green", [T(always, Strategy("merge.sub_pr"))]),
     ],
 )
@@ -142,15 +146,18 @@ A **flow** is a set of named **steps** with transitions on the step's outcome, r
 executor. State lives in memory for the duration of the job only; there is no checkpointer.
 
 ```python
-GATE = Flow("gate", start="autofix", steps=[
-    Step("autofix", run=box("check", "autofix"), next="verify"),
-    Step("verify", run=gate.verify, next={"green": END, "red": "flake-check"}),
-    Step("flake-check", run=gate.rerun_failed, next={"only-flaky": END, "red": "fix"}),
-    Step("fix", run=agent("fixer"), next="recheck",
-         limit=Limit("gate_rounds", then=Fail("rounds"))),
-    Step("recheck", run=gate.recheck,
-         next={"green": END, "red": "fix", "same-findings": Fail("no-progress")}),
-], deadline=Limit("gate_timeout_sec", then=Fail("timeout")))
+GATE = Flow(
+    "gate",
+    start="autofix",
+    steps=[
+        Step("autofix", run=box("check", "autofix"), next="verify"),
+        Step("verify", run=gate.verify, next={"green": END, "red": "flake-check"}),
+        Step("flake-check", run=gate.rerun_failed, next={"only-flaky": END, "red": "fix"}),
+        Step("fix", run=agent("fixer"), next="recheck", limit=Limit("gate_rounds", then=Fail("rounds"))),
+        Step("recheck", run=gate.recheck, next={"green": END, "red": "fix", "same-findings": Fail("no-progress")}),
+    ],
+    deadline=Limit("gate_timeout_sec", then=Fail("timeout")),
+)
 ```
 
 Flows nest: `implement` uses `GATE` as a sub-flow. Steps that run repository code call

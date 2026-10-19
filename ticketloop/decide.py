@@ -42,9 +42,7 @@ _NO_POOL = Pool()
 def decide(snapshot: Snapshot, config: Config, pool: Pool = _NO_POOL) -> list[Action]:
     """`pool`: the server-wide slots shared with other projects (supervisor/coordination.py)."""
     actions, in_flight, new = _candidates(snapshot, config)
-    take_in_flight, take_new = allocate(
-        pool, own_live=len(snapshot.live_jobs), in_flight=len(in_flight), new=len(new), now=snapshot.now
-    )
+    take_in_flight, take_new = allocate(pool, own_live=len(snapshot.live_jobs), in_flight=len(in_flight), new=len(new), now=snapshot.now)
     return actions + in_flight[:take_in_flight] + new[:take_new]
 
 
@@ -71,9 +69,7 @@ def _candidates(snapshot: Snapshot, config: Config) -> tuple[list[Action], list[
         if action is not None:
             (in_flight if action.kind in JOB_KINDS else actions).append(action)
     new = [
-        Action("implement", ticket.number)
-        for ticket in sorted(snapshot.tickets, key=lambda t: t.number)
-        if _is_pullable(ticket, snapshot)
+        Action("implement", ticket.number) for ticket in sorted(snapshot.tickets, key=lambda t: t.number) if _is_pullable(ticket, snapshot)
     ]
     return actions, in_flight, new
 
@@ -146,9 +142,7 @@ def _decide_pull_request(pr: PullRequest, snapshot: Snapshot, config: Config) ->
     if pr.review_state in ("failure", "error"):
         if pr.marker.get("review_rounds", 0) < config.review_rounds:
             return Action("review-fix", pr.number)
-        return Action(
-            "needs-human", pr.number, detail=f"agent-review nach {config.review_rounds} Nachbesserungen rot"
-        )
+        return Action("needs-human", pr.number, detail=f"agent-review nach {config.review_rounds} Nachbesserungen rot")
     return None
 
 
@@ -168,9 +162,7 @@ def _decide_standalone(pr: PullRequest, config: Config) -> Action | None:
             return Action("review", pr.number)
         if pr.marker.get("review_rounds", 0) < config.review_rounds:
             return Action("review-fix", pr.number)
-        return Action(
-            "needs-human", pr.number, detail=f"agent-review nach {config.review_rounds} Nachbesserungen rot"
-        )
+        return Action("needs-human", pr.number, detail=f"agent-review nach {config.review_rounds} Nachbesserungen rot")
     if not pr.marker.get("finished"):
         if pr.marker.get("finish_attempts", 0) >= MAX_JOB_ATTEMPTS:
             return Action("needs-human", pr.number, detail="branch-review zweimal ohne Ergebnis beendet")
@@ -194,7 +186,9 @@ def _live_step(target: int, head_sha: str, marker: dict, *, verify: str) -> Acti
     verdict = marker.get("live", {}).get(head_sha)
     if verdict == "pass":
         return Action(
-            "needs-human", target, detail="CI und Live-Verifikation grün. Merge-Risiko steht in der PR-Beschreibung, die Entscheidung ist deine."
+            "needs-human",
+            target,
+            detail="CI und Live-Verifikation grün. Merge-Risiko steht in der PR-Beschreibung, die Entscheidung ist deine.",
         )
     if verdict == "fail":
         return Action("needs-human", target, detail="Live-Verifikation rot")

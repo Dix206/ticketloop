@@ -104,9 +104,7 @@ class GitHub:
         created = []
         for name, (color, description) in LABELS.items():
             if name not in existing:
-                self.api(
-                    "repos/{repo}/labels", method="POST", body={"name": name, "color": color, "description": description}
-                )
+                self.api("repos/{repo}/labels", method="POST", body={"name": name, "color": color, "description": description})
                 created.append(name)
         return created
 
@@ -167,9 +165,7 @@ class GitHub:
         self.api(f"repos/{{repo}}/pulls/{number}/update-branch", method="PUT", body={"expected_head_sha": head_sha})
 
     def create_pull_request(self, *, head: str, base: str, title: str, body: str) -> int:
-        created = self.api(
-            "repos/{repo}/pulls", method="POST", body={"head": head, "base": base, "title": title, "body": body}
-        )
+        created = self.api("repos/{repo}/pulls", method="POST", body={"head": head, "base": base, "title": title, "body": body})
         return created["number"]
 
     def set_pull_request_body(self, number: int, body: str) -> None:

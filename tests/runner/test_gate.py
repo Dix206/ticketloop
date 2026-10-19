@@ -222,7 +222,9 @@ class Loop(unittest.TestCase):
         checker = FakeChecker(**{"tests:backend:related": [[TEST_B]], "tests:backend:files": [[TEST_B]]})
         agents = FakeAgents()
         with tempfile.TemporaryDirectory() as tmp, patched_git([["apps/backend/src/b.ts"]]):
-            result = loop_with(checker, agents, tmp, change=["apps/backend/src/b.ts"], rounds=1, scope=gate.Scope(coverage=False)).run([LINT, TEST_B])
+            result = loop_with(checker, agents, tmp, change=["apps/backend/src/b.ts"], rounds=1, scope=gate.Scope(coverage=False)).run(
+                [LINT, TEST_B]
+            )
         self.assertFalse(result.ok)
         self.assertEqual(result.kind, "test")
         self.assertEqual(len(agents.prompts), 1)
@@ -274,7 +276,12 @@ class RunGate(unittest.TestCase):
                     mock.patch.object(gate.Checker, "autofix"),
                 ):
                     result = gate.run_gate(
-                        gate.GateSettings(fixer_model="m"), Path(tmp), base=base, job_dir=Path(tmp), agents=FakeAgents(), context="c"  # type: ignore[arg-type]
+                        gate.GateSettings(fixer_model="m"),
+                        Path(tmp),
+                        base=base,
+                        job_dir=Path(tmp),
+                        agents=FakeAgents(),
+                        context="c",  # type: ignore[arg-type]
                     )
                 self.assertTrue(result.ok)
                 self.assertEqual(seen["specs"], specs)
@@ -282,7 +289,9 @@ class RunGate(unittest.TestCase):
 
     def test_infra_before_anything_runs(self):
         with mock.patch.object(gate, "preflight", return_value="docker info: down"):
-            result = gate.run_gate(gate.GateSettings(fixer_model="m"), Path("/tmp"), base="develop", job_dir=Path("/tmp"), agents=FakeAgents(), context="c")  # type: ignore[arg-type]
+            result = gate.run_gate(
+                gate.GateSettings(fixer_model="m"), Path("/tmp"), base="develop", job_dir=Path("/tmp"), agents=FakeAgents(), context="c"
+            )  # type: ignore[arg-type]
         self.assertEqual((result.ok, result.kind), (False, "infra"))
 
 

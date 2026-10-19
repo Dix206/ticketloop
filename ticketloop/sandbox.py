@@ -101,21 +101,30 @@ def env_file_problems(path: Path) -> list[str]:
 def run_args(config: Config, *, name: str, job_id: str, slot: int) -> list[str]:
     """`docker run` for one job. Pure, so the isolation flags are covered by tests."""
     args = [
-        "docker", "run", "--detach",
-        "--name", name,
-        "--hostname", "veridu-run",
+        "docker",
+        "run",
+        "--detach",
+        "--name",
+        name,
+        "--hostname",
+        "veridu-run",
         f"--runtime={config.run_runtime}",
         f"--network={config.run_network}",
         f"--memory={config.run_memory}",
         f"--memory-swap={config.run_memory}",
         f"--cpus={config.run_cpus}",
         f"--pids-limit={config.run_pids}",
-        "--label", f"{JOB_LABEL}={job_id}",
-        "--label", f"{SLOT_LABEL}={slot}",
-        "--volume", f"{config.repo_dir}:/mirror:ro",
-        "--volume", f"{slot_volume(slot)}:/var/lib/docker",
+        "--label",
+        f"{JOB_LABEL}={job_id}",
+        "--label",
+        f"{SLOT_LABEL}={slot}",
+        "--volume",
+        f"{config.repo_dir}:/mirror:ro",
+        "--volume",
+        f"{slot_volume(slot)}:/var/lib/docker",
         # Anonymous: created with the container, removed with it (`docker rm -v`).
-        "--volume", "/vol",
+        "--volume",
+        "/vol",
     ]
     for server in config.run_dns:
         args += ["--dns", server]
@@ -153,7 +162,7 @@ def owner(name: str, live_jobs: frozenset[str]) -> str | None:
 
 
 def _used_slots() -> set[int]:
-    result = run(["docker", "ps", "--all", "--filter", f"label={SLOT_LABEL}", "--format", "{{.Label \"" + SLOT_LABEL + "\"}}"], check=False)
+    result = run(["docker", "ps", "--all", "--filter", f"label={SLOT_LABEL}", "--format", '{{.Label "' + SLOT_LABEL + '"}}'], check=False)
     return {int(value) for value in result.stdout.split() if value.isdigit()}
 
 
@@ -173,7 +182,7 @@ def remove_orphans(live_jobs: frozenset[str]) -> None:
 def _warm_state(config: Config) -> tuple[bool, str] | None:
     """(running, fingerprint label) of the warm container, None if there is none."""
     result = run(
-        ["docker", "inspect", "--format", "{{.State.Running}}\t{{index .Config.Labels \"" + WARM_LABEL + "\"}}", WARM_NAME],
+        ["docker", "inspect", "--format", '{{.State.Running}}\t{{index .Config.Labels "' + WARM_LABEL + '"}}', WARM_NAME],
         check=False,
     )
     if result.returncode != 0:
@@ -244,7 +253,7 @@ def _adopt(config: Config, name: str) -> int | None:
     if not running or not image_id or label != fingerprint(config, image_id):
         remove(WARM_NAME)
         return None
-    slot = run(["docker", "inspect", "--format", "{{index .Config.Labels \"" + SLOT_LABEL + "\"}}", WARM_NAME], check=False)
+    slot = run(["docker", "inspect", "--format", '{{index .Config.Labels "' + SLOT_LABEL + '"}}', WARM_NAME], check=False)
     if not slot.stdout.strip().isdigit() or run(["docker", "rename", WARM_NAME, name], check=False).returncode != 0:
         return None
     if run(["docker", "update", f"--cpu-shares={DEFAULT_CPU_SHARES}", name], check=False).returncode != 0:
@@ -382,7 +391,7 @@ def isolation_problems(config: Config) -> list[str]:
     if network.returncode != 0:
         problems.append(f"network {config.run_network} is missing (tools/agent-server/provision.sh creates it)")
     else:
-        options = (json.loads(network.stdout)[0].get("Options") or {})
+        options = json.loads(network.stdout)[0].get("Options") or {}
         if options.get("com.docker.network.bridge.enable_icc") != "false":
             problems.append(f"network {config.run_network} allows traffic between run containers (enable_icc)")
     if run(["docker", "image", "inspect", config.run_image], check=False).returncode != 0:

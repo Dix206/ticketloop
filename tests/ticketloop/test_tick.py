@@ -105,7 +105,6 @@ class FinishedJob(unittest.TestCase):
         self.assertTrue(skipping & tick.fcntl.LOCK_NB)
 
 
-
 class SlotPool(unittest.TestCase):
     def run_tick(self, pool_dir: Path, *, actions, in_flight, hold=False):
         state = tempfile.TemporaryDirectory()

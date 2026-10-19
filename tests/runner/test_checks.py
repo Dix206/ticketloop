@@ -61,7 +61,9 @@ class Coverage(unittest.TestCase):
                 return 0, directory / "output.log"
 
             with mock.patch.object(checker, "_script", side_effect=script):
-                found = checker.tests("web-app", "related", ["apps/web-app/src/a.ts"], coverage=["apps/web-app/src/a.ts", "apps/web-app/src/gone.ts"])
+                found = checker.tests(
+                    "web-app", "related", ["apps/web-app/src/a.ts"], coverage=["apps/web-app/src/a.ts", "apps/web-app/src/gone.ts"]
+                )
         self.assertEqual(found, [])
         self.assertEqual(checker.coverage["web-app"], {"apps/web-app/src/a.ts": {1: 0, 2: 0}, "apps/web-app/src/b.ts": {1: 1}})
 

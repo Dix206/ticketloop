@@ -340,7 +340,9 @@ class EpicEnd(unittest.TestCase):
         self.assertEqual(kinds(decide(snap(epics=[died]), CONFIG)), [("needs-human", 1)])
 
     def test_live_verification_that_died_twice_on_this_head_is_not_restarted(self):
-        died = epic(pr=self.epic_pr, checks={"x": "success"}, marker={"described": True, "live": {"sha1": "running"}, "live_attempts": {"sha1": 2}})
+        died = epic(
+            pr=self.epic_pr, checks={"x": "success"}, marker={"described": True, "live": {"sha1": "running"}, "live_attempts": {"sha1": 2}}
+        )
         self.assertEqual(kinds(decide(snap(epics=[died]), CONFIG)), [("needs-human", 1)])
         new_head = dataclasses.replace(died, pr=dataclasses.replace(self.epic_pr, head_sha="sha2"))
         self.assertEqual(kinds(decide(snap(epics=[new_head]), CONFIG)), [("live-verify", 1)])
@@ -366,8 +368,14 @@ class NextStep(unittest.TestCase):
             ("review", pr(20, review_state="success")),
             ("review", standalone(review_state="failure")),
             ("pr-describe", standalone(marker={**self.finished, "described": True}, checks={"Quality": "success"})),
-            ("pr-describe", standalone(marker={**self.finished, "described": True, "live": {"abc": "pass"}}, checks={"Quality": "success"})),
-            ("pr-describe", standalone(marker={**self.finished, "described": True, "live_attempts": {"abc": 2}}, checks={"Quality": "success"})),
+            (
+                "pr-describe",
+                standalone(marker={**self.finished, "described": True, "live": {"abc": "pass"}}, checks={"Quality": "success"}),
+            ),
+            (
+                "pr-describe",
+                standalone(marker={**self.finished, "described": True, "live_attempts": {"abc": 2}}, checks={"Quality": "success"}),
+            ),
         ]
         for after, target in cases:
             with self.subTest(after=after, marker=target.marker, review=target.review_state):

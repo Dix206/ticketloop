@@ -194,8 +194,7 @@ class FixLoop:
     def recheck_plan(self, previous: list[Finding], fixer_changed: list[str]) -> Plan:
         files = self.change()
         plan = Plan(
-            static={f.app for f in previous if f.check in (*STATIC_CHECKS, "static") and f.app}
-            | set(checks.apps_of(fixer_changed)),
+            static={f.app for f in previous if f.check in (*STATIC_CHECKS, "static") and f.app} | set(checks.apps_of(fixer_changed)),
             specs=(self.scope.specs and bool(fixer_changed)) or any(f.check == "specs-coverage" for f in previous),
             scripts={f.check for f in previous if f.check in SCRIPT_CHECKS},
         )

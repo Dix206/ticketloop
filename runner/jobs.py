@@ -231,9 +231,7 @@ def implement(job: Job) -> Result:
     base, branch = i["base"], i["branch"]
     prepare(job, branch=branch, start=f"origin/{base}")
     started = time.monotonic()
-    agent = job.agents.opencode(
-        agent=job.settings["implementer_agent"], prompt=_implement_prompt(job), workspace=job.work
-    )
+    agent = job.agents.opencode(agent=job.settings["implementer_agent"], prompt=_implement_prompt(job), workspace=job.work)
     agent_sec = round(time.monotonic() - started)
     commit_all(f"feat: {i['title']} (#{i['issue']})")
     if commits_ahead(f"origin/{base}") == 0:
@@ -295,11 +293,7 @@ def _reqs_line(reqs: list[str], e2e_reqs: list[str]) -> str:
 def _epic_journeys(develop: str) -> tuple[str, ...]:
     """Journey files the epic touched (this run's commits included), repo-relative."""
     changed = git("diff", "--name-only", f"origin/{develop}...HEAD")
-    return tuple(
-        name
-        for name in changed.splitlines()
-        if name.startswith("apps/e2e/tests/journeys/") and name.endswith(".spec.ts")
-    )
+    return tuple(name for name in changed.splitlines() if name.startswith("apps/e2e/tests/journeys/") and name.endswith(".spec.ts"))
 
 
 def _from_gate(result: gate.GateResult, base: str, agent_sec: int) -> Result:

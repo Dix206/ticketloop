@@ -31,8 +31,13 @@ def live_jobs(prefix: str = UNIT_PREFIX) -> frozenset[str]:
     """Live job ids of this project, or of another one's `prefix` (all run as user `agent`)."""
     result = run(
         [
-            "systemctl", "--user", "list-units", f"{prefix}*",
-            "--state=active,activating,reloading,deactivating", "--no-legend", "--plain",
+            "systemctl",
+            "--user",
+            "list-units",
+            f"{prefix}*",
+            "--state=active,activating,reloading,deactivating",
+            "--no-legend",
+            "--plain",
         ],
         check=False,
     )
@@ -47,7 +52,10 @@ def live_jobs(prefix: str = UNIT_PREFIX) -> frozenset[str]:
 def systemd_run(unit: str, args: list[str], *properties: str) -> list[str]:
     """`systemd-run` for `python3 -m ticketloop <args>` as a transient user unit."""
     cmd = [
-        "systemd-run", "--user", "--collect", "--quiet",
+        "systemd-run",
+        "--user",
+        "--collect",
+        "--quiet",
         f"--unit={unit}",
         f"--working-directory={TOOLS_DIR}",
         f"--setenv=PYTHONPATH={TOOLS_DIR}",

@@ -42,9 +42,7 @@ class Agents:
     claude_model: str
     timeout_sec: int
 
-    def opencode(
-        self, *, agent: str, prompt: str, workspace: Path, read_only: bool = False, model: str | None = None
-    ) -> AgentResult:
+    def opencode(self, *, agent: str, prompt: str, workspace: Path, read_only: bool = False, model: str | None = None) -> AgentResult:
         cmd = ["opencode", "run", "--agent", agent, "--dir", str(workspace)]
         if model:
             cmd += ["--model", model]

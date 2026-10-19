@@ -64,11 +64,7 @@ def run_record(
     for entry in gate.get("rounds") or []:
         if not isinstance(entry, dict):
             continue
-        steps = [
-            {"step": str(s.get("step", "?"))[:40], "sec": s.get("sec")}
-            for s in entry.get("steps") or []
-            if isinstance(s, dict)
-        ]
+        steps = [{"step": str(s.get("step", "?"))[:40], "sec": s.get("sec")} for s in entry.get("steps") or [] if isinstance(s, dict)]
         rounds.append({k: entry.get(k) for k in ("round", "fix_sec", "check_sec", "red", "flaky")} | {"steps": steps})
     record: dict[str, Any] = {"step": step, "sec": round(seconds), "ok": ok, "kind": kind}
     if isinstance(extra.get("agent_sec"), (int, float)):

@@ -10,7 +10,17 @@ from runner.templates import PROMPTS_DIR
 # would raise KeyError in production, mid-run.
 FLOW_ARGUMENTS = {
     "implement": {
-        "repo", "issue", "type", "reqs", "branch", "base", "epic_line", "title", "body", "type_instruction", "e2e_note",
+        "repo",
+        "issue",
+        "type",
+        "reqs",
+        "branch",
+        "base",
+        "epic_line",
+        "title",
+        "body",
+        "type_instruction",
+        "e2e_note",
     },
     "review": {"repo", "pr", "head", "sha", "base", "issue", "type", "criteria", "reqs", "issue_text", "pr_text"},
     "review-fix": {"repo", "pr", "issue", "branch", "base", "reqs", "findings"},

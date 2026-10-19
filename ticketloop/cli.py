@@ -58,9 +58,7 @@ def _status(cfg: config_module.Config) -> int:
 
 def _job(cfg: config_module.Config, kind: str, target: int, extra: dict) -> int:
     run_id = f"{time.strftime('%Y%m%d-%H%M%S')}-{uuid.uuid4().hex[:6]}"
-    ctx = flows.Context(
-        config=cfg, github=GitHub(cfg.repo), run_id=run_id, deadline=time.monotonic() + jobs.runtime_max_sec(kind, cfg)
-    )
+    ctx = flows.Context(config=cfg, github=GitHub(cfg.repo), run_id=run_id, deadline=time.monotonic() + jobs.runtime_max_sec(kind, cfg))
     log(f"job {kind} #{target} run {run_id}")
     handlers = {
         "implement": lambda: flows.implement(ctx, target),
@@ -108,7 +106,9 @@ def main(argv: list[str] | None = None) -> None:
     parser = argparse.ArgumentParser(prog="ticketloop")
     commands = parser.add_subparsers(dest="command", required=True)
     commands.add_parser("bootstrap", help="create labels and directories, check the run-container setup (idempotent)")
-    build_parser = commands.add_parser("build-image", help="build the run image from origin/develop now (ticks deploy develop by themselves)")
+    build_parser = commands.add_parser(
+        "build-image", help="build the run image from origin/develop now (ticks deploy develop by themselves)"
+    )
     build_parser.add_argument("--deploy", metavar="SHA", help="build SHA under the staged tag (what the veridu-deploy unit runs)")
     tick_parser = commands.add_parser("tick", help="one supervisor tick")
     tick_parser.add_argument("--dry-run", action="store_true", help="decide and print, change nothing")

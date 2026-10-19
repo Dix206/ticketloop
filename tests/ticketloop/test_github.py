@@ -83,9 +83,7 @@ class CiState(unittest.TestCase):
     def test_newest_run_wins_for_a_repeated_job(self):
         github = FakeApi(
             {
-                "actions/runs": {
-                    "workflow_runs": [_run(2, "CI", "2026-01-01T11:00:00Z"), _run(1, "CI", "2026-01-01T10:00:00Z")]
-                },
+                "actions/runs": {"workflow_runs": [_run(2, "CI", "2026-01-01T11:00:00Z"), _run(1, "CI", "2026-01-01T10:00:00Z")]},
                 "actions/runs/1/jobs": {"jobs": [_job(1, 11, "test", "completed", "failure")]},
                 "actions/runs/2/jobs": {"jobs": [_job(2, 22, "test", "completed", "success")]},
                 f"commits/{SHA}/status": {"statuses": []},

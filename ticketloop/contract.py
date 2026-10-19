@@ -82,9 +82,7 @@ def parse_epic_branch(body: str) -> str:
 
 
 def slugify(title: str, max_len: int = 40) -> str:
-    ascii_title = (
-        unicodedata.normalize("NFKD", title.replace("ß", "ss")).encode("ascii", "ignore").decode()
-    )
+    ascii_title = unicodedata.normalize("NFKD", title.replace("ß", "ss")).encode("ascii", "ignore").decode()
     slug = re.sub(r"[^a-z0-9]+", "-", ascii_title.lower()).strip("-")
     return slug[:max_len].rstrip("-") or "ticket"
 
