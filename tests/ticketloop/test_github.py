@@ -1,0 +1,139 @@
+from __future__ import annotations
+
+import unittest
+from typing import Any
+
+from ticketloop.github import GitHub
+
+SHA = "a" * 40
+
+
+class FakeApi(GitHub):
+    def __init__(self, responses: dict[str, Any]) -> None:
+        super().__init__("o/r")
+        self.responses = responses
+        self.paths: list[str] = []
+
+    def api(self, path: str, *, method: str = "GET", body: Any = None, paginate: bool = False) -> Any:
+        self.paths.append(path)
+        return self.responses[path.split("?")[0].replace("repos/{repo}/", "")]
+
+
+def _run(run_id: int, name: str, created: str, **extra: Any) -> dict[str, Any]:
+    return {"id": run_id, "name": name, "created_at": created, "html_url": f"https://x/runs/{run_id}", **extra}
+
+
+def _job(run_id: int, job_id: int, name: str, status: str, conclusion: str | None) -> dict[str, Any]:
+    return {
+        "name": name,
+        "status": status,
+        "conclusion": conclusion,
+        "html_url": f"https://github.com/o/r/actions/runs/{run_id}/job/{job_id}",
+    }
+
+
+class CiState(unittest.TestCase):
+    def test_jobs_and_statuses_without_the_checks_api(self):
+        github = FakeApi(
+            {
+                "actions/runs": {"workflow_runs": [_run(1, "Quality Checks", "2026-01-01T10:00:00Z")]},
+                "actions/runs/1/jobs": {
+                    "jobs": [
+                        _job(1, 11, "Backend / test", "completed", "success"),
+                        _job(1, 12, "Web / test", "completed", "failure"),
+                        _job(1, 13, "E2E", "in_progress", None),
+                        _job(1, 14, "Docs", "completed", "skipped"),
+                    ]
+                },
+                f"commits/{SHA}/status": {
+                    "statuses": [
+                        {"context": "agent-review", "state": "success"},
+                        {"context": "legacy", "state": "error"},
+                        {"context": "live-verification", "state": "failure"},
+                    ]
+                },
+            }
+        )
+        self.assertEqual(
+            github.pr_checks(7, SHA),
+            {
+                "Backend / test": "success",
+                "Web / test": "failure",
+                "E2E": "pending",
+                "Docs": "skipped",
+                "agent-review": "success",
+                "legacy": "failure",
+            },
+        )
+        self.assertFalse(any("check-runs" in path or "statusCheckRollup" in path for path in github.paths))
+
+    def test_links_point_at_the_job_and_are_empty_for_statuses(self):
+        github = FakeApi(
+            {
+                "actions/runs": {"workflow_runs": [_run(5, "CI", "2026-01-01T10:00:00Z")]},
+                "actions/runs/5/jobs": {"jobs": [_job(5, 55, "Web / test", "completed", "failure")]},
+                f"commits/{SHA}/status": {"statuses": [{"context": "agent-review", "state": "success"}]},
+            }
+        )
+        self.assertEqual(
+            github.check_links(7, SHA),
+            {"Web / test": "https://github.com/o/r/actions/runs/5/job/55", "agent-review": ""},
+        )
+
+    def test_newest_run_wins_for_a_repeated_job(self):
+        github = FakeApi(
+            {
+                "actions/runs": {
+                    "workflow_runs": [_run(2, "CI", "2026-01-01T11:00:00Z"), _run(1, "CI", "2026-01-01T10:00:00Z")]
+                },
+                "actions/runs/1/jobs": {"jobs": [_job(1, 11, "test", "completed", "failure")]},
+                "actions/runs/2/jobs": {"jobs": [_job(2, 22, "test", "completed", "success")]},
+                f"commits/{SHA}/status": {"statuses": []},
+            }
+        )
+        self.assertEqual(github.pr_checks(7, SHA), {"test": "success"})
+
+    def test_a_run_without_jobs_stands_in_for_them(self):
+        github = FakeApi(
+            {
+                "actions/runs": {
+                    "workflow_runs": [
+                        _run(1, "Broken", "2026-01-01T10:00:00Z", status="completed", conclusion="startup_failure"),
+                        _run(2, "Queued", "2026-01-01T10:01:00Z", status="queued", conclusion=None),
+                    ]
+                },
+                "actions/runs/1/jobs": {"jobs": []},
+                "actions/runs/2/jobs": {"jobs": []},
+                f"commits/{SHA}/status": {"statuses": []},
+            }
+        )
+        self.assertEqual(github.pr_checks(7, SHA), {"Broken": "startup_failure", "Queued": "pending"})
+
+    def test_pages_are_merged(self):
+        github = FakeApi(
+            {
+                "actions/runs": [
+                    {"workflow_runs": [_run(1, "A", "2026-01-01T10:00:00Z")]},
+                    {"workflow_runs": [_run(2, "B", "2026-01-01T10:01:00Z")]},
+                ],
+                "actions/runs/1/jobs": {"jobs": [_job(1, 11, "a", "completed", "success")]},
+                "actions/runs/2/jobs": {"jobs": [_job(2, 22, "b", "completed", "success")]},
+                f"commits/{SHA}/status": {"statuses": []},
+            }
+        )
+        self.assertEqual(github.pr_checks(7, SHA), {"a": "success", "b": "success"})
+
+    def test_head_sha_is_looked_up_when_not_given(self):
+        github = FakeApi(
+            {
+                "pulls/7": {"head": {"sha": SHA}},
+                "actions/runs": {"workflow_runs": []},
+                f"commits/{SHA}/status": {"statuses": []},
+            }
+        )
+        self.assertEqual(github.pr_checks(7), {})
+        self.assertIn(f"repos/{{repo}}/actions/runs?head_sha={SHA}&per_page=100", github.paths)
+
+
+if __name__ == "__main__":
+    unittest.main()

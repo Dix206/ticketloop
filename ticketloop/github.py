@@ -1,0 +1,290 @@
+"""Thin wrapper over the `gh` CLI. Every call goes through the bot's token (`gh auth`)."""
+
+from __future__ import annotations
+
+import base64
+import json
+from pathlib import Path
+from typing import Any
+from urllib.parse import quote
+
+from ticketloop import marker
+from ticketloop.model import LABELS, LIVE_CONTEXT
+from ticketloop.shell import CommandError, run
+
+
+def _decode_pages(text: str) -> Any:
+    """`gh api --paginate` prints one JSON document per page; arrays are flattened."""
+    decoder = json.JSONDecoder()
+    position, documents = 0, []
+    text = text.strip()
+    while position < len(text):
+        document, position = decoder.raw_decode(text, position)
+        documents.append(document)
+        while position < len(text) and text[position].isspace():
+            position += 1
+    if len(documents) == 1:
+        return documents[0]
+    if all(isinstance(document, list) for document in documents):
+        return [item for document in documents for item in document]
+    return documents
+
+
+def _status_state(state: str) -> str:
+    state = (state or "").lower()
+    return {"expected": "pending", "error": "failure"}.get(state, state)
+
+
+def _items(data: Any, key: str) -> list[dict[str, Any]]:
+    """The `key` list of an object endpoint, whether `--paginate` returned one page or several."""
+    pages = data if isinstance(data, list) else [data or {}]
+    return [item for page in pages for item in page.get(key, [])]
+
+
+class GitHub:
+    def __init__(self, repo: str) -> None:
+        self.repo = repo
+
+    # ── transport ────────────────────────────────────────────────────────────
+
+    def api(self, path: str, *, method: str = "GET", body: dict[str, Any] | None = None, paginate: bool = False) -> Any:
+        cmd = ["gh", "api", "-X", method, path.replace("{repo}", self.repo)]
+        if paginate:
+            cmd.append("--paginate")
+        if body is not None:
+            cmd += ["--input", "-"]
+        result = run(cmd, input_text=json.dumps(body) if body is not None else None)
+        return _decode_pages(result.stdout) if result.stdout.strip() else None
+
+    def api_or_none(self, path: str) -> Any:
+        try:
+            return self.api(path)
+        except CommandError as error:
+            if "HTTP 404" in error.output:
+                return None
+            raise
+
+    # ── issues ───────────────────────────────────────────────────────────────
+
+    def open_issues(self) -> list[dict[str, Any]]:
+        items = self.api("repos/{repo}/issues?state=open&per_page=100", paginate=True) or []
+        return [item for item in items if "pull_request" not in item]
+
+    def issue(self, number: int) -> dict[str, Any]:
+        return self.api(f"repos/{{repo}}/issues/{number}")
+
+    def parent(self, number: int) -> dict[str, Any] | None:
+        return self.api_or_none(f"repos/{{repo}}/issues/{number}/parent")
+
+    def sub_issues(self, number: int) -> list[dict[str, Any]]:
+        return self.api(f"repos/{{repo}}/issues/{number}/sub_issues?per_page=100", paginate=True) or []
+
+    def blocked_by(self, number: int) -> list[dict[str, Any]]:
+        return self.api_or_none(f"repos/{{repo}}/issues/{number}/dependencies/blocked_by?per_page=100") or []
+
+    def comment(self, number: int, body: str) -> dict[str, Any] | None:
+        return self.api(f"repos/{{repo}}/issues/{number}/comments", method="POST", body={"body": body})
+
+    def add_labels(self, number: int, *labels: str) -> None:
+        self.api(f"repos/{{repo}}/issues/{number}/labels", method="POST", body={"labels": list(labels)})
+
+    def remove_label(self, number: int, label: str) -> None:
+        try:
+            self.api(f"repos/{{repo}}/issues/{number}/labels/{label.replace(':', '%3A')}", method="DELETE")
+        except CommandError as error:
+            if "HTTP 404" not in error.output:
+                raise
+
+    def close_issue(self, number: int, comment: str) -> None:
+        self.comment(number, comment)
+        self.api(f"repos/{{repo}}/issues/{number}", method="PATCH", body={"state": "closed", "state_reason": "completed"})
+
+    def ensure_labels(self) -> list[str]:
+        existing = {label["name"] for label in self.api("repos/{repo}/labels?per_page=100", paginate=True) or []}
+        created = []
+        for name, (color, description) in LABELS.items():
+            if name not in existing:
+                self.api(
+                    "repos/{repo}/labels", method="POST", body={"name": name, "color": color, "description": description}
+                )
+                created.append(name)
+        return created
+
+    # ── marker comment ───────────────────────────────────────────────────────
+
+    def read_marker(self, number: int) -> tuple[int | None, dict[str, Any]]:
+        comments = self.api(f"repos/{{repo}}/issues/{number}/comments?per_page=100", paginate=True) or []
+        for item in comments:
+            state = marker.parse(item.get("body", ""))
+            if state is not None:
+                return item["id"], state
+        return None, {}
+
+    def write_marker(self, number: int, state: dict[str, Any]) -> None:
+        comment_id, _ = self.read_marker(number)
+        body = marker.render(state, marker.summarize(state))
+        if comment_id is None:
+            self.comment(number, body)
+        else:
+            self.api(f"repos/{{repo}}/issues/comments/{comment_id}", method="PATCH", body={"body": body})
+
+    def tagged_comment(self, number: int, tag: str) -> dict[str, Any] | None:
+        comments = self.api(f"repos/{{repo}}/issues/{number}/comments?per_page=100", paginate=True) or []
+        return next((item for item in comments if (item.get("body") or "").startswith(tag)), None)
+
+    def upsert_tagged_comment(self, number: int, tag: str, body: str) -> None:
+        """One comment per issue that starts with `tag`, edited in place."""
+        existing = self.tagged_comment(number, tag)
+        if existing is None:
+            self.comment(number, body)
+        else:
+            self.api(f"repos/{{repo}}/issues/comments/{existing['id']}", method="PATCH", body={"body": body})
+
+    def update_marker(self, number: int, **changes: Any) -> dict[str, Any]:
+        _, state = self.read_marker(number)
+        state = {**state, **changes}
+        self.write_marker(number, state)
+        return state
+
+    # ── pull requests ────────────────────────────────────────────────────────
+
+    def open_pull_requests(self) -> list[dict[str, Any]]:
+        return self.api("repos/{repo}/pulls?state=open&per_page=100", paginate=True) or []
+
+    def pull_request(self, number: int) -> dict[str, Any]:
+        return self.api(f"repos/{{repo}}/pulls/{number}")
+
+    def recently_merged(self, limit: int = 50) -> list[dict[str, Any]]:
+        items = self.api(f"repos/{{repo}}/pulls?state=closed&sort=updated&direction=desc&per_page={limit}") or []
+        return [item for item in items if item.get("merged_at")]
+
+    def behind_by(self, *, base: str, head: str) -> int:
+        """Commits on `base` that `head` does not contain yet."""
+        return int((self.api(f"repos/{{repo}}/compare/{base}...{head}") or {}).get("behind_by", 0))
+
+    def update_branch(self, number: int, *, head_sha: str) -> None:
+        """Merge the base into the PR head on GitHub's side (only for unprotected heads)."""
+        self.api(f"repos/{{repo}}/pulls/{number}/update-branch", method="PUT", body={"expected_head_sha": head_sha})
+
+    def create_pull_request(self, *, head: str, base: str, title: str, body: str) -> int:
+        created = self.api(
+            "repos/{repo}/pulls", method="POST", body={"head": head, "base": base, "title": title, "body": body}
+        )
+        return created["number"]
+
+    def set_pull_request_body(self, number: int, body: str) -> None:
+        self.api(f"repos/{{repo}}/pulls/{number}", method="PATCH", body={"body": body})
+
+    def find_pull_request(self, *, head: str, base: str) -> int | None:
+        owner = self.repo.split("/")[0]
+        items = self.api(f"repos/{{repo}}/pulls?state=open&head={owner}:{head}&base={base}") or []
+        return items[0]["number"] if items else None
+
+    def merge(self, number: int, *, method: str, auto: bool = False) -> None:
+        cmd = ["gh", "pr", "merge", str(number), f"--{method}", "--repo", self.repo]
+        if auto:
+            cmd.append("--auto")
+        run(cmd)
+
+    def close_pull_request(self, number: int, comment: str) -> None:
+        self.comment(number, comment)
+        self.api(f"repos/{{repo}}/pulls/{number}", method="PATCH", body={"state": "closed"})
+
+    def post_review(self, number: int, *, sha: str, body: str, comments: list[dict[str, Any]]) -> None:
+        payload: dict[str, Any] = {"commit_id": sha, "body": body, "event": "COMMENT"}
+        if comments:
+            payload["comments"] = comments
+        try:
+            self.api(f"repos/{{repo}}/pulls/{number}/reviews", method="POST", body=payload)
+        except CommandError:
+            # A finding outside the diff makes GitHub reject the whole review; keep them all as text.
+            listing = "\n".join(f"- `{c['path']}:{c.get('line', '?')}` — {c['body']}" for c in comments)
+            self.api(
+                f"repos/{{repo}}/pulls/{number}/reviews",
+                method="POST",
+                body={"commit_id": sha, "body": f"{body}\n\n{listing}", "event": "COMMENT"},
+            )
+
+    # ── statuses and checks ──────────────────────────────────────────────────
+
+    def status_of(self, sha: str, context: str) -> str | None:
+        combined = self.api(f"repos/{{repo}}/commits/{sha}/status") or {}
+        for status in combined.get("statuses", []):
+            if status.get("context") == context:
+                return status.get("state")
+        return None
+
+    def set_status(self, sha: str, *, context: str, state: str, description: str) -> None:
+        self.api(
+            f"repos/{{repo}}/statuses/{sha}",
+            method="POST",
+            body={"state": state, "context": context, "description": description[:140]},
+        )
+
+    def ci_state(self, sha: str) -> dict[str, tuple[str, str]]:
+        """Check name → (conclusion, job URL) of a commit, read without the Checks API.
+
+        A fine-grained PAT cannot read check runs (there is no such permission), which is what
+        `gh pr view --json statusCheckRollup` needs. Workflow jobs (Actions: Read) carry the same
+        names as the check runs, so this is the same picture; commit statuses come on top.
+        Of several runs of one workflow (push and pull_request) the newest job wins.
+        """
+        runs = _items(self.api(f"repos/{{repo}}/actions/runs?head_sha={sha}&per_page=100", paginate=True), "workflow_runs")
+        state: dict[str, tuple[str, str]] = {}
+        for item in sorted(runs, key=lambda run_: run_.get("created_at", "")):
+            jobs = _items(self.api(f"repos/{{repo}}/actions/runs/{item['id']}/jobs?per_page=100", paginate=True), "jobs")
+            if not jobs:
+                # Queued, or ended before any job existed (startup_failure): the run stands in for them.
+                done = item.get("status") == "completed"
+                state[item.get("name", "")] = ((item.get("conclusion") or "").lower() if done else "pending", item.get("html_url", ""))
+            for job in jobs:
+                done = job.get("status") == "completed"
+                state[job.get("name", "")] = ((job.get("conclusion") or "").lower() if done else "pending", job.get("html_url", ""))
+        for status in (self.api(f"repos/{{repo}}/commits/{sha}/status") or {}).get("statuses", []):
+            state[status.get("context", "")] = (_status_state(status.get("state", "")), "")
+        state.pop(LIVE_CONTEXT, None)
+        return state
+
+    def _head_sha(self, number: int) -> str:
+        return self.api(f"repos/{{repo}}/pulls/{number}")["head"]["sha"]
+
+    def pr_checks(self, number: int, head_sha: str | None = None) -> dict[str, str]:
+        return {name: conclusion for name, (conclusion, _) in self.ci_state(head_sha or self._head_sha(number)).items()}
+
+    def check_links(self, number: int, head_sha: str | None = None) -> dict[str, str]:
+        """Check name → its Actions job URL (empty for statuses)."""
+        return {name: link for name, (_, link) in self.ci_state(head_sha or self._head_sha(number)).items()}
+
+    # ── Actions ──────────────────────────────────────────────────────────────
+
+    def failed_log(self, run_id: str, job_id: str) -> str:
+        """`gh run view --log-failed` of one job: "<job>\t<step>\t<line>" for every failed step."""
+        result = run(["gh", "run", "view", run_id, "--job", job_id, "--log-failed", "--repo", self.repo], check=False)
+        return result.stdout or result.stderr
+
+    def download_test_reports(self, run_id: str, directory: Path) -> None:
+        """The run's *-test-report artifacts (JSON test results). A run without them is fine."""
+        directory.mkdir(parents=True, exist_ok=True)
+        run(
+            ["gh", "run", "download", run_id, "--repo", self.repo, "--dir", str(directory), "--pattern", "*-test-report"],
+            check=False,
+        )
+
+    # ── files in another repo ────────────────────────────────────────────────
+
+    def put_file(self, repo: str, path: str, content: bytes, *, message: str) -> dict[str, Any] | None:
+        """Create a file in `repo` (the evidence repo) on its default branch; the response names its URL."""
+        return self.api(
+            f"repos/{repo}/contents/{quote(path, safe='/')}",
+            method="PUT",
+            body={"message": message, "content": base64.b64encode(content).decode("ascii")},
+        )
+
+    # ── refs ─────────────────────────────────────────────────────────────────
+
+    def delete_branch(self, branch: str) -> None:
+        try:
+            self.api(f"repos/{{repo}}/git/refs/heads/{branch}", method="DELETE")
+        except CommandError as error:
+            if "HTTP 422" not in error.output and "HTTP 404" not in error.output:
+                raise

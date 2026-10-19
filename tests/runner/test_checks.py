@@ -1,0 +1,102 @@
+from __future__ import annotations
+
+import json
+import tempfile
+import time
+import unittest
+from pathlib import Path
+from unittest import mock
+
+from runner import checks
+
+
+class ChangeShape(unittest.TestCase):
+    def test_apps_and_files_of_a_change(self):
+        files = ["apps/web-app/src/a.ts", "apps/backend/test/b.spec.ts", "docs/x.md", "scripts/q.sh"]
+        self.assertEqual(checks.apps_of(files), ["backend", "web-app"])
+        self.assertEqual(checks.files_of("web-app", files), ["apps/web-app/src/a.ts"])
+        self.assertIsNone(checks.app_of("apps/unknown/x.ts"))
+
+    def test_config_setup_and_lockfile_reach_every_test(self):
+        self.assertTrue(checks.is_suite_wide("web-app", ["apps/web-app/vite.config.ts"]))
+        self.assertTrue(checks.is_suite_wide("web-app", ["apps/web-app/src/test/setup.ts"]))
+        self.assertTrue(checks.is_suite_wide("backend", ["apps/backend/package.json"]))
+        self.assertTrue(checks.is_suite_wide("backend", ["apps/backend/test/mocks/payload.mock.ts"]))
+        self.assertFalse(checks.is_suite_wide("web-app", ["apps/web-app/src/features/a.tsx", "apps/web-app/README.md"]))
+
+    def test_related_and_coverage_files(self):
+        files = ["apps/web-app/src/a.tsx", "apps/web-app/src/a.test.tsx", "apps/web-app/src/i18n/de.json", "apps/web-app/README.md"]
+        self.assertEqual(
+            checks.related_files("web-app", files),
+            ["apps/web-app/src/a.test.tsx", "apps/web-app/src/a.tsx", "apps/web-app/src/i18n/de.json"],
+        )
+        self.assertEqual(checks.coverage_sources("web-app", files), ["apps/web-app/src/a.tsx"])
+
+
+class Lcov(unittest.TestCase):
+    def test_round_trip_keeps_repo_relative_line_hits(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            source = Path(tmp) / "in.info"
+            source.write_text("TN:\nSF:src/a.ts\nFN:1,f\nDA:1,3\nDA:2,0\nend_of_record\n")
+            coverage = checks.read_lcov(source, "web-app")
+            self.assertEqual(coverage, {"apps/web-app/src/a.ts": {1: 3, 2: 0}})
+            target = Path(tmp) / "out.info"
+            checks.write_lcov(coverage, target)
+            self.assertEqual(checks.read_lcov(target, "web-app"), coverage)
+
+
+class Coverage(unittest.TestCase):
+    def test_a_run_replaces_only_the_files_it_measured_completely(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            checker = checks.Checker(Path(tmp), Path(tmp) / "out", compare_ref="base", deadline=time.monotonic() + 600)
+            checker.coverage["web-app"] = {"apps/web-app/src/a.ts": {1: 1}, "apps/web-app/src/b.ts": {1: 1}}
+
+            def script(directory, args, env=None):
+                (directory / "coverage-web-app").mkdir()
+                # The run also reached b.ts partially; only a.ts was asked for.
+                (directory / "coverage-web-app" / "lcov.info").write_text(
+                    "SF:src/a.ts\nDA:1,0\nDA:2,0\nend_of_record\nSF:src/b.ts\nDA:1,0\nend_of_record\n"
+                )
+                (directory / "tests-web-app.json").write_text(json.dumps({"testResults": []}))
+                return 0, directory / "output.log"
+
+            with mock.patch.object(checker, "_script", side_effect=script):
+                found = checker.tests("web-app", "related", ["apps/web-app/src/a.ts"], coverage=["apps/web-app/src/a.ts", "apps/web-app/src/gone.ts"])
+        self.assertEqual(found, [])
+        self.assertEqual(checker.coverage["web-app"], {"apps/web-app/src/a.ts": {1: 0, 2: 0}, "apps/web-app/src/b.ts": {1: 1}})
+
+    def test_red_run_without_a_report_is_one_run_finding(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            checker = checks.Checker(Path(tmp), Path(tmp) / "out", compare_ref="base", deadline=time.monotonic() + 600)
+
+            def script(directory, args, env=None):
+                out = directory / "output.log"
+                out.write_text("Error: Cannot find module x")
+                return 1, out
+
+            with mock.patch.object(checker, "_script", side_effect=script):
+                found = checker.tests("backend", "related", ["apps/backend/src/a.ts"])
+        self.assertEqual([(f.app, f.check, f.name) for f in found], [("backend", "test", "(run)")])
+        self.assertIn("Cannot find module", found[0].message)
+
+    def test_spent_budget_stops_before_the_next_check(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            checker = checks.Checker(Path(tmp), Path(tmp) / "out", compare_ref="base", deadline=time.monotonic() - 1)
+            with self.assertRaises(checks.GateTimeout):
+                checker.static("web-app")
+        self.assertEqual(checker.take_steps(), [])
+
+
+class Steps(unittest.TestCase):
+    def test_every_script_is_timed_under_its_step_name_and_taken_once(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            checker = checks.Checker(Path(tmp), Path(tmp) / "out", compare_ref="base", deadline=time.monotonic() + 600)
+            with mock.patch.object(checks, "run_streamed", return_value=0):
+                checker.static("backend")
+                checker.specs_coverage()
+        self.assertEqual([s["step"] for s in checker.take_steps()], ["static-backend", "specs-coverage"])
+        self.assertEqual(checker.take_steps(), [])
+
+
+if __name__ == "__main__":
+    unittest.main()

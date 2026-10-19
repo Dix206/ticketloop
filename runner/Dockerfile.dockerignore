@@ -1,0 +1,10 @@
+# Overrides the root .dockerignore for this image (BuildKit): that one drops *.md, which
+# would take the runner's prompt templates with it.
+**/node_modules
+**/coverage
+**/dist
+**/.next
+.git
+**/.env
+**/.env.*
+!**/.env.example
