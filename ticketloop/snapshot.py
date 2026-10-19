@@ -150,7 +150,7 @@ def build(github: GitHub, config: Config, live_jobs: frozenset[str]) -> Snapshot
             continue
         parsed, error = None, None
         try:
-            parsed = contract.parse_ticket(issue.body)
+            parsed = contract.parse_ticket(issue.body, config.spec.contract, config.spec.ticket_types)
         except contract.ContractError as exc:
             error = str(exc)
         parent = github.parent(issue.number)

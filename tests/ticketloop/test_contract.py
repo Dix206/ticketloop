@@ -80,6 +80,33 @@ class TicketContract(unittest.TestCase):
         self.assertEqual(contract.issue_number_of_branch("feature/6-neu"), 6)
 
 
+class AcceptanceCriteria(unittest.TestCase):
+    BODY = "Context.\n\n## Acceptance criteria\n\n- [ ] A user sees X\n- [x] (live) Y happens in the app\n\n## Agent\n\n- type: impl\n"
+
+    def parse(self, body: str):
+        return contract.parse_ticket(body, contract.ACCEPTANCE_CRITERIA, ("impl", "fix"))
+
+    def test_criteria_are_read_from_their_checkboxes(self):
+        parsed = self.parse(self.BODY)
+        self.assertEqual(parsed.criteria, ("A user sees X", "(live) Y happens in the app"))
+        self.assertEqual(parsed.deliverables, parsed.criteria)
+        self.assertEqual(parsed.reqs, ())
+
+    def test_a_ticket_without_criteria_breaks_the_contract(self):
+        with self.assertRaises(contract.ContractError):
+            self.parse("## Agent\n\n- type: impl\n")
+
+    def test_journey_is_no_type_of_this_contract(self):
+        with self.assertRaises(contract.ContractError):
+            self.parse(self.BODY.replace("type: impl", "type: journey"))
+
+    def test_the_epic_plan_follows_the_contract(self):
+        body = "PRD.\n\n## Journeys\n\nJ1\n\n## Live verification\n\nF1\n\n## Agent\n\n- epic: epic/x\n"
+        self.assertEqual(contract.epic_plan(body, contract.REQ_IDS), "J1")
+        self.assertEqual(contract.epic_plan(body, contract.ACCEPTANCE_CRITERIA), "F1")
+        self.assertNotIn("epic: epic/x", contract.epic_prd(body))
+
+
 class Marker(unittest.TestCase):
     def test_round_trip_inside_a_comment(self):
         state = {"review_rounds": 1, "live": {"abc": "pass"}}

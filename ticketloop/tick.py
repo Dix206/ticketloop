@@ -141,7 +141,7 @@ def execute(action: Action, github: GitHub, config: Config, snap: Snapshot) -> N
 def _close_merged(action: Action, github: GitHub, config: Config, snap: Snapshot) -> None:
     for label in (RUNNING, READY):
         github.remove_label(action.target, label)
-    github.close_issue(action.target, "✅ PR gemergt, Ticket erledigt (veridu-supervisor).")
+    github.close_issue(action.target, "✅ PR merged, ticket done (ticketloop).")
 
 
 def _recover_crashed(action: Action, github: GitHub, config: Config, snap: Snapshot) -> None:
@@ -151,7 +151,7 @@ def _recover_crashed(action: Action, github: GitHub, config: Config, snap: Snaps
         github.delete_branch(ticket.branch)
     github.remove_label(action.target, RUNNING)
     github.add_labels(action.target, READY)
-    github.comment(action.target, "♻️ Run ohne lebenden Prozess gefunden: Branch verworfen, zurück auf `agent:ready`.")
+    github.comment(action.target, "♻️ Run without a live process found: branch discarded, back to `agent:ready`.")
 
 
 def _reject_contract(action: Action, github: GitHub, config: Config, snap: Snapshot) -> None:
@@ -159,9 +159,9 @@ def _reject_contract(action: Action, github: GitHub, config: Config, snap: Snaps
     github.add_labels(action.target, BLOCKED)
     github.comment(
         action.target,
-        f"🛑 Ticket-Vertrag verletzt: {action.detail}\n\n"
-        "Format siehe `docs/engeneering/agent-workflow.md`, Abschnitt „Ticket-Vertrag“. "
-        f"Nach dem Korrigieren `{BLOCKED}` entfernen und `{READY}` setzen.",
+        f"🛑 Ticket contract violated: {action.detail}\n\n"
+        + (f"Format: `{config.spec.contract_doc}`. " if config.spec.contract_doc else "")
+        + f"After fixing it, remove `{BLOCKED}` and set `{READY}`.",
     )
 
 
@@ -197,7 +197,7 @@ def _merge_sub_pr(action: Action, github: GitHub, config: Config, snap: Snapshot
 def _discard(action: Action, github: GitHub, config: Config, snap: Snapshot) -> None:
     """Resolver failed twice: drop the branch, restart the ticket from the integration tip."""
     pr = next(p for p in snap.pull_requests if p.number == action.target)
-    github.close_pull_request(pr.number, f"♻️ {action.detail}: Branch wird verworfen, Ticket startet neu von `{pr.base}`.")
+    github.close_pull_request(pr.number, f"♻️ {action.detail}: the branch is discarded, the ticket starts again from `{pr.base}`.")
     github.delete_branch(pr.head)
     if pr.issue_number is not None:
         _, state = github.read_marker(pr.issue_number)
@@ -212,5 +212,5 @@ def _close_epic(action: Action, github: GitHub, config: Config, snap: Snapshot) 
     github.update_marker(action.target, merged=True)
     github.close_issue(
         action.target,
-        f"✅ Epic-PR nach `{config.develop}` gemergt. Hier endet der Loop; `{config.develop}` → `stage` bleibt eine menschliche Entscheidung.",
+        f"✅ Epic PR merged into `{config.develop}`. The loop ends here; releasing `{config.develop}` stays a human decision.",
     )

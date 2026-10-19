@@ -11,9 +11,9 @@ import json
 import re
 from typing import Any
 
-PREFIX = "<!-- veridu-supervisor "
+PREFIX = "<!-- ticketloop "
 SUFFIX = " -->"
-_PATTERN = re.compile(r"<!-- veridu-supervisor (\{.*?\}) -->", re.DOTALL)
+_PATTERN = re.compile(r"<!-- ticketloop (\{.*?\}) -->", re.DOTALL)
 
 
 def parse(body: str) -> dict[str, Any] | None:
@@ -33,11 +33,11 @@ def render(state: dict[str, Any], summary: str) -> str:
 
 
 def summarize(state: dict[str, Any]) -> str:
-    lines = ["**Supervisor-Zustand** (wird vom Supervisor gepflegt, bitte nicht bearbeiten)", ""]
+    lines = ["**Supervisor state** (kept by the supervisor, please do not edit)", ""]
     for key in sorted(state):
         if key == "timeline":
-            # Rendered in its own comment (supervisor/timeline.py); here it would only double the size.
-            lines.append(f"- `timeline`: {len(state[key])} Einträge")
+            # Rendered in its own comment (timeline.py); here it would only double the size.
+            lines.append(f"- `timeline`: {len(state[key])} entries")
             continue
         lines.append(f"- `{key}`: `{json.dumps(state[key], ensure_ascii=False)}`")
     return "\n".join(lines)

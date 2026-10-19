@@ -12,7 +12,7 @@
         "--viewport-size",
         "1280,900",
         "--output-dir",
-        "${VERIFY_EVIDENCE_DIR:-/tmp/veridu-verify-evidence}"
+        "${VERIFY_EVIDENCE_DIR:-/tmp/ticketloop-verify-evidence}"
       ]
     }
   }

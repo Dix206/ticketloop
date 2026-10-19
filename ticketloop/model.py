@@ -12,10 +12,10 @@ RUNNING = "agent:running"
 BLOCKED = "agent:blocked"
 NEEDS_HUMAN = "needs-human"
 LABELS = {
-    READY: ("0e8a16", "Darf vom Agenten-Loop gezogen werden"),
-    RUNNING: ("fbca04", "Ein Run arbeitet daran (Kommentar nennt Run-ID)"),
-    BLOCKED: ("d93f0b", "Selbstreparatur erschöpft; Postmortem-Kommentar vorhanden"),
-    NEEDS_HUMAN: ("b60205", "Urteil negativ oder Live-Verifikation durch; Mensch entscheidet (Merge ist Menschensache)"),
+    READY: ("0e8a16", "May be pulled by the agent loop"),
+    RUNNING: ("fbca04", "A run works on it (a comment names the run id)"),
+    BLOCKED: ("d93f0b", "Self-repair exhausted; see the postmortem comment"),
+    NEEDS_HUMAN: ("b60205", "Negative verdict or live verification done; a human decides (merging is a human's call)"),
 }
 
 REVIEW_CONTEXT = "agent-review"

@@ -1,39 +1,38 @@
-"""The gate's checks: calls of scripts/quality/check.sh and its neighbours, results as Findings.
+"""The gate's checks, results as Findings.
 
-The scripts come from the image (built from develop), not from the branch under work, so a
-run cannot change what judges it. What they check (configs, the tests) is the workspace's.
+What runs comes from the project's configuration (project.py): the static checks and test
+commands of each app, and project scripts (diff coverage, spec coverage, script checks) taken
+from the integration branch of the trusted clone (`trusted_dir`), never from the branch under
+work. A run cannot change what judges it. What the checks look at (configs, the tests) is the
+workspace's.
+
+Machine-readable results land in one directory per check call (`out_dir/NNN-<label>/`):
+`static-<app>.json` ({"app", "checks": [{"check", "ok", "exit_code", "log", "report"}]}),
+`tests-<app>.json` (Jest, Vitest or Playwright JSON), coverage as lcov.
 """
 
 from __future__ import annotations
 
+import fnmatch
 import json
 import os
 import re
+import shlex
 import time
-from collections.abc import Iterable, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
 from runner import findings as F
+from runner import project as P
 from runner.findings import Finding
-from runner.shell import run, run_streamed, tail
+from runner.shell import log, run, run_streamed, tail
 
-SCRIPTS_DIR = Path(os.environ.get("RUNNER_SCRIPTS_DIR", "/opt/veridu-runner/scripts"))
-APPS = F.APPS
-TEST_APPS = ("backend", "web-app", "payload-cms", "keycloak")
-COVERAGE_APPS = ("backend", "web-app")
-# CI checks that are one script each: the PR fix re-runs them locally and on develop.
-SCRIPT_CHECKS = {
-    "legal-documents": "quality/legal-documents-check.sh",
-    "persisted-cache-fixture": "quality/persisted-cache-fixture-check.sh",
-}
+TRUSTED_DIR = Path(os.environ.get("RUNNER_TRUSTED_DIR", "/vol/trusted"))
 
 _CODE_DIRS = ("src/", "test/", "tests/")
 _CODE_SUFFIXES = (".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".json")
-# Inside the code directories, yet every test of the app depends on them.
-_SUITE_WIDE_PATHS = ("src/test/", "test/jest.setup.ts", "test/mocks/")
-_SUITE_WIDE_NAMES = ("package.json", "pnpm-lock.yaml", "jest-e2e.json")
 _TEST_FILE = re.compile(r"\.(test|spec|e2e-spec)\.tsx?$")
 
 
@@ -45,8 +44,7 @@ class GateTimeout(Exception):
 
 
 def app_of(path: str) -> str | None:
-    parts = path.split("/")
-    return parts[1] if len(parts) > 2 and parts[0] == "apps" and parts[1] in APPS else None
+    return P.active().app_of(path)
 
 
 def files_of(app: str, files: Iterable[str]) -> list[str]:
@@ -55,21 +53,25 @@ def files_of(app: str, files: Iterable[str]) -> list[str]:
 
 def apps_of(files: Iterable[str]) -> list[str]:
     touched = {app_of(path) for path in files}
-    return [app for app in APPS if app in touched]
+    return [app for app in P.active().app_names if app in touched]
 
 
 def app_inner(app: str, path: str) -> str:
-    """A repo-relative path of `app`, relative to the app's package directory."""
-    return path.removeprefix(f"apps/{app}/").removeprefix(F.APP_SUBDIRS.get(app, ""))
+    """A repo-relative path of `app`, relative to the app's directory."""
+    spec = P.active().app(app)
+    return path.removeprefix(spec.prefix) if spec else path
 
 
 def is_suite_wide(app: str, files: Iterable[str]) -> bool:
     """Whether the change can reach every test of the app (config, setup, lockfile), not a module graph."""
+    spec = P.active().app(app)
+    if spec is None:
+        return False
     for path in files_of(app, files):
         inner = app_inner(app, path)
-        if inner.startswith(_SUITE_WIDE_PATHS):
+        if inner.startswith(spec.suite_wide_paths):
             return True
-        if "/" not in inner and (inner in _SUITE_WIDE_NAMES or inner.startswith(("tsconfig", ".env")) or ".config." in inner):
+        if "/" not in inner and (inner in spec.suite_wide_names or inner.startswith(("tsconfig", ".env")) or ".config." in inner):
             return True
     return False
 
@@ -80,10 +82,11 @@ def related_files(app: str, files: Iterable[str]) -> list[str]:
 
 
 def coverage_sources(app: str, files: Iterable[str]) -> list[str]:
-    """Changed sources whose coverage counts (diff-coverage-check.sh narrows them further)."""
-    prefix = f"apps/{app}/{F.APP_SUBDIRS.get(app, '')}src/"
+    """Changed sources whose coverage counts (the diff-coverage script narrows them further)."""
     return [
-        path for path in files_of(app, files) if path.startswith(prefix) and path.endswith((".ts", ".tsx")) and not _TEST_FILE.search(path)
+        path
+        for path in files_of(app, files)
+        if app_inner(app, path).startswith("src/") and path.endswith((".ts", ".tsx")) and not _TEST_FILE.search(path)
     ]
 
 
@@ -94,11 +97,36 @@ def changed_files(workspace: Path, since: str) -> list[str]:
     return sorted({line for line in (tracked + "\n" + untracked).splitlines() if line.strip()})
 
 
+def _matches(path: str, patterns: Sequence[str]) -> bool:
+    # fnmatch's `*` crosses `/`, as a shell `case` pattern does.
+    return any(fnmatch.fnmatchcase(path, pattern) for pattern in patterns)
+
+
+def available_cpus() -> int:
+    """CPUs this process may really use: a container limited with --cpus is throttled by a cgroup
+    quota while os.cpu_count() reports the host's cores."""
+    try:
+        quota, period = Path("/sys/fs/cgroup/cpu.max").read_text().split()
+        if quota != "max" and int(period) > 0:
+            return max(1, -(-int(quota) // int(period)))
+    except (OSError, ValueError):
+        pass
+    return os.cpu_count() or 1
+
+
+def test_max_workers() -> int:
+    """Vitest workers: TEST_MAX_WORKERS, else the container's CPUs - 1 (min 1)."""
+    value = os.environ.get("TEST_MAX_WORKERS", "").strip()
+    if value.isdigit():
+        return int(value)
+    return max(1, available_cpus() - 1)
+
+
 # ── coverage bookkeeping ─────────────────────────────────────────────────────
 
 
 def read_lcov(path: Path, app: str) -> dict[str, dict[int, int]]:
-    """Line hits per repo-relative file (SF/DA records only, as diff-coverage-check.sh reads them)."""
+    """Line hits per repo-relative file (SF/DA records only, as the diff-coverage script reads them)."""
     coverage: dict[str, dict[int, int]] = {}
     current: dict[int, int] | None = None
     try:
@@ -124,6 +152,54 @@ def write_lcov(coverage: dict[str, dict[int, int]], path: Path) -> None:
     path.write_text("\n".join(records) + ("\n" if records else ""), encoding="utf-8")
 
 
+# ── test commands ────────────────────────────────────────────────────────────
+
+
+def test_command(
+    tests: P.Tests, *, mode: str, files: Sequence[str], report: Path, coverage_dir: Path | None, coverage_include: Sequence[str]
+) -> tuple[list[str], dict[str, str]]:
+    """argv and extra environment of one test run; `files` and `coverage_include` are app-relative."""
+    base = shlex.split(tests.command)
+    env: dict[str, str] = dict(tests.env)
+    if tests.runner == "jest":
+        args = [*base, *tests.args, "--runInBand", "--forceExit", "--passWithNoTests", "--json", f"--outputFile={report}"]
+        if coverage_dir is not None:
+            args += ["--coverage", f"--coverageDirectory={coverage_dir}", "--coverageReporters=lcov", "--coverageThreshold={}"]
+            args += [f"--collectCoverageFrom={include}" for include in coverage_include]
+        if mode == "related":
+            args += ["--findRelatedTests", *files]
+        elif mode == "files":
+            args += ["--runTestsByPath", *files]
+        return args, env
+    if tests.runner == "vitest":
+        verb = {"all": ["run"], "related": ["related", "--run", "--passWithNoTests"], "files": ["run", "--passWithNoTests"]}[mode]
+        args = [
+            *base,
+            *verb,
+            *tests.args,
+            "--reporter=default",
+            "--reporter=json",
+            f"--outputFile.json={report}",
+            f"--maxWorkers={test_max_workers()}",
+        ]
+        if coverage_dir is not None:
+            # reportOnFailure: a red run's coverage still counts for the files its green tests reach.
+            args += [
+                "--coverage.enabled=true",
+                "--coverage.reporter=lcov",
+                "--coverage.reportOnFailure=true",
+                f"--coverage.reportsDirectory={coverage_dir}",
+            ]
+            args += [f"--coverage.include={include}" for include in coverage_include]
+            env.setdefault("COVERAGE_THRESHOLDS", "off")
+        else:
+            args.append("--coverage.enabled=false")
+        return [*args, *(files if mode != "all" else ())], env
+    # playwright: the JSON reporter writes where these variables say.
+    env.update(PLAYWRIGHT_JSON_OUTPUT_FILE=str(report), PLAYWRIGHT_JSON_OUTPUT_NAME=str(report))
+    return [*base, *tests.args, "--reporter=list,json", *(files if mode != "all" else ())], env
+
+
 # ── running checks ───────────────────────────────────────────────────────────
 
 
@@ -137,8 +213,9 @@ class Checker:
     compare_ref: str
     # time.monotonic() at which the gate's budget is spent.
     deadline: float
+    trusted_dir: Path = TRUSTED_DIR
     coverage: dict[str, dict[str, dict[int, int]]] = field(default_factory=dict)
-    # Wall time of every script since the last take_steps(): the gate's time table per step.
+    # Wall time of every check since the last take_steps(): the gate's time table per step.
     steps: list[dict[str, Any]] = field(default_factory=list)
     _calls: int = 0
 
@@ -158,41 +235,101 @@ class Checker:
         directory.mkdir(parents=True, exist_ok=True)
         return directory
 
-    def _script(self, directory: Path, args: Sequence[str], env: dict[str, str] | None = None) -> tuple[int, Path]:
-        out_path = directory / "output.log"
-        timeout = self.remaining()
-        started = time.monotonic()
-        try:
-            code = run_streamed(
-                ["bash", str(SCRIPTS_DIR / args[0]), *args[1:]],
-                cwd=self.workspace,
-                out_path=out_path,
-                env=env,
-                timeout=timeout,
-            )
-        finally:
-            self.steps.append({"step": directory.name.split("-", 1)[-1], "sec": round(time.monotonic() - started)})
+    def _run(self, cmd: Sequence[str], *, cwd: Path, out_path: Path, env: Mapping[str, str] | None = None) -> int:
+        """One command under the deadline, output into `out_path`; 124 on timeout (GateTimeout past the deadline)."""
+        code = run_streamed(list(cmd), cwd=cwd, out_path=out_path, env=env, timeout=self.remaining())
         if code == 124 and time.monotonic() >= self.deadline:
             raise GateTimeout()
+        return code
+
+    def _timed(self, directory: Path) -> _Timer:
+        # A spent budget stops before the check, not half-way into its time table.
+        self.remaining()
+        return _Timer(self.steps, directory.name.split("-", 1)[-1])
+
+    def _app_dir(self, spec: P.App) -> Path:
+        return self.workspace / spec.dir
+
+    def _script(self, directory: Path, script: str, args: Sequence[str] = (), env: Mapping[str, str] | None = None) -> tuple[int, Path]:
+        """A project script from the integration branch, run from the workspace root."""
+        out_path = directory / "output.log"
+        with self._timed(directory):
+            code = self._run(["bash", str(self.trusted_dir / script), *args], cwd=self.workspace, out_path=out_path, env=env)
         return code, out_path
 
     def autofix(self, files: Sequence[str]) -> None:
+        """Formatter and `eslint --fix` on the changed files the app formats and lints; never a finding."""
         for app in apps_of(files):
-            self._script(self._next(f"autofix-{app}"), ["quality/check.sh", "autofix", app, *files_of(app, files)])
+            spec = P.active().app(app)
+            if spec is None:
+                continue
+            directory = self._next(f"autofix-{app}")
+            app_dir = self._app_dir(spec)
+            inner = [app_inner(app, path) for path in files_of(app, files) if (app_dir / app_inner(app, path)).is_file()]
+            format_files = [path for path in inner if _matches(path, spec.format)]
+            lint_files = [path for path in inner if _matches(path, spec.lint)]
+            out_path = directory / "output.log"
+            with self._timed(directory):
+                if format_files:
+                    log(f"autofix {app}: prettier --write on {len(format_files)} file(s)")
+                    self._run(["pnpm", "exec", "prettier", "--write", *format_files], cwd=app_dir, out_path=out_path)
+                if lint_files:
+                    log(f"autofix {app}: eslint --fix on {len(lint_files)} file(s)")
+                    # What eslint cannot fix is the static check's finding, not this step's failure.
+                    self._run(["pnpm", "exec", "eslint", "--fix", "--no-warn-ignored", *lint_files], cwd=app_dir, out_path=out_path)
+                    for extra in spec.autofix_extra:
+                        log(f"autofix {app}: {extra}")
+                        if self._run(["bash", "-c", extra], cwd=app_dir, out_path=out_path) != 0:
+                            log(f"autofix {app}: `{extra}` failed (the static checks will say why)")
 
     def static(self, app: str) -> list[Finding]:
+        spec = P.active().app(app)
         directory = self._next(f"static-{app}")
-        code, out_path = self._script(directory, ["quality/check.sh", "static", app, str(directory)])
-        manifest = F.read_json(directory / f"static-{app}.json")
-        if manifest is None:
-            return [] if code == 0 else [Finding(app, "static", "", "", F.clean(tail(out_path, 20_000), tail=True))]
-        return F.from_static_manifest(manifest)
+        if spec is None or not spec.static:
+            return []
+        checks = []
+        with self._timed(directory):
+            for check, command in spec.static:
+                log_path = directory / f"static-{app}-{check}.log"
+                report = ""
+                extra: list[str] = []
+                if check == "eslint":
+                    report = str(directory / f"eslint-{app}.json")
+                    extra = ["--format", "json", "--output-file", report]
+                elif check == "typecheck":
+                    extra = ["--pretty", "false"]
+                log(f"static {app}: {check}")
+                line = " ".join([command, *(shlex.quote(part) for part in extra)])
+                code = self._run(["bash", "-c", line], cwd=self._app_dir(spec), out_path=log_path)
+                checks.append({"check": check, "ok": code == 0, "exit_code": code, "log": str(log_path), "report": report or None})
+        manifest = {"app": app, "checks": checks}
+        (directory / f"static-{app}.json").write_text(json.dumps(manifest, indent=2), encoding="utf-8")
+        return F.from_static_manifest(manifest, warnings_fail=P.active().lint_warnings_fail)
 
     def tests(self, app: str, mode: str, files: Sequence[str] = (), *, coverage: Sequence[str] = ()) -> list[Finding]:
         """One test run; with `coverage`, the measured hits of exactly those files replace what was known."""
+        spec = P.active().app(app)
         directory = self._next(f"tests-{app}")
-        env = {"TEST_COVERAGE": "1", "TEST_COVERAGE_INCLUDE": " ".join(coverage)} if coverage else {"TEST_COVERAGE": "0"}
-        code, out_path = self._script(directory, ["quality/check.sh", "tests", app, str(directory), mode, *files], env)
+        if spec is None or spec.tests is None:
+            return []
+        app_dir = self._app_dir(spec)
+        # A deleted file has no module graph to follow.
+        existing = [app_inner(app, path) for path in files if (app_dir / app_inner(app, path)).exists()]
+        if mode != "all" and not existing:
+            log(f"tests {app}: no existing files for mode '{mode}'; nothing to run")
+            return []
+        report = directory / f"tests-{app}.json"
+        coverage_dir = directory / f"coverage-{app}" if coverage else None
+        include = [app_inner(app, path) for path in coverage]
+        cmd, env = test_command(spec.tests, mode=mode, files=existing, report=report, coverage_dir=coverage_dir, coverage_include=include)
+        out_path = directory / "output.log"
+        with self._timed(directory):
+            code = 0
+            if spec.tests.before:
+                code = self._run(["bash", "-c", spec.tests.before], cwd=app_dir, out_path=out_path, env=env)
+            if code == 0:
+                log(f"tests {app}: {mode} {' '.join(existing)}".rstrip())
+                code = self._run(cmd, cwd=app_dir, out_path=out_path, env=env)
         if coverage:
             measured = read_lcov(directory / f"coverage-{app}" / "lcov.info", app)
             known = self.coverage.setdefault(app, {})
@@ -201,12 +338,12 @@ class Checker:
                     known[file] = measured[file]
                 else:
                     known.pop(file, None)
-        report = F.read_json(directory / f"tests-{app}.json")
-        if report is None:
+        parsed = F.read_json(report)
+        if parsed is None:
             if code == 0:
                 return []  # nothing related to run
             return [Finding(app, "test", "", "(run)", F.clean(tail(out_path, 20_000), tail=True))]
-        found = F.from_playwright_report(report, app) if app == "e2e" else F.from_test_report(app, report)
+        found = F.from_playwright_report(parsed, app) if spec.tests.runner == "playwright" else F.from_test_report(app, parsed)
         if code != 0 and not found:
             # Red without a failing test: an unhandled error, a crashed worker.
             found = [Finding(app, "test", "", "(run)", F.clean(tail(out_path, 20_000), tail=True))]
@@ -217,7 +354,7 @@ class Checker:
         lcov, result = directory / "lcov.info", directory / "diff-coverage.json"
         write_lcov(self.coverage.get(app, {}), lcov)
         env = {"DIFF_COVERAGE_LCOV": str(lcov), "DIFF_COVERAGE_JSON": str(result), "DIFF_COVERAGE_COMPARE_REF": self.compare_ref}
-        code, out_path = self._script(directory, ["quality/diff-coverage-check.sh", app], env)
+        code, out_path = self._script(directory, P.active().diff_coverage_script, [app], env)
         report = F.read_json(result)
         if report is None:
             return [] if code == 0 else [Finding(app, "diff-coverage", "", "", F.clean(tail(out_path, 20_000), tail=True))]
@@ -225,7 +362,7 @@ class Checker:
 
     def specs_coverage(self) -> list[Finding]:
         directory = self._next("specs-coverage")
-        code, out_path = self._script(directory, ["quality/specs_coverage_check.sh", "--json"])
+        code, out_path = self._script(directory, P.active().specs_coverage_script, ["--json"])
         # stdout (the JSON line) and stderr (log lines) share the output file.
         for line in reversed(tail(out_path, 2_000_000).splitlines()):
             if line.startswith("{"):
@@ -237,5 +374,22 @@ class Checker:
 
     def script_check(self, check: str) -> list[Finding]:
         directory = self._next(check)
-        code, out_path = self._script(directory, [SCRIPT_CHECKS[check]])
+        script = P.active().script(check)
+        if script is None:
+            return []
+        code, out_path = self._script(directory, script)
         return [] if code == 0 else [Finding("", check, "", "", F.clean(tail(out_path, 20_000), tail=True))]
+
+
+class _Timer:
+    """Records the wall time of one check under its label (the gate's time table per step)."""
+
+    def __init__(self, steps: list[dict[str, Any]], label: str) -> None:
+        self.steps, self.label = steps, label
+
+    def __enter__(self) -> _Timer:
+        self.started = time.monotonic()
+        return self
+
+    def __exit__(self, *exc: object) -> None:
+        self.steps.append({"step": self.label, "sec": round(time.monotonic() - self.started)})

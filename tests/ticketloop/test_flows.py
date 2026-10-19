@@ -43,15 +43,17 @@ class RunStep(unittest.TestCase):
             )
         clear = ["find", sandbox.CONTAINER_JOB_DIR, "-mindepth", "1", "-delete"]
         self.assertEqual(calls, [clear, "review", clear, "review-fix"])
-        self.assertEqual([(r["step"], r["container"]) for r in ctx.runs], [("review", "warm"), ("review-fix", "geerbt")])
+        self.assertEqual([(r["step"], r["container"]) for r in ctx.runs], [("review", "warm"), ("review-fix", "inherited")])
         self.assertEqual(ctx.runs[0]["ready_sec"], 4)
         self.assertNotIn("ready_sec", ctx.runs[1])
         self.assertEqual([c.kwargs["step"] for c in show.call_args_list], ["", "review-fix"])
 
 
 class ImplementChain(unittest.TestCase):
-    def run_implement(self, tmp: Path, outcomes: list[str], *, epic_branch="epic/x"):
+    def run_implement(self, tmp: Path, outcomes: list[str], *, epic_branch="epic/x", merge="auto-merge"):
         ctx = _ctx(tmp)
+        ctx.config = dataclasses.replace(ctx.config, spec=dataclasses.replace(ctx.config.spec, sub_pr_merge=merge))
+        self.ctx = ctx
         opened, steps = [], []
 
         @contextlib.contextmanager
@@ -76,7 +78,7 @@ class ImplementChain(unittest.TestCase):
             )
 
         raw = {"title": "T", "body": ""}
-        parsed = mock.Mock(type="impl", reqs=(), e2e_reqs=())
+        parsed = flows.contract.TicketContract(type="impl")
         epic = {"number": 1, "body": ""} if epic_branch else None
         ctx.github.read_marker.return_value = (None, {})
         ctx.github.find_pull_request.return_value = 30
@@ -101,6 +103,13 @@ class ImplementChain(unittest.TestCase):
             opened, steps = self.run_implement(Path(tmp), ["infra", ""])
         self.assertEqual(opened, ["implement.issue7", "implement.issue7"])
         self.assertEqual(steps, [("c1", "sync"), ("c1", "implement"), ("c2", "sync"), ("c2", "implement")])
+
+    def test_auto_merge_is_armed_only_where_rulesets_merge(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            self.run_implement(Path(tmp), [""])
+            self.ctx.github.merge.assert_called_once_with(30, method="squash", auto=True)
+            self.run_implement(Path(tmp), [""], merge="supervisor")
+            self.ctx.github.merge.assert_not_called()
 
     def test_without_an_epic_there_is_nothing_to_sync(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -156,7 +165,7 @@ class Continue(unittest.TestCase):
             ctx = _ctx(Path(tmp))
             ctx.result = "❌ rot"
             self.go(ctx, then=broken)
-        self.assertEqual(ctx.result, "❌ rot → ⚠️ review-fix abgebrochen, läuft neu")
+        self.assertEqual(ctx.result, "❌ rot → ⚠️ review-fix aborted, runs again")
 
 
 class ChainedFlows(unittest.TestCase):
@@ -221,7 +230,7 @@ class ReviewFixRound(unittest.TestCase):
         ctx.github.pull_request.return_value = {"head": {"ref": "issue-7-x"}, "base": {"ref": "epic/x"}}
         with (
             mock.patch.object(flows, "workspace"),
-            mock.patch.object(flows, "_reqs_of", return_value=""),
+            mock.patch.object(flows, "_claims_of", return_value=""),
             mock.patch.object(flows, "_latest_findings", return_value=""),
             mock.patch.object(flows, "_run", side_effect=run),
         ):
@@ -361,7 +370,7 @@ class LiveScreenshots(unittest.TestCase):
         outcome = flows.normalise({"ok": True, "verdict": verdict}, exit_code=0, log_path=tmp / "log", job_dir=job_dir)
         with mock.patch.object(flows, "_run", return_value=outcome), mock.patch.object(flows.workspace, "fetch"):
             flows._live(
-                ctx, marker_number=12, pr_number=12, subject="PR #12", key="pr12", reqs=[], none="-", journeys="", labelled=[12], box=None
+                ctx, marker_number=12, pr_number=12, subject="PR #12", key="pr12", deliverables=[], plan="", labelled=[12], box=None
             )
         return github
 
@@ -373,9 +382,9 @@ class LiveScreenshots(unittest.TestCase):
         url = f"https://github.com/o/ev/blob/main/{prefix}/REQ-X-001-S1-1.png?raw=true"
         body = github.comment.call_args.args[1]
         # A changed UI file without screenshot or reason makes the PASS a PASS+NOTES.
-        self.assertIn("Live-Verifikation `PASS+NOTES`", body)
+        self.assertIn("Live verification `PASS+NOTES`", body)
         self.assertIn(f"[REQ-X-001-S1-1.png]({url}) |", body)
-        self.assertIn("UI: 1 von 2 Dateien gezeigt, 0 begründet ausgelassen, ⚠️ 1 ohne Begründung", body)
+        self.assertIn("UI: 1 of 2 files shown, 0 left out with a reason, ⚠️ 1 without a reason", body)
         self.assertIn(f"![REQ-X-001-S1-1.png]({url})", body)
         github.set_status.assert_called_once_with("abcdef1234567", context=mock.ANY, state="success", description="PASS+NOTES")
         new_body = github.set_pull_request_body.call_args.args[1]
@@ -393,7 +402,16 @@ class LiveScreenshots(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             github = self.live(Path(tmp), {})
         github.set_pull_request_body.assert_not_called()
-        self.assertIn("KEIN URTEIL", github.comment.call_args.args[1])
+        self.assertIn("NO VERDICT", github.comment.call_args.args[1])
+
+
+class PrBody(unittest.TestCase):
+    def test_lists_what_the_ticket_promises_in_its_contract(self):
+        reqs = flows._pr_body(7, flows.contract.TicketContract(type="impl", reqs=("REQ-A-1-S1",), e2e_reqs=("REQ-A-2-S1",)), "r1")
+        self.assertIn("- `REQ-A-1-S1`\n- `REQ-A-2-S1` (proven by the epic's journey)", reqs)
+        criteria = flows._pr_body(7, flows.contract.TicketContract(type="fix", criteria=("X holds",)), "r1")
+        self.assertIn("Acceptance criteria:\n- X holds", criteria)
+        self.assertTrue(criteria.startswith("Closes #7"))
 
 
 class ProposalNote(unittest.TestCase):
@@ -418,7 +436,7 @@ class ProposalNote(unittest.TestCase):
             evidence.mkdir()
             (evidence / "map-proposals.md").write_text("x" * 100_000, encoding="utf-8")
             note = flows._proposal_note(evidence)
-            self.assertIn("gekürzt", note)
+            self.assertIn("(cut)", note)
             self.assertLess(len(note), 62_000)
 
 
@@ -443,14 +461,14 @@ class ReviewSubject(unittest.TestCase):
 
     def test_impl_names_its_journey_proven_scenarios_apart(self):
         github = self.FakeGitHub({7: self._ticket("impl", "REQ-A-001-S1", e2e="REQ-A-002-S1")})
-        ticket_type, reqs, _ = flows._review_subject(github, 7)
+        ticket_type, reqs, _ = flows._review_subject(CONFIG, github, 7)
         self.assertEqual(ticket_type, "impl")
         self.assertEqual(reqs, "REQ-A-001-S1. Proven by the epic's journey, implement only: REQ-A-002-S1")
 
     def test_journey_gets_the_epics_journey_list(self):
         epic = {"title": "E", "body": "Text\n\n## Journeys\n\n### Journey [NEW]: Anmelden\n\n## Agent\n\n- epic: epic/x\n"}
         github = self.FakeGitHub({9: self._ticket("journey", "REQ-A-002-S1"), 1: epic}, parent={"number": 1})
-        ticket_type, reqs, issue_text = flows._review_subject(github, 9)
+        ticket_type, reqs, issue_text = flows._review_subject(CONFIG, github, 9)
         self.assertEqual((ticket_type, reqs), ("journey", "REQ-A-002-S1"))
         self.assertIn("### Journey [NEW]: Anmelden", issue_text)
         self.assertNotIn("epic: epic/x", issue_text)
@@ -458,11 +476,11 @@ class ReviewSubject(unittest.TestCase):
     def test_epic_reqs_include_journey_proven_scenarios(self):
         subs = [self._ticket("impl", "REQ-A-001-S1", e2e="REQ-A-002-S1"), self._ticket("journey", "REQ-A-002-S1"), {"body": "kein Vertrag"}]
         github = self.FakeGitHub({}, subs=subs)
-        self.assertEqual(list(dict.fromkeys(flows._reqs_of_subs(github, 1))), ["REQ-A-001-S1", "REQ-A-002-S1"])
+        self.assertEqual(list(dict.fromkeys(flows._deliverables_of_subs(CONFIG, github, 1))), ["REQ-A-001-S1", "REQ-A-002-S1"])
 
     def test_broken_contract_is_judged_as_impl(self):
         github = self.FakeGitHub({5: {"title": "T", "body": "ohne Abschnitt"}})
-        self.assertEqual(flows._review_subject(github, 5)[:2], ("impl", "(siehe Issue)"))
+        self.assertEqual(flows._review_subject(CONFIG, github, 5)[:2], ("impl", "(see the issue)"))
 
 
 if __name__ == "__main__":

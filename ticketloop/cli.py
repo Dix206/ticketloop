@@ -120,7 +120,7 @@ def _job(core: config_module.CoreConfig, name: str, kind: str, target: int, extr
             ctx.github.add_labels(target, NEEDS_HUMAN)
             ctx.github.comment(
                 target,
-                f"💥 Job `{kind}` (Run `{run_id}`) ist abgestürzt.\n\n```text\n{traceback.format_exc()[-4000:]}\n```",
+                f"💥 Job `{kind}` (run `{run_id}`) crashed.\n\n```text\n{traceback.format_exc()[-4000:]}\n```",
             )
         raise
     finally:

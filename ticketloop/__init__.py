@@ -1,1 +1,1 @@
-"""veridu agent-loop supervisor. See docs/engeneering/agent-workflow.md."""
+"""ticketloop: the supervisor of the agent loop. See docs/design.md."""

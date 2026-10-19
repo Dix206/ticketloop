@@ -6,8 +6,9 @@ rounds of pr-fix):
 1. autofix: prettier --write and eslint --fix on the changed files, committed; formatting
    never costs a fixer round;
 2. verify: the static checks of every touched app; the tests related to the change (module
-   graph), once, with coverage; diff coverage; specs coverage where it applies. The tests of
-   an app whose typecheck is red do not run: ts-jest would only report the same errors;
+   graph), once, with coverage where the project measures it; diff coverage and specs coverage
+   where the project's gate checks name them. The tests of an app whose typecheck is red do
+   not run: ts-jest would only report the same errors;
 3. failing test files run once more without a change: what passes now is flaky;
 4. one fixer call with every finding (the report goes into a file when it is large);
 5. re-check: the static checks of the apps involved, the failed test files plus the tests
@@ -16,8 +17,9 @@ rounds of pr-fix):
 6. repeat until green, the round budget is spent, two rounds in a row left the same
    findings, or the wall-clock budget is gone.
 
-Only flaky findings left at the end: green, with a note. The checks come from the image
-(develop), not from the branch under work (see checks.py).
+Only flaky findings left at the end: green, with a note. What the checks are comes from the
+project's configuration and the integration branch, not from the branch under work (see
+checks.py).
 """
 
 from __future__ import annotations
@@ -27,15 +29,15 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
-from runner import checks
+from runner import checks, contracts
 from runner import findings as F
+from runner import project as P
 from runner.agents import Agents, hit_rate_limit, scratch_dir
-from runner.checks import COVERAGE_APPS, SCRIPT_CHECKS, TEST_APPS, Checker, GateTimeout
-from runner.findings import STATIC_CHECKS, Finding
+from runner.checks import Checker, GateTimeout
+from runner.findings import Finding
 from runner.shell import log, run
 from runner.templates import prompt
 
-TEST_SERVICES = "apps/backend/docker-compose.test.yml"
 # Up to this size the report goes into the prompt; beyond it into a file the fixer reads.
 REPORT_INLINE_MAX = 40_000
 
@@ -45,6 +47,7 @@ class GateSettings:
     fixer_model: str
     rounds: int = 4
     timeout_sec: int = 2 * 3600
+    fixer_agent: str = "ticketloop-fixer"
 
 
 @dataclass(frozen=True)
@@ -92,14 +95,16 @@ class Plan:
 
 def preflight(workspace: Path) -> str | None:
     """Infra the gate needs. A failure here is `infra` (restart the run), never a code problem."""
-    commands = (
+    project = P.active()
+    commands = [
         ["docker", "info"],
         ["pnpm", "--version"],
         ["git", "-C", str(workspace), "status", "--porcelain"],
-        # Backend tests expect Postgres/MinIO from this file on fixed ports. Each run has its
-        # own dockerd and network namespace, so the fixed names and ports never collide.
-        ["docker", "compose", "-f", str(workspace / TEST_SERVICES), "up", "-d", "--wait"],
-    )
+    ]
+    if project.services_compose:
+        # The tests expect the services of this file on fixed ports. Each run has its own
+        # dockerd and network namespace, so the fixed names and ports never collide.
+        commands.append(["docker", "compose", "-f", str(workspace / project.services_compose), "up", "-d", "--wait", *project.services_up])
     for cmd in commands:
         result = run(cmd, check=False, timeout=600)
         if result.returncode != 0:
@@ -179,12 +184,13 @@ class FixLoop:
         """The full pass over the change."""
         files = self.change()
         plan = Plan(static=set(checks.apps_of(files)), specs=self.scope.specs, e2e=list(self.scope.e2e_files))
-        for app in TEST_APPS:
+        project = P.active()
+        for app in project.test_apps:
             related = checks.related_files(app, files)
             suite_wide = checks.is_suite_wide(app, files)
             if not (related or suite_wide):
                 continue
-            cover = checks.coverage_sources(app, files) if self.scope.coverage and app in COVERAGE_APPS else []
+            cover = checks.coverage_sources(app, files) if self.scope.coverage and app in project.coverage_apps else []
             plan.tests[app] = ("all", [], cover) if suite_wide else ("related", related, cover)
             if cover:
                 plan.coverage.add(app)
@@ -193,16 +199,18 @@ class FixLoop:
 
     def recheck_plan(self, previous: list[Finding], fixer_changed: list[str]) -> Plan:
         files = self.change()
+        project = P.active()
         plan = Plan(
-            static={f.app for f in previous if f.check in (*STATIC_CHECKS, "static") and f.app} | set(checks.apps_of(fixer_changed)),
+            static={f.app for f in previous if (F.is_static(f.check) or f.check == "static") and f.app}
+            | set(checks.apps_of(fixer_changed)),
             specs=(self.scope.specs and bool(fixer_changed)) or any(f.check == "specs-coverage" for f in previous),
-            scripts={f.check for f in previous if f.check in SCRIPT_CHECKS},
+            scripts={f.check for f in previous if project.script(f.check) is not None},
         )
-        for app in TEST_APPS:
+        for app in project.test_apps:
             failed = {f.file for f in previous if f.app == app and f.check == "test" and f.file}
             crashed = any(f.app == app and f.check == "test" and not f.file for f in previous)
             cover: list[str] = []
-            if self.scope.coverage and app in COVERAGE_APPS:
+            if self.scope.coverage and app in project.coverage_apps:
                 sources = set(checks.coverage_sources(app, files))
                 short = {f.file for f in previous if f.app == app and f.check == "diff-coverage" and f.file}
                 whole = any(f.app == app and f.check == "diff-coverage" and not f.file for f in previous)
@@ -219,7 +227,7 @@ class FixLoop:
             if app in self.coverage_open or any(f.app == app and f.check == "diff-coverage" for f in previous):
                 plan.coverage.add(app)
         if self.scope.e2e_files:
-            journeys = [f for f in previous if f.app == "e2e" and f.check == "test"]
+            journeys = [f for f in previous if f.app == project.journeys_app and f.check == "test"]
             if any(not f.file for f in journeys):
                 plan.e2e = list(self.scope.e2e_files)
             else:
@@ -230,12 +238,13 @@ class FixLoop:
         return self.execute(self.recheck_plan(previous, fixer_changed), previous=previous)
 
     def execute(self, plan: Plan, *, previous: list[Finding]) -> list[Finding]:
+        project = P.active()
         found: list[Finding] = []
-        for app in checks.APPS:
+        for app in project.app_names:
             if app in plan.static:
                 found += self.checker.static(app)
         types_red = {f.app for f in found if f.check == "typecheck"}
-        for app in TEST_APPS:
+        for app in project.test_apps:
             if app not in plan.tests:
                 continue
             if app in types_red:
@@ -245,8 +254,9 @@ class FixLoop:
             mode, files, cover = plan.tests[app]
             found += self._classify(app, self.checker.tests(app, mode, files, coverage=cover))
         if plan.e2e:
-            found += self._classify("e2e", self.checker.tests("e2e", "files", plan.e2e))
-        for app in COVERAGE_APPS:
+            journeys = project.journeys_app
+            found += self._classify(journeys, self.checker.tests(journeys, "files", plan.e2e))
+        for app in project.coverage_apps:
             if app not in plan.coverage:
                 continue
             if app in types_red or any(f.app == app and f.check == "test" for f in found):
@@ -329,6 +339,7 @@ class FixLoop:
             )
         text = prompt(
             "fix",
+            contract_rule=contracts.texts(P.active().contract).contract_rule,
             context=self.context,
             round=fix_round,
             rounds=self.rounds,
@@ -367,6 +378,21 @@ class FixLoop:
         return GateResult(ok=False, kind="timeout", detail=detail, rounds=self.timings)
 
 
+def scope_for(base: str, e2e_files: tuple[str, ...] = ()) -> Scope:
+    """What the task gate checks besides static checks and related tests, from the project's gate checks.
+
+    The epic's specs land on epic/<slug> up front, so its scenarios are only all covered once its
+    last ticket is in: task branches skip specs coverage; the epic end and every standalone
+    ticket run it.
+    """
+    checks_ = P.active().gate_checks
+    return Scope(
+        coverage="diff-coverage" in checks_,
+        specs="specs-coverage" in checks_ and not base.startswith("epic/"),
+        e2e_files=e2e_files,
+    )
+
+
 def run_gate(
     settings: GateSettings,
     workspace: Path,
@@ -390,11 +416,8 @@ def run_gate(
         agents=agents,
         workspace=workspace,
         job_dir=job_dir,
-        # The epic's specs land on epic/<slug> up front, so its scenarios are only all covered
-        # once the last ticket is in: task branches skip specs coverage, the epic end and every
-        # standalone ticket run it.
-        scope=Scope(coverage=True, specs=not base.startswith("epic/"), e2e_files=e2e_files),
-        agent="fixer",
+        scope=scope_for(base, e2e_files),
+        agent=settings.fixer_agent,
         model=settings.fixer_model,
         rounds=settings.rounds,
         context=context,

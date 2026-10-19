@@ -1,4 +1,4 @@
-"""Screenshots of the live verification, shown on GitHub (ADR-0046).
+"""Screenshots of the live verification, shown on GitHub (ADR-0008).
 
 GitHub has no API to attach an image to a comment or a PR body. The screenshots go to a
 private evidence repo instead; a `blob/…?raw=true` link to it renders inline for everyone who
@@ -21,8 +21,8 @@ MAX_FILES = 40
 MAX_BYTES = 5 * 1024 * 1024
 PNG_MAGIC = b"\x89PNG\r\n\x1a\n"
 JPEG_MAGIC = b"\xff\xd8\xff"
-SECTION_START = "<!-- veridu-ui-screenshots -->"
-SECTION_END = "<!-- /veridu-ui-screenshots -->"
+SECTION_START = "<!-- ticketloop-ui-screenshots -->"
+SECTION_END = "<!-- /ticketloop-ui-screenshots -->"
 
 
 def _cell(text: Any) -> str:
@@ -127,14 +127,14 @@ def judged(label: str, entries: list[dict[str, Any]] | None) -> str:
 
 def summary_line(entries: list[dict[str, Any]] | None) -> str:
     if entries is None:
-        return "UI: nicht belegt, der Verifier hat keine UI-Abdeckung gemeldet"
+        return "UI: not proven, the verifier reported no UI coverage"
     if not entries:
-        return "UI: keine geänderten UI-Dateien"
+        return "UI: no changed UI files"
     shown = sum(1 for entry in entries if entry["shown"])
     reasoned = sum(1 for entry in entries if not entry["shown"] and entry["reason"])
-    line = f"UI: {shown} von {len(entries)} Dateien gezeigt, {reasoned} begründet ausgelassen"
+    line = f"UI: {shown} of {len(entries)} files shown, {reasoned} left out with a reason"
     missing = unexplained(entries)
-    return f"{line}, ⚠️ {missing} ohne Begründung" if missing else line
+    return f"{line}, ⚠️ {missing} without a reason" if missing else line
 
 
 def _link(name: str, urls: dict[str, str]) -> str:
@@ -149,13 +149,13 @@ def coverage_table(entries: list[dict[str, Any]] | None, urls: dict[str, str]) -
     """The section of the live comment: summary line, then one row per changed UI file."""
     line = summary_line(entries)
     if not entries:
-        return f"**UI-Abdeckung** — {line}"
+        return f"**UI coverage** — {line}"
     rows = "\n".join(
         f"| {'🖼️' if entry['shown'] else '➖' if entry['reason'] else '⚠️'} | `{_cell(entry['file'])}` "
         f"| {', '.join(_link(name, urls) for name in entry['shown'])} | {_cell(entry['reason'])} |"
         for entry in entries
     )
-    return f"**UI-Abdeckung** — {line}\n\n| | Datei | gezeigt in | Grund, falls nicht |\n|---|---|---|---|\n{rows}"
+    return f"**UI coverage** — {line}\n\n| | File | Shown in | Reason, if not |\n|---|---|---|---|\n{rows}"
 
 
 def gallery(urls: dict[str, str]) -> str:
@@ -168,15 +168,15 @@ def gallery(urls: dict[str, str]) -> str:
 
 def body_section(entries: list[dict[str, Any]] | None, urls: dict[str, str], *, sha: str, comment_url: str) -> str:
     """The description's part: coverage line and each UI screenshot with the files it shows."""
-    source = f"[Live-Verifikation]({comment_url})" if comment_url else "Live-Verifikation"
-    parts = [SECTION_START, "## UI-Screenshots", f"{summary_line(entries)} · aus der {source} für `{sha[:8]}`"]
+    source = f"[live verification]({comment_url})" if comment_url else "live verification"
+    parts = [SECTION_START, "## UI screenshots", f"{summary_line(entries)} · from the {source} of `{sha[:8]}`"]
     files_of: dict[str, list[str]] = {}
     for entry in entries or []:
         for name in entry["shown"]:
             files_of.setdefault(name, []).append(entry["file"])
     for name, files in files_of.items():
         caption = f"**{name}** — " + ", ".join(f"`{_cell(Path(file).name)}`" for file in files)
-        image = f'<img src="{urls[name]}" alt="{name}" width="720">' if name in urls else "(nicht hochgeladen)"
+        image = f'<img src="{urls[name]}" alt="{name}" width="720">' if name in urls else "(not uploaded)"
         parts.append(f"{caption}\n\n{image}")
     parts.append(SECTION_END)
     return "\n\n".join(parts)

@@ -15,6 +15,7 @@ Container layout:
 
 from __future__ import annotations
 
+import fnmatch
 import json
 import os
 import re
@@ -24,10 +25,11 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any
 
-from runner import ci, gate
+from runner import ci, contracts, gate, roles
 from runner import findings as F
+from runner import project as P
 from runner.agents import Agents, hit_rate_limit, last_json_block
-from runner.checks import SCRIPT_CHECKS, TEST_APPS, Checker, GateTimeout
+from runner.checks import TRUSTED_DIR, Checker, GateTimeout
 from runner.findings import Finding
 from runner.shell import CommandError, log, run
 from runner.templates import prompt
@@ -37,56 +39,6 @@ WORK = Path("/vol/work")
 JOB_DIR = Path("/job")
 # A second checkout of develop, for telling pre-existing CI failures apart (pr-fix).
 DEVELOP_TREE = Path("/vol/develop")
-APPS = ("backend", "web-app", "payload-cms", "e2e", "keycloak")
-# Run containers are slower than CI: test timeouts scale, global coverage thresholds (only
-# meaningful for a complete run) are off; the gate measures diff coverage itself.
-TEST_ENV = {"COVERAGE_THRESHOLDS": "off"}
-
-TYPE_INSTRUCTIONS = {
-    "impl": (
-        "Implement exactly these scenarios, test each one at the level `AGENTS.md` and the app guide prescribe, "
-        "and put a `// Covers: REQ-…` line on the test that proves it. Scenarios listed as proven by the epic's "
-        "journey are implemented here too, but need no test of their own."
-    ),
-    "journey": (
-        "Use the `journey` skill: write the epic's journeys exactly as the journey list says and implement the "
-        "page objects and seed helpers they call, until they pass. No production code."
-    ),
-    "fix": "Reproduce the defect with a failing test first, then fix it. Cover the affected scenarios.",
-}
-
-# What the reviewer judges per ticket type (ADR-0045). Every scenario has exactly one proof:
-# a unit or integration test in its impl ticket, or the epic's journey (an impl ticket's
-# `e2e-reqs`). The journey ticket is the epic's last and the only one that runs Playwright.
-REVIEW_CRITERIA = {
-    "impl": (
-        "This ticket implements the REQ-IDs. For each scenario: is it implemented, and is there a unit or "
-        "integration test that asserts the scenario's GIVEN/WHEN/THEN (not the implementation shape), with a "
-        "`// Covers:` annotation on it? Scenarios named as proven by the epic's journey are judged only on being "
-        "implemented: the journey ticket proves them after the last implementation ticket, so a missing test for "
-        "them is not a finding. Playwright journeys do not run in this ticket and are no proof here."
-    ),
-    "journey": (
-        "This ticket writes the epic's Playwright journeys and implements the page objects and seed helpers they "
-        "call; every implementation ticket is merged and the journeys ran green in the gate. The REQ-IDs are the "
-        "scenarios the journeys prove end to end. Every other scenario of the epic is proven by a unit or "
-        "integration test in its own ticket and is never a finding here, however detailed its THEN lines are. "
-        "Judge against the epic's journey list (below the issue text) and `specs/**`, not against the app. "
-        "Findings: (1) a journey of the list missing, or its steps not following the list; (2) a step or "
-        "assertion that neither the list nor a REQ-ID asks for, in particular layout, styling, sizes or positions; "
-        "(3) a THEN line of a REQ-ID not asserted, or asserted against something else. A THEN line about "
-        "appearance (order, placement such as 'below' or 'directly above', style, button or link) counts as "
-        "asserted once the journey finds the named element by its visible text and sees it; never demand its "
-        "role, position or style, a component test owns those; (4) a page-object or seed "
-        "method that does not do what its name says: it skips the UI, asserts nothing, returns a constant, or "
-        "checks more or less than its name promises; (5) a `TODO [journey]` stub left, or production code changed "
-        "in `apps/backend`, `apps/web-app` or `apps/payload-cms`. Do not demand unit tests for page objects."
-    ),
-    "fix": (
-        "This ticket fixes a defect. Is there a test that reproduces the defect and now passes, and are the named "
-        "scenarios still asserted (`// Covers:`)?"
-    ),
-}
 
 
 @dataclass
@@ -112,6 +64,7 @@ class Job:
     inputs: dict[str, Any]
     work: Path = WORK
     job_dir: Path = JOB_DIR
+    project: P.Project = field(default_factory=P.Project)
 
     @property
     def agents(self) -> Agents:
@@ -127,6 +80,7 @@ class Job:
             fixer_model=self.settings["fixer_model"],
             rounds=int(self.settings.get("gate_rounds", 4)),
             timeout_sec=int(self.settings.get("gate_timeout_sec", 2 * 3600)),
+            fixer_agent=str(self.settings.get("fixer_agent") or "ticketloop-fixer"),
         )
 
 
@@ -139,6 +93,7 @@ def load(path: Path) -> Job:
         develop=data["develop"],
         settings=data["settings"],
         inputs=data["inputs"],
+        project=P.from_context(data.get("project"), data.get("prompt_slots")),
     )
 
 
@@ -182,19 +137,49 @@ def prepare(job: Job, *, branch: str | None, start: str, install: bool = True) -
 
 def _copy_env_files(root: Path) -> None:
     """The trusted clone's untracked env files (e.g. `.env.e2e`), as on a developer machine."""
-    for app in APPS:
-        for source in (MIRROR / "apps" / app).glob(".env*"):
+    for app in P.active().apps:
+        for source in (MIRROR / app.dir).glob(".env*"):
             if source.is_file() and source.name != ".env.example":
-                run(["cp", "--", str(source), str(root / "apps" / app / source.name)])
+                run(["cp", "--", str(source), str(root / app.dir / source.name)])
 
 
-def install_dependencies(root: Path, apps: Iterable[str] = APPS) -> None:
-    for app in apps:
-        app_dir = root / "apps" / app / F.APP_SUBDIRS.get(app, "")
+def install_dependencies(root: Path, apps: Iterable[str] | None = None) -> None:
+    wanted = set(apps) if apps is not None else None
+    for app in P.active().apps:
+        if not app.install or (wanted is not None and app.name not in wanted):
+            continue
+        app_dir = root / app.dir
         if (app_dir / "pnpm-lock.yaml").is_file():
-            log(f"pnpm install in apps/{app}/{F.APP_SUBDIRS.get(app, '')}".rstrip("/"))
-            # --prefer-offline: the image carries a pnpm store fetched from develop's lockfiles.
+            log(f"pnpm install in {app.dir}")
+            # --prefer-offline: the image carries a pnpm store fetched from the lockfiles.
             run(["pnpm", "install", "--frozen-lockfile", "--prefer-offline"], cwd=app_dir)
+
+
+def prepare_container(job: Job) -> None:
+    """Once per job: the core's roles with the project's models, the project's trusted paths."""
+    roles.install(job.settings.get("models") or {}, job.project.protected)
+    export_trusted(job.develop)
+
+
+def export_trusted(develop: str, target: Path = TRUSTED_DIR) -> None:
+    """The project's trusted paths (its check scripts) from the integration branch of /mirror.
+
+    The checks a run is judged by come from here, never from the branch under work.
+    """
+    run(["rm", "-rf", "--", str(target)])
+    target.mkdir(parents=True, exist_ok=True)
+    tar = target / ".export.tar"
+    for path in P.active().trusted_paths:
+        if (
+            run(
+                ["git", "-C", str(MIRROR), "archive", "--format=tar", "-o", str(tar), f"origin/{develop}", "--", path], check=False
+            ).returncode
+            != 0
+        ):
+            log(f"trusted path {path} not on origin/{develop}; skipped")
+            continue
+        run(["tar", "-xf", str(tar), "-C", str(target)])
+        tar.unlink()
 
 
 def commit_all(message: str) -> bool:
@@ -219,8 +204,14 @@ def abort_merge() -> None:
 
 
 def _section(body: str, heading: str) -> str:
-    match = re.search(rf"^##\s+{heading}\s*$(.*?)(?=^##\s|\Z)", body or "", re.MULTILINE | re.DOTALL)
+    match = re.search(rf"^##\s+{re.escape(heading)}\s*$(.*?)(?=^##\s|\Z)", body or "", re.MULTILINE | re.DOTALL | re.IGNORECASE)
     return match.group(1).strip() if match else ""
+
+
+def _epic_prd(body: str) -> str:
+    """The epic body without the `## Agent` section the supervisor reads."""
+    text = re.sub(r"^##\s+Agent\s*$.*?(?=^##\s|\Z)", "", body or "", flags=re.MULTILINE | re.DOTALL).strip()
+    return text[-30_000:] or "(none)"
 
 
 # ── jobs ─────────────────────────────────────────────────────────────────────
@@ -240,14 +231,14 @@ def implement(job: Job) -> Result:
         kind = "infra" if agent.exit_code != 0 else "empty"
         return Result(ok=False, kind=kind, detail=agent.output[-4000:])
     journey = i["type"] == "journey"
+    claims = f", REQ-IDs: {', '.join(i.get('reqs') or []) or '(none)'}" if job.project.contract == "req-ids" else ""
     result = gate.run_gate(
         job.gate_settings,
         job.work,
         base=base,
         job_dir=job.job_dir,
         agents=job.agents,
-        context=f"Ticket #{i['issue']} ({i['type']}): {i['title']}. Branch `{branch}`, base `{base}`, "
-        f"REQ-IDs: {', '.join(i['reqs']) or '(none)'}.",
+        context=f"Ticket #{i['issue']} ({i['type']}): {i['title']}. Branch `{branch}`, base `{base}`{claims}.",
         e2e_files=_epic_journeys(job.develop) if journey else (),
     )
     return _from_gate(result, base, agent_sec)
@@ -255,30 +246,45 @@ def implement(job: Job) -> Result:
 
 def _implement_prompt(job: Job) -> str:
     i = job.inputs
-    epic_line = "- No epic: this ticket goes straight to develop."
+    contract = job.project.contract
+    texts = contracts.texts(contract)
+    if contract == "req-ids":
+        claims_line = f"- REQ-IDs: {_reqs_line(i.get('reqs') or [], i.get('e2e_reqs') or [])}\n"
+        context_note = " and, for epic tickets, the epic's journey list"
+        epic_context = f"The epic's journey list (`## Journeys`):\n\n{_section(i.get('epic_body', ''), 'Journeys') or '(none)'}\n"
+    else:
+        claims_line = ""
+        context_note = " and, for epic tickets, the epic's PRD"
+        epic_context = f"The epic's PRD, for context (implement only this ticket):\n\n{_epic_prd(i.get('epic_body', ''))}\n"
+    epic_line = "- No epic: this ticket goes straight to the integration branch."
     if i.get("epic_branch"):
         epic_line = (
             f"- Epic branch: `{i['epic_branch']}`"
             + (f" (epic #{i['epic_number']})" if i.get("epic_number") else "")
-            + f"\n\nThe epic's journey list (`## Journeys`):\n\n{_section(i.get('epic_body', ''), 'Journeys') or '(none)'}\n"
+            + f"\n\n{epic_context}"
         )
-    e2e_note = (
-        "this ticket is the exception: run the epic's journeys with RUN_E2E_TESTS=1"
-        if i["type"] == "journey"
-        else "RUN_E2E_TESTS=0; journeys run only at the end of the epic"
-    )
+    e2e_note = ""
+    if "journey" in job.project.ticket_types:
+        e2e_note = (
+            " End-to-end journeys: this ticket is the exception, run the epic's journeys."
+            if i["type"] == "journey"
+            else " End-to-end journeys: do not run them; they run only at the end of the epic."
+        )
+    domain_docs = str(job.project.slots.get("domain_docs") or "").strip()
     return prompt(
         "implement",
         repo=job.repo,
         issue=i["issue"],
         type=i["type"],
-        reqs=_reqs_line(i["reqs"], i.get("e2e_reqs") or []),
+        claims_line=claims_line,
         branch=i["branch"],
         base=i["base"],
         epic_line=epic_line,
         title=i["title"],
         body=i.get("body") or "",
-        type_instruction=TYPE_INSTRUCTIONS[i["type"]],
+        read_step=texts.read_step + (f" {domain_docs}" if domain_docs else ""),
+        type_instruction=contracts.type_instruction(contract, i["type"]),
+        context_note=context_note,
         e2e_note=e2e_note,
     )
 
@@ -292,8 +298,11 @@ def _reqs_line(reqs: list[str], e2e_reqs: list[str]) -> str:
 
 def _epic_journeys(develop: str) -> tuple[str, ...]:
     """Journey files the epic touched (this run's commits included), repo-relative."""
+    pattern = P.active().journeys_glob
+    if not pattern:
+        return ()
     changed = git("diff", "--name-only", f"origin/{develop}...HEAD")
-    return tuple(name for name in changed.splitlines() if name.startswith("apps/e2e/tests/journeys/") and name.endswith(".spec.ts"))
+    return tuple(name for name in changed.splitlines() if fnmatch.fnmatchcase(name, pattern))
 
 
 def _from_gate(result: gate.GateResult, base: str, agent_sec: int) -> Result:
@@ -318,8 +327,11 @@ def review(job: Job) -> Result:
                 base=i["base"],
                 issue=i["issue"],
                 type=i.get("type") or "impl",
-                criteria=REVIEW_CRITERIA.get(i.get("type") or "impl", REVIEW_CRITERIA["impl"]),
-                reqs=i["reqs"],
+                criteria=contracts.review_criteria(job.project.contract, i.get("type") or "impl"),
+                claims_line=_review_claims(job),
+                read_step=contracts.texts(job.project.contract).review_read_step,
+                judged_by=contracts.texts(job.project.contract).judged_by,
+                finding_example=contracts.texts(job.project.contract).finding_example,
                 issue_text=i["issue_text"],
                 pr_text=i["pr_text"],
             ),
@@ -329,7 +341,13 @@ def review(job: Job) -> Result:
         verdict = last_json_block(output)
         if verdict and verdict.get("verdict") in ("pass", "fail"):
             return Result(ok=True, verdict=verdict)
-    return Result(ok=False, kind="no-verdict", detail="Reviewer lieferte zweimal kein auswertbares Urteil")
+    return Result(ok=False, kind="no-verdict", detail="The reviewer gave no usable verdict twice")
+
+
+def _review_claims(job: Job) -> str:
+    if job.project.contract == "req-ids":
+        return f"REQ-IDs the ticket claims: {job.inputs.get('claims') or '(see the issue)'}"
+    return "Its acceptance criteria are in the issue body below."
 
 
 def review_fix(job: Job) -> Result:
@@ -346,7 +364,7 @@ def review_fix(job: Job) -> Result:
             issue=i["issue"],
             branch=head,
             base=base,
-            reqs=i["reqs"],
+            claims_line=f" REQ-IDs: {i.get('claims') or '(see the issue)'}" if job.project.contract == "req-ids" else "",
             findings=i["findings"],
         ),
         workspace=job.work,
@@ -359,7 +377,8 @@ def review_fix(job: Job) -> Result:
         base=base,
         job_dir=job.job_dir,
         agents=job.agents,
-        context=f"Review fix on PR #{i['pr']} (ticket #{i['issue']}): branch `{head}`, base `{base}`, REQ-IDs: {i['reqs']}.",
+        context=f"Review fix on PR #{i['pr']} (ticket #{i['issue']}): branch `{head}`, base `{base}`."
+        + (f" REQ-IDs: {i.get('claims')}." if i.get("claims") else ""),
     )
     return _from_gate(result, base, agent_sec)
 
@@ -401,13 +420,13 @@ def resolve(job: Job) -> Result:
 
 def _merge_problem(base: str) -> str | None:
     if run(["git", "-C", str(WORK), "rev-parse", "-q", "--verify", "MERGE_HEAD"], check=False).returncode == 0:
-        return "Merge nicht abgeschlossen"
+        return "Merge not concluded"
     markers = run(["git", "-C", str(WORK), "grep", "-l", "-E", "^(<<<<<<<|>>>>>>>) "], check=False).stdout.strip()
     if markers:
-        return f"Konfliktmarker übrig in {markers}"
+        return f"Conflict markers left in {markers}"
     lost = git("log", "--oneline", f"origin/{base}", "^HEAD")
     if lost:
-        return f"Commits von `{base}` fehlen nach dem Merge:\n{lost}"
+        return f"Commits of `{base}` missing after the merge:\n{lost}"
     return None
 
 
@@ -490,6 +509,7 @@ def pr_fix(job: Job) -> Result:
             red=", ".join(i["red"]),
             count=len(red),
             summary=F.summary(red),
+            contract_rule=contracts.texts(job.project.contract).contract_rule,
             report=gate.report_block(
                 red,
                 workspace=job.work,
@@ -515,7 +535,7 @@ def pr_fix(job: Job) -> Result:
         workspace=job.work,
         job_dir=job.job_dir,
         scope=gate.Scope(coverage=False),
-        agent="fixer",
+        agent=job.settings.get("fixer_agent", "ticketloop-fixer"),
         model=settings.fixer_model,
         rounds=int(job.settings.get("pr_fix_local_rounds", 2)),
         context=f"Local re-check after fixing red CI on PR #{i['pr']} (`{branch}` → `{base}`).",
@@ -538,8 +558,9 @@ def pr_fix(job: Job) -> Result:
 
 def _preexisting(job: Job, red: list[Finding], deadline: float) -> list[Finding]:
     """Run exactly the failed tests and script checks on develop; what is red there too is not the PR's."""
-    apps = sorted({f.app for f in red if f.check == "test" and f.app in TEST_APPS and f.file})
-    scripts = any(f.check in (*SCRIPT_CHECKS, "specs-coverage") for f in red)
+    project = job.project
+    apps = sorted({f.app for f in red if f.check == "test" and f.app in project.test_apps and f.file})
+    scripts = any(project.script(f.check) is not None or f.check == "specs-coverage" for f in red)
     if not apps and not scripts:
         return []
     log(f"pr-fix: checking develop for the same failures ({', '.join(apps) or 'scripts'})")
@@ -556,6 +577,7 @@ def live_verify(job: Job) -> Result:
     evidence_dir = job.job_dir / "evidence"
     evidence_dir.mkdir(parents=True, exist_ok=True)
     prepare(job, branch=None, start=i["sha"])
+    texts = contracts.texts(job.project.contract)
     result = job.agents.claude(
         prompt=prompt(
             "live-verify",
@@ -565,14 +587,41 @@ def live_verify(job: Job) -> Result:
             sha=i["sha"],
             pr=i["pr"],
             base=job.develop,
-            reqs=i["reqs"],
-            journeys=i["journeys"],
+            skill=job.project.live_skill or "verify",
+            unit=texts.unit,
+            deliverables_intro=texts.deliverables_intro,
+            deliverables=i["deliverables"],
+            plan_intro=texts.plan_intro.format(subject=i["subject"]),
+            plan=i["plan"],
+            step_key=texts.step_key,
+            step_example=texts.step_example,
+            ui_coverage=_ui_coverage(job),
             evidence_dir=evidence_dir,
         ),
         workspace=job.work,
         evidence_dir=evidence_dir,
     )
     return Result(ok=True, verdict=last_json_block(result.output) or {})
+
+
+def _ui_coverage(job: Job) -> str:
+    paths = job.project.live_ui_paths
+    if not paths:
+        return 'UI coverage: this project names no UI paths; report `"ui_coverage": []`.'
+    listed = " ".join(paths)
+    return (
+        "UI coverage — after the flows and scenarios, show the changed UI so a human sees it without opening the branch:\n\n"
+        f"- List the changed files: `git diff --name-only origin/{job.develop}...HEAD -- {listed}`, without tests "
+        "(`*.test.*`, `*.spec.*`, `src/test/`). Every one of them gets an entry in `ui_coverage`, also files without any visible effect.\n"
+        "- Per file, either a screenshot that shows its change, or the reason there is none (`no visible change` for types, API "
+        "clients and logic without markup; `not reachable: <state>` for a state the seed cannot produce).\n"
+        "- A screenshot of a step that already shows the change counts. Otherwise take one and name it `ui-<screen>.png`; a "
+        "full-page screenshot when the change sits below the fold.\n"
+        "- A changed page or route needs its own screenshot. A shared component (a button, a dialog, a layout part) needs one "
+        "screenshot that shows it, not one per place it is used.\n"
+        "- Desktop only, the viewport you were started with. No before/after: the head is enough.\n"
+        "- A file without screenshot and without reason caps the verdict at `PASS+NOTES`; UI coverage never makes it `FAIL`."
+    )
 
 
 def pr_describe(job: Job) -> Result:
@@ -590,7 +639,8 @@ def pr_describe(job: Job) -> Result:
             sha=i["sha"],
             pr=i["pr"],
             base=job.develop,
-            reqs=i["reqs"],
+            deliverables_note=contracts.texts(job.project.contract).deliverables_note,
+            deliverables=i["deliverables"],
             checks=i["checks"],
             body_file=body_file,
         ),
@@ -617,13 +667,15 @@ HANDLERS = {
 
 
 def execute(job: Job) -> Result:
+    P.set_active(job.project)
     git_name, git_email = job.settings.get("git_name"), job.settings.get("git_email")
     if git_name and git_email:
         run(["git", "config", "--global", "user.name", git_name])
         run(["git", "config", "--global", "user.email", git_email])
     # Inherited by the gate's checks and by every agent's own test runs.
-    os.environ.update({**TEST_ENV, "TEST_TIMEOUT_FACTOR": str(job.settings.get("test_timeout_factor", 3))})
+    os.environ.update({**job.project.gate_env, "TEST_TIMEOUT_FACTOR": str(job.settings.get("test_timeout_factor", 3))})
     try:
+        prepare_container(job)
         result = HANDLERS[job.kind](job)
     except CommandError as error:
         # Clone, install, compose: anything that is not the agent's code failing is infra.
