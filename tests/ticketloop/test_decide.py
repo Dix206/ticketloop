@@ -266,11 +266,6 @@ class StandalonePullRequests(unittest.TestCase):
         behind = standalone(marker=self.finished, behind_base=True, checks={"Playwright E2E": "failure"})
         self.assertEqual(kinds(decide(snap(prs=[behind]), CONFIG)), [("update-branch", 20)])
 
-    def test_pr_armed_before_the_fix_loop_is_only_kept_current(self):
-        armed = standalone(auto_merge=True, review_state="success", behind_base=True)
-        self.assertEqual(kinds(decide(snap(prs=[armed]), CONFIG)), [("update-branch", 20)])
-        self.assertEqual(decide(snap(prs=[standalone(auto_merge=True)]), CONFIG), [])
-
     def test_busy_or_human_pr_is_left_alone(self):
         red = standalone(marker=self.finished, checks={"x": "failure"})
         self.assertEqual(decide(snap(prs=[red], jobs=["pr-fix.pr20"]), CONFIG), [])

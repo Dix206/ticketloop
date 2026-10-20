@@ -84,6 +84,7 @@ def load(core: CoreConfig, entry: registry.Entry, *, fetch: bool = True) -> Conf
         run_env_file=entry.run_env_file,
         spec=spec,
         prompt_slots=slots,
+        local_config=entry.config_dir is not None,
     )
 
 

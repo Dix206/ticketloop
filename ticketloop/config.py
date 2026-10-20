@@ -58,6 +58,8 @@ class CoreConfig:
     rate_limit_pause_sec: int
     # Extra `--build-arg`s for the base image, e.g. "OPENCODE_VERSION=1.2.3".
     image_build_args: tuple[str, ...]
+    # Propose each project's picture as `.ticketloop/FLOWS.md` via a bot PR (picture.py).
+    flows_pr: bool = True
 
     @property
     def registry_dir(self) -> Path:
@@ -91,6 +93,7 @@ def load_core() -> CoreConfig:
         auto_deploy=_env_flag("TICKETLOOP_AUTO_DEPLOY"),
         rate_limit_pause_sec=_env_int("TICKETLOOP_RATE_LIMIT_PAUSE_SEC", 45 * 60),
         image_build_args=tuple(_env("TICKETLOOP_IMAGE_BUILD_ARGS", "").split()),
+        flows_pr=_env_flag("TICKETLOOP_FLOWS_PR"),
     )
 
 
@@ -160,6 +163,8 @@ class Config:
     prompt_slots: dict[str, str] = field(default_factory=dict)
     # The core's state directory (model pauses for every project, pool.py); None: no pauses kept.
     core_state_dir: Path | None = None
+    # Keep `.ticketloop/FLOWS.md` current via a bot PR; off where the configuration is local.
+    flows_pr: bool = False
 
 
 def for_project(
@@ -174,6 +179,7 @@ def for_project(
     run_env_file: Path | None,
     spec: ProjectSpec,
     prompt_slots: dict[str, str] | None = None,
+    local_config: bool = False,
 ) -> Config:
     """A project's Config from the server's settings, its registry entry and its project.yaml."""
     home = core.project_dir(name)
@@ -221,4 +227,6 @@ def for_project(
         spec=spec,
         prompt_slots=dict(prompt_slots or {}),
         core_state_dir=core.state_dir,
+        # A picture drawn from a local configuration must not land in the project.
+        flows_pr=core.flows_pr and not local_config,
     )

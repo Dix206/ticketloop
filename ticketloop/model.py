@@ -20,6 +20,9 @@ LABELS = {
 
 REVIEW_CONTEXT = "agent-review"
 LIVE_CONTEXT = "live-verification"
+# The project's picture, proposed by the supervisor on its own branch (picture.py).
+FLOWS_FILE = ".ticketloop/FLOWS.md"
+FLOWS_BRANCH = "ticketloop/flows"
 FAILED_CONCLUSIONS = frozenset({"failure", "cancelled", "timed_out", "action_required", "error", "startup_failure"})
 
 
@@ -71,6 +74,18 @@ class PullRequest:
 
 
 @dataclass(frozen=True)
+class FlowsPullRequest:
+    """The supervisor's PR of the project's picture (branch FLOWS_BRANCH into the integration branch)."""
+
+    number: int
+    head_sha: str
+    labels: frozenset[str]
+    # Files the PR changes; read only while `live-verification` is not yet set.
+    files: tuple[str, ...]
+    live_state: str | None
+
+
+@dataclass(frozen=True)
 class Epic:
     issue: Issue
     branch: str | None
@@ -97,6 +112,7 @@ class Snapshot:
     live_jobs: frozenset[str]
     # Wall clock of the snapshot (epoch seconds), so decide() stays pure.
     now: float = 0.0
+    flows_pull_requests: tuple[FlowsPullRequest, ...] = ()
 
     def busy(self, key: str) -> bool:
         return any(job.endswith(f".{key}") for job in self.live_jobs)
@@ -159,6 +175,21 @@ JOB_KINDS = frozenset(
     }
 )
 
+
+# What the tick does itself, without a job and without a slot (tick.execute).
+ACTION_KINDS = frozenset(
+    {
+        "close-merged",
+        "mark-flows-pr",
+        "recover-crashed",
+        "reject-contract",
+        "needs-human",
+        "update-branch",
+        "merge-sub-pr",
+        "discard",
+        "close-epic",
+    }
+)
 
 # A job of the key's kind may run the value's step next, in its own container (flows), when
 # decide() would start exactly that step next. Which pairs may share one (ADR-0042, Nachtrag):

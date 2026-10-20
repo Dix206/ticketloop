@@ -26,7 +26,7 @@ Terms as ticketloop uses them in code, docs and pictures. One term per concept; 
 | --------------- | ----------------------------------------------------------------------------------------------------------- | ---------------- |
 | **Lifecycle**   | The declared states and transitions of one kind of item, across jobs.                                       | workflow         |
 | **State**       | A named condition of an item, **derived** from the GitHub snapshot on every tick; never stored.             | status (that is GitHub's commit status) |
-| **Derive**      | The function that maps an item's snapshot to its state.                                                     |                  |
+| **Derive**      | Finding an item's state: the first state of its lifecycle whose condition holds on the snapshot.            |                  |
 | **Guard**       | A labelled condition on a transition; its label is what the picture shows.                                  | rule             |
 | **Transition**  | Guard plus what follows: a job, an action, needs-human, or a strategy.                                      | edge (in code)   |
 | **Limit**       | A configured bound on a loop (rounds, attempts, wall clock) and what happens once it is spent.              | budget (except for wall clock) |

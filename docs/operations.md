@@ -68,6 +68,7 @@ systemctl --user daemon-reload
 | `TICKETLOOP_AUTO_DEPLOY` (1)       | follow `main` and the projects' integration branches                |
 | `TICKETLOOP_RATE_LIMIT_PAUSE_SEC` (2700) | pause of a model that hit its quota, for every project        |
 | `TICKETLOOP_IMAGE_BUILD_ARGS` ()   | build args of the base image, e.g. `OPENCODE_VERSION=1.2.3`         |
+| `TICKETLOOP_FLOWS_PR` (1)          | propose each project's picture as `.ticketloop/FLOWS.md` via a bot PR |
 
 `/opt/ticketloop/run.env`: the model credentials the agents need, e.g.
 `CLAUDE_CODE_OAUTH_TOKEN=…` (from `claude setup-token`). Log in to opencode once
@@ -121,6 +122,14 @@ Every agent can read them; never real credentials.
 A project that does not load (missing or invalid `project.yaml`, unreadable token) is paused
 alone; the tick logs why.
 
+The supervisor keeps `.ticketloop/FLOWS.md` (the project's picture of the loop, generated) current
+through a PR from the branch `ticketloop/flows`: opened after the first tick and after every core
+deploy or `.ticketloop/` change that alters the picture, updated in place, closed by itself once
+the integration branch is current. It changes only that file and gets `live-verification` set to
+`success` ("not applicable"), so it passes rulesets that require it; CI runs on it as on any PR.
+Merge it when convenient. If the project lints PR titles or commit messages, its title
+`docs(ticketloop): update the agent loop's flow pictures` must pass.
+
 To try a configuration before it is merged, point `config_dir` in the registry file at a
 directory with `project.yaml` and `prompts/`, and run `tick --dry-run`. Remove `config_dir`
 before the project runs for real: the loop must read its configuration from the integration
@@ -139,6 +148,7 @@ branch.
 | Deploy                       | automatic: a merge to the core's `main` or a project's image inputs; build log under `logs/` and `projects/<name>/logs/`; a failed build waits for the next commit |
 | Record a snapshot            | `python -m ticketloop snapshot --project <name> --out <file>`                          |
 | Validate a project file      | `python -m ticketloop validate <path>` (also works on a developer machine)              |
+| See the flow                 | `.ticketloop/FLOWS.md` in the project; `python -m ticketloop graph --project <name>` (server) or `--config <dir>` (anywhere); the core's in `docs/flows/lifecycles.md` |
 
 What the labels mean on GitHub: `agent:ready` (queue), `agent:running` (a run works on it),
 `agent:blocked` (self-repair exhausted; a postmortem comment says why; remove it and set
