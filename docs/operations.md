@@ -113,6 +113,11 @@ cd /opt/ticketloop/core
 systemctl --user enable --now ticketloop.timer
 ```
 
+Untracked `.env*` files of an app in the trusted clone (`projects/<name>/repo/<app dir>/`, not
+`*.example`) are copied into every run's workspace, as on a developer machine: put the test
+values the project's tests or stacks need there once the clone exists (e.g. after `build-image`).
+Every agent can read them; never real credentials.
+
 A project that does not load (missing or invalid `project.yaml`, unreadable token) is paused
 alone; the tick logs why.
 
