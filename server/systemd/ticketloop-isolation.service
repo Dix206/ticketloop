@@ -1,0 +1,11 @@
+# The isolation probes of server/check-isolation.sh, as a systemd *user* unit of the loop's user.
+# Its result goes to the monitoring stack (ADR-0009); see docs/operations.md, "Monitoring".
+[Unit]
+Description=ticketloop isolation check of the run network
+
+[Service]
+Type=oneshot
+EnvironmentFile=-/opt/ticketloop/config.env
+Environment=PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin
+ExecStart=/usr/bin/bash /opt/ticketloop/core/server/check-isolation.sh
+TimeoutStartSec=10min

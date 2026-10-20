@@ -213,10 +213,17 @@ steps, prompt texts or parsers. Initial set (from the inventory of the two curre
 The tick, the jobs and the executor report events to observers (`ticketloop/observe.py`):
 `tick.decided` (project, kind, target), `job.started`/`job.ended`, `segment.started`/`segment.ended`
 (one container run), `step.started`/`step.ended` (path such as `implement › gate › fix`, outcome,
-duration). The only observer in this build writes the log: steps into the job's log (what the
-herdr mirror shows), jobs and container runs into the supervisor log. The timeline comment is
-fed from the container runs' records, as before. An OpenTelemetry or Langfuse observer plugs in
-later without touching a flow (§13). An observer never fails the loop.
+duration). One observer writes the log: steps into the job's log (what the herdr mirror
+shows), jobs and container runs into the supervisor log. The timeline comment is fed from the
+container runs' records, as before. An observer never fails the loop.
+
+Monitoring ([ADR-0009](adr/0009-monitoring-as-a-side-channel.md)) is a side channel the loop
+never reads. Its first part is the second observer (`ticketloop/metrics.py`): each job writes
+what it runs and its current step as a Prometheus text file, the tick the slots, pauses and items
+waiting for a human; a self-hosted Grafana stack under `server/monitoring/` reads them and the job
+logs. OpenTelemetry traces (job › step › agent call, with tokens) and the agents' transcripts
+follow; they replace the herdr mirror and the timeline comment, and provenance moves into commit
+trailers and the PR description.
 
 ### 4.5 Structural tests and pictures
 
@@ -588,7 +595,7 @@ with live verification run on a real project; the timeline comment shows the sam
 | Vulnerability fix         | issues created by a scan (`type: vuln`), flow: scan red → upgrade → scan green + gate → PR; `agent:ready` set by the scan for patch/minor |
 | New triggers              | items the tick already reads: issues opened by other systems, comment commands (`/ticketloop retry`) |
 | Other toolchains          | `apps.<app>.toolchain` with its commands and output parsers (e.g. `flutter`: `dart analyze --format=machine`, `flutter test --machine`, lcov) |
-| Tracing                   | an OpenTelemetry observer: trace per job, span per step; `TRACEPARENT` passed into the container so agent CLI telemetry joins the trace |
+| Tracing                   | decided in [ADR-0009](adr/0009-monitoring-as-a-side-channel.md): an OpenTelemetry observer (trace per job, span per step and agent call); tokens and transcripts leave the container as files the host exports, never by the container's own telemetry |
 | Python-native agents      | a flow step type that calls an API agent instead of a CLI; a flow could then be compiled to an agent framework where that pays off |
 
 ## 14. Open items

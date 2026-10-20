@@ -53,4 +53,17 @@ else
 fi
 
 echo
+# For the monitoring stack (ADR-0009), where it is set up; ticketloop-isolation.timer runs this daily.
+metrics_dir="${TICKETLOOP_ROOT:-/opt/ticketloop}/metrics"
+if [[ -d "$metrics_dir" ]]; then
+  tmp="$metrics_dir/.isolation.prom.$$"
+  {
+    echo "# HELP ticketloop_isolation_failures Failed probes of the last isolation check."
+    echo "# TYPE ticketloop_isolation_failures gauge"
+    echo "ticketloop_isolation_failures $failures"
+    echo "# HELP ticketloop_isolation_last_run_timestamp_seconds When the isolation check last ran."
+    echo "# TYPE ticketloop_isolation_last_run_timestamp_seconds gauge"
+    echo "ticketloop_isolation_last_run_timestamp_seconds $(date +%s)"
+  } > "$tmp" && mv "$tmp" "$metrics_dir/isolation.prom"
+fi
 if [[ "$failures" -eq 0 ]]; then echo "isolation: ok"; else echo "isolation: $failures FAILED"; exit 1; fi

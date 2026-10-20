@@ -1,0 +1,11 @@
+# The dashboards are files in this repo (server/monitoring/grafana/dashboards); edits in the UI are not kept.
+apiVersion: 1
+
+providers:
+  - name: ticketloop
+    folder: ticketloop
+    type: file
+    disableDeletion: true
+    allowUiUpdates: false
+    options:
+      path: /var/lib/grafana/dashboards

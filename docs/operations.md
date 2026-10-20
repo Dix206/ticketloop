@@ -13,6 +13,7 @@ design behind it: [design.md](design.md); the decisions: [adr/](adr/README.md).
   projects.d/<name>.yaml   the registry, one file per project
   secrets/<name>.token     each project's bot token (0600)
   state/  logs/         core state (tick lock, slot pool, model pauses, deploy marker) and build logs
+  metrics/              live state as Prometheus text files, only if created (section 6)
   projects/<name>/
     repo/               trusted clone (fetched and pushed only by the supervisor; read-only /mirror in runs)
     runs/  logs/  state/   job output, job logs, the project's slot lock and bundles
@@ -142,7 +143,7 @@ branch.
 | What would happen next       | `python -m ticketloop status` (slots, paused models, every project's tickets, PRs, epics) |
 | Pause / resume the loop      | `systemctl --user stop ticketloop.timer` / `start`; running jobs finish                 |
 | Pause one project            | `enabled: false` in its registry file                                                   |
-| Follow a job                 | herdr workspace `<project> · <job>`, or `projects/<name>/logs/<key>.<run>.log`          |
+| Follow a job                 | Grafana "ticketloop · Now" (section 6), herdr workspace `<project> · <job>`, or `projects/<name>/logs/<key>.<run>.log` |
 | Where a job is in its flow   | `[ticketloop] step implement › gate › fix: changed (42s)` lines in the job's log; every primitive's input and output under `projects/<name>/runs/<key>.<run>/steps/` |
 | Running jobs                 | `systemctl --user list-units 'ticketloop-job-*'`, `docker ps --filter label=ticketloop.job` |
 | A job's supervisor output    | `journalctl --user -u ticketloop-job-<project>-<kind>.<target>`                         |
@@ -161,3 +162,55 @@ merge"). A run that died (`agent:running` without a live unit) is cleaned up by 
 Disable it (`enabled: false`), wait until none of its jobs is live, then delete its registry file,
 token and `projects/<name>/`, and its images (`docker image rm ticketloop-<name>:latest`) and slot
 volumes (`docker volume ls | grep ticketloop-<name>-run-docker`).
+
+## 6. Monitoring
+
+A self-hosted Grafana stack shows what runs now across projects, the job logs, and alerts by
+e-mail ([ADR-0009](adr/0009-monitoring-as-a-side-channel.md)). The loop never reads from it; with
+the stack down, jobs run as before. Grafana, Prometheus, Loki and Alloy run as Docker Compose
+project `ticketloop-monitoring` from `server/monitoring/`, about 1.7 GB of memory at most.
+
+**What feeds it**
+
+| Source                                  | Written by                                   | Shown as                                    |
+| --------------------------------------- | -------------------------------------------- | ------------------------------------------- |
+| `metrics/job__<project>__<job>.prom`    | each job, at its start and every step; removed at its end | running jobs, current step, run time used |
+| `metrics/tick.prom`                     | every tick                                   | slots, model pauses, items in `needs-human`, runs firewall, heartbeat |
+| `metrics/isolation.prom`                | `check-isolation.sh` (daily via `ticketloop-isolation.timer`) | isolation probes                |
+| `projects/<name>/logs/*.log`            | jobs                                         | job log (Loki labels `project`, `key`; the run as metadata) |
+| journal of the `ticketloop*` user units | systemd                                      | supervisor output (Loki `source="journal"`) |
+| host                                    | Alloy                                        | disk, memory, CPU                           |
+
+**Set up** (as the loop's user, once):
+
+```bash
+mkdir -p /opt/ticketloop/metrics        # turns the loop's text files on
+cd /opt/ticketloop/core/server/monitoring
+cp .env.example .env && chmod 600 .env  # GRAFANA_BIND = `tailscale ip -4`, admin password, SMTP, ALERT_EMAIL
+docker compose up -d
+ln -sf /opt/ticketloop/core/server/systemd/ticketloop-isolation.{service,timer} ~/.config/systemd/user/
+systemctl --user daemon-reload && systemctl --user enable --now ticketloop-isolation.timer
+systemctl --user start ticketloop-isolation.service   # first result now instead of tomorrow
+```
+
+Open `http://<GRAFANA_BIND>:3000` from a device in the tailnet, log in as admin, create one
+personal account per person (Administration → Users) and use those. Only Grafana listens, and
+only on `GRAFANA_BIND`: a port Docker publishes on `0.0.0.0` bypasses UFW, so never leave it
+unset on the server (the default is `127.0.0.1`). The alloy container reads the host read-only
+(`/`, `/proc`, `/sys`, the journal, `metrics/`, `projects/`).
+
+**Dashboards and alerts are files** under `server/monitoring/grafana/`; edits in the UI are not
+kept. After a change on `main` the deploy updates the checkout; apply it with
+`docker compose up -d` (configuration) or `docker compose restart grafana` (dashboards, alerts).
+
+| Alert                               | Fires when                                     | First look                                         |
+| ----------------------------------- | ---------------------------------------------- | -------------------------------------------------- |
+| No tick for 15 minutes              | `tick.prom` older than 15 minutes, or missing  | `systemctl --user status ticketloop.timer ticketloop.service` |
+| Job near its run-time limit         | a job used more than 90 % of `RuntimeMaxSec`   | its log; systemd stops it at the limit             |
+| Model paused for its quota          | a model hit its quota                          | nothing, unless it repeats: the plan's limits      |
+| Runs firewall inactive              | `ticketloop-runs-firewall.service` not active  | stop the timer, `sudo systemctl status ticketloop-runs-firewall` |
+| Isolation check failed / not run for two days | a probe failed / the timer did not run | `bash server/check-isolation.sh`, stop the loop until every line says ok |
+| Disk above 80 %                     | root filesystem, for 10 minutes                | `docker system df`, `projects/*/runs` and `logs`   |
+
+**Retention:** metrics 13 months (Prometheus), logs 90 days (Loki). The data lives in the
+compose project's volumes; `docker compose down` keeps it, `down -v` deletes it.

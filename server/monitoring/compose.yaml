@@ -1,0 +1,73 @@
+# The monitoring stack of the agent server (ADR-0009): Grafana, Prometheus, Loki and Alloy.
+# Only Grafana listens, on GRAFANA_BIND (the server's overlay network address, e.g. Tailscale).
+# Docker-published ports bypass UFW: never bind to 0.0.0.0. Setup: docs/operations.md, "Monitoring".
+name: ticketloop-monitoring
+
+services:
+  prometheus:
+    image: prom/prometheus:v3.4.1
+    restart: unless-stopped
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.path=/prometheus
+      - --storage.tsdb.retention.time=395d # 13 months
+      - --web.enable-remote-write-receiver # Alloy pushes; nothing is scraped from outside
+    volumes:
+      - ./prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - prometheus:/prometheus
+    mem_limit: 512m
+
+  loki:
+    image: grafana/loki:3.5.1
+    restart: unless-stopped
+    command: [-config.file=/etc/loki/loki.yaml]
+    volumes:
+      - ./loki/loki.yaml:/etc/loki/loki.yaml:ro
+      - loki:/loki
+    mem_limit: 512m
+
+  alloy:
+    image: grafana/alloy:v1.9.1
+    restart: unless-stopped
+    command: [run, /etc/alloy/config.alloy, --storage.path=/var/lib/alloy]
+    # Reads the host: its metrics, the loop's text files and logs, the journal. Read-only.
+    pid: host
+    volumes:
+      - ./alloy/config.alloy:/etc/alloy/config.alloy:ro
+      - ${TICKETLOOP_ROOT:-/opt/ticketloop}/metrics:/ticketloop/metrics:ro
+      - ${TICKETLOOP_ROOT:-/opt/ticketloop}/projects:/ticketloop/projects:ro
+      - /var/log/journal:/var/log/journal:ro
+      - /etc/machine-id:/etc/machine-id:ro
+      - /:/host/root:ro,rslave
+      - /proc:/host/proc:ro
+      - /sys:/host/sys:ro
+      - alloy:/var/lib/alloy
+    depends_on: [prometheus, loki]
+    mem_limit: 256m
+
+  grafana:
+    image: grafana/grafana:12.0.2
+    restart: unless-stopped
+    ports:
+      - ${GRAFANA_BIND:-127.0.0.1}:3000:3000
+    env_file: .env
+    environment:
+      GF_SERVER_ROOT_URL: ${GRAFANA_ROOT_URL:-http://localhost:3000}
+      GF_AUTH_ANONYMOUS_ENABLED: "false"
+      GF_USERS_ALLOW_SIGN_UP: "false"
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+      GF_ANALYTICS_CHECK_FOR_UPDATES: "false"
+      GF_NEWS_NEWS_FEED_ENABLED: "false"
+      GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH: /var/lib/grafana/dashboards/now.json
+    volumes:
+      - ./grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./grafana/dashboards:/var/lib/grafana/dashboards:ro
+      - grafana:/var/lib/grafana
+    depends_on: [prometheus, loki]
+    mem_limit: 384m
+
+volumes:
+  prometheus:
+  loki:
+  alloy:
+  grafana:
