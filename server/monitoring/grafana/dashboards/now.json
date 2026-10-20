@@ -1101,5 +1101,13 @@
         "showThresholdMarkers": true
       }
     }
+  ],
+  "links": [
+    {
+      "title": "History",
+      "type": "link",
+      "url": "/d/ticketloop-history",
+      "icon": "dashboard"
+    }
   ]
 }

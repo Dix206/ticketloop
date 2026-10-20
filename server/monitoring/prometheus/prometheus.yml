@@ -1,4 +1,4 @@
-# Everything arrives by remote write from Alloy (alloy/config.alloy); Prometheus scrapes only itself.
+# Metrics arrive by remote write from Alloy and over OTLP from the collector; Prometheus scrapes only itself.
 global:
   scrape_interval: 15s
 
@@ -6,3 +6,7 @@ scrape_configs:
   - job_name: prometheus
     static_configs:
       - targets: [localhost:9090]
+
+# The collector's span metrics arrive over OTLP; names and labels with underscores, as everywhere else.
+otlp:
+  translation_strategy: UnderscoreEscapingWithSuffixes

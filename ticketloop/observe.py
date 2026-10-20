@@ -2,17 +2,16 @@
 
 `emit` hands every event to every registered observer. One writes the log: a line per job and
 container run in the supervisor log, a line per step in the job's own log (what the herdr mirror
-shows). The other keeps the job's live state for the monitoring stack (metrics.job_observer,
-ADR-0009). The timeline comment is fed from the container runs' records (flows.Context.runs).
-An OpenTelemetry observer plugs in here later, without touching a flow: a trace per job, a span
-per step (docs/design.md §13).
+shows). Two feed the monitoring stack (ADR-0009): the job's live state as a text file
+(metrics.job_observer) and the job as an OpenTelemetry trace (tracing.job_observer). The timeline
+comment is fed from the container runs' records (flows.Context.runs).
 
 Events:
 
 - `tick.decided`: project, kind, target, detail
 - `job.started` / `job.ended`: project, kind, target, run_id (+ job_id, runtime_max_sec at the start; seconds, result, crashed at the end)
 - `segment.started` / `segment.ended`: one container run of a job (kind, key, + seconds, ok, outcome)
-- `step.started` / `step.ended`: path (e.g. implement › gate › fix) (+ outcome, seconds)
+- `step.started` / `step.ended`: path (e.g. implement › gate › fix) (+ does at the start; outcome, seconds at the end)
 
 An observer must never fail the loop: its errors are logged and swallowed.
 """
@@ -24,7 +23,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from ticketloop import metrics
+from ticketloop import metrics, tracing
 from ticketloop.shell import log
 
 
@@ -62,7 +61,7 @@ def log_observer(event: Event) -> None:
         )
 
 
-OBSERVERS: list[Observer] = [log_observer, metrics.job_observer]
+OBSERVERS: list[Observer] = [log_observer, metrics.job_observer, tracing.job_observer]
 
 
 def emit(name: str, project: str, **attrs: Any) -> None:

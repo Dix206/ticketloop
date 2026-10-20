@@ -1,0 +1,32 @@
+# Single binary on the local filesystem; traces are kept 90 days (ADR-0009). Fed only by the collector.
+server:
+  http_listen_port: 3200
+
+distributor:
+  receivers:
+    otlp:
+      protocols:
+        grpc:
+          endpoint: 0.0.0.0:4317
+
+storage:
+  trace:
+    backend: local
+    local:
+      path: /var/tempo/blocks
+    wal:
+      path: /var/tempo/wal
+
+# A job's trace arrives when it ends, with the start of the job: search the ingesters (traces not yet
+# in a block) for a whole day, or a job that ran longer than the default 30 minutes would be missing.
+query_frontend:
+  search:
+    query_ingesters_until: 24h
+    query_backend_after: 15m
+
+compactor:
+  compaction:
+    block_retention: 2160h
+
+usage_report:
+  reporting_enabled: false
