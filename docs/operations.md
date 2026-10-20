@@ -143,12 +143,13 @@ branch.
 | Pause / resume the loop      | `systemctl --user stop ticketloop.timer` / `start`; running jobs finish                 |
 | Pause one project            | `enabled: false` in its registry file                                                   |
 | Follow a job                 | herdr workspace `<project> · <job>`, or `projects/<name>/logs/<key>.<run>.log`          |
+| Where a job is in its flow   | `[ticketloop] step implement › gate › fix: changed (42s)` lines in the job's log; every primitive's input and output under `projects/<name>/runs/<key>.<run>/steps/` |
 | Running jobs                 | `systemctl --user list-units 'ticketloop-job-*'`, `docker ps --filter label=ticketloop.job` |
 | A job's supervisor output    | `journalctl --user -u ticketloop-job-<project>-<kind>.<target>`                         |
 | Deploy                       | automatic: a merge to the core's `main` or a project's image inputs; build log under `logs/` and `projects/<name>/logs/`; a failed build waits for the next commit |
 | Record a snapshot            | `python -m ticketloop snapshot --project <name> --out <file>`                          |
 | Validate a project file      | `python -m ticketloop validate <path>` (also works on a developer machine)              |
-| See the flow                 | `.ticketloop/FLOWS.md` in the project; `python -m ticketloop graph --project <name>` (server) or `--config <dir>` (anywhere); the core's in `docs/flows/lifecycles.md` |
+| See the flow                 | `.ticketloop/FLOWS.md` in the project; `python -m ticketloop graph --project <name>` (server) or `--config <dir>` (anywhere); the core's in `docs/flows/README.md` |
 
 What the labels mean on GitHub: `agent:ready` (queue), `agent:running` (a run works on it),
 `agent:blocked` (self-repair exhausted; a postmortem comment says why; remove it and set

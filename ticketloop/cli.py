@@ -11,7 +11,7 @@ import uuid
 from pathlib import Path
 
 from ticketloop import config as config_module
-from ticketloop import deploy, flows, jobs, pool, project, projects, sandbox, snapshot, timeline
+from ticketloop import deploy, flows, jobs, observe, pool, project, projects, sandbox, snapshot, timeline
 from ticketloop.github import GitHub
 from ticketloop.model import NEEDS_HUMAN, Action
 from ticketloop.shell import log
@@ -174,6 +174,7 @@ def _job(core: config_module.CoreConfig, name: str, kind: str, target: int, extr
         "pr-live-verify": lambda: flows.pr_live_verify(ctx, target),
     }
     started, crashed = time.time(), False
+    observe.emit("job.started", name, kind=kind, target=target, run_id=run_id)
     try:
         handlers[kind]()
     except Exception:
@@ -196,6 +197,9 @@ def _job(core: config_module.CoreConfig, name: str, kind: str, target: int, extr
             runs=ctx.runs,
         )
         timeline.record(ctx.github, kind=kind, target=target, item=item)
+        observe.emit(
+            "job.ended", name, kind=kind, target=target, run_id=run_id, result=item["result"], crashed=crashed, seconds=item["sec"]
+        )
         jobs.follow_up(name, Action(kind, target).job_id)
     return 0
 

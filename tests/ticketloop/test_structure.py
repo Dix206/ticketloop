@@ -2,9 +2,12 @@ from __future__ import annotations
 
 import unittest
 
+from ticketloop import flow as fl
+from ticketloop.jobflows import ALL_FLOWS, JOB_FLOWS
 from ticketloop.lifecycle import WAIT, Guard, Then, always, lifecycle, on, state
 from ticketloop.lifecycles import LIFECYCLES
-from ticketloop.structure import problems
+from ticketloop.model import JOB_KINDS
+from ticketloop.structure import flow_problems, problems
 
 YES = Guard("yes", lambda item, env: True)
 
@@ -74,6 +77,40 @@ class ProblemsTest(unittest.TestCase):
                 "x:a: state condition has no label",
                 "x:a: transition without a label",
                 "x:a: unknown strategy 'speed'",
+            ],
+        )
+
+
+class FlowProblemsTest(unittest.TestCase):
+    def test_the_declared_flows_have_no_structural_problems(self) -> None:
+        self.assertEqual(flow_problems(ALL_FLOWS, JOB_FLOWS, JOB_KINDS), [])
+
+    def test_every_step_knows_its_line(self) -> None:
+        for f in ALL_FLOWS:
+            for st in f.steps:
+                self.assertGreater(st.line, 0, f"{f.name}.{st.name}")
+
+    def test_broken_flows_are_reported(self) -> None:
+        inner = fl.flow("inner", "Inner", [fl.step("a", lambda s: "", {"x": fl.end("green"), "y": fl.end("red")}, label="a")])
+        broken = fl.flow(
+            "outer",
+            "Outer",
+            [
+                fl.step("a", lambda s: "", {"next": "b", "odd": "nowhere"}, label="a"),
+                fl.step("b", lambda s: "", {"again": "a", "done": fl.end("ok")}, label=""),
+                fl.step("c", fl.sub(inner), {"green": fl.end("ok")}, label="c"),
+            ],
+        )
+        self.assertEqual(
+            flow_problems([broken, inner], {"job": ["outer"], "other": ["gone"]}, ["job", "other", "lost"]),
+            [
+                "outer.a: outcome 'odd' leads to unknown step 'nowhere'",
+                "outer.b: no label",
+                "outer.c: no transition for inner's end 'red'",
+                "outer.c: unreachable from 'a'",
+                "outer: loop a → b has no limit",
+                "job lost: runs no flow",
+                "job other: unknown flow 'gone'",
             ],
         )
 

@@ -1,7 +1,7 @@
-"""The hard gate: verify everything, hand only what is red to the fixer, re-check only that.
+"""The hard gate's checks: verify everything, re-check only what was red and what the fixer touched.
 
-One loop for every job that changes code (implement, review-fix, resolve, and the local
-rounds of pr-fix):
+The loop itself (fixer rounds, budgets, the no-progress rule) is a flow on the supervisor
+(ticketloop/jobflows.py: `gate`, `pr-fix-recheck`). What runs here are its single passes:
 
 1. autofix: prettier --write and eslint --fix on the changed files, committed; formatting
    never costs a fixer round;
@@ -10,44 +10,31 @@ rounds of pr-fix):
    where the project's gate checks name them. The tests of an app whose typecheck is red do
    not run: ts-jest would only report the same errors;
 3. failing test files run once more without a change: what passes now is flaky;
-4. one fixer call with every finding (the report goes into a file when it is large);
-5. re-check: the static checks of the apps involved, the failed test files plus the tests
-   related to what the fixer changed, the coverage of the files that fell short. No
-   complete run at the end: CI on the PR is the complete check;
-6. repeat until green, the round budget is spent, two rounds in a row left the same
-   findings, or the wall-clock budget is gone.
+4. re-check after a fixer round: the static checks of the apps involved, the failed test files
+   plus the tests related to what the fixer changed, the coverage of the files that fell short.
+   No complete run at the end: CI on the PR is the complete check.
 
-Only flaky findings left at the end: green, with a note. What the checks are comes from the
-project's configuration and the integration branch, not from the branch under work (see
-checks.py).
+Only flaky findings left at the end: green, with a note (`verdict`). What the checks are comes
+from the project's configuration and the integration branch, not from the branch under work
+(see checks.py).
 """
 
 from __future__ import annotations
 
-import time
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
-from runner import checks, contracts
+from runner import checks
 from runner import findings as F
 from runner import project as P
-from runner.agents import Agents, hit_rate_limit, scratch_dir
-from runner.checks import Checker, GateTimeout
+from runner.agents import scratch_dir
+from runner.checks import Checker
 from runner.findings import Finding
 from runner.shell import log, run
-from runner.templates import prompt
 
 # Up to this size the report goes into the prompt; beyond it into a file the fixer reads.
 REPORT_INLINE_MAX = 40_000
-
-
-@dataclass(frozen=True)
-class GateSettings:
-    fixer_model: str
-    rounds: int = 4
-    timeout_sec: int = 2 * 3600
-    fixer_agent: str = "ticketloop-fixer"
 
 
 @dataclass(frozen=True)
@@ -58,26 +45,12 @@ class Scope:
     specs: bool = False
     e2e_files: tuple[str, ...] = ()
 
+    def to_dict(self) -> dict[str, Any]:
+        return {"coverage": self.coverage, "specs": self.specs, "e2e_files": list(self.e2e_files)}
 
-@dataclass
-class GateResult:
-    ok: bool
-    kind: str = ""
-    detail: str = ""
-    rounds: list[dict[str, Any]] = field(default_factory=list)
-    flaky: list[str] = field(default_factory=list)
-
-    def report(self) -> dict[str, Any]:
-        """What the supervisor shows: the time table and the flaky tests."""
-        return {"rounds": self.rounds, "flaky": self.flaky}
-
-
-class RateLimited(Exception):
-    """The fixer's model refused for quota reasons: not the ticket's fault."""
-
-    def __init__(self, output: str) -> None:
-        super().__init__("rate limit")
-        self.output = output
+    @classmethod
+    def from_dict(cls, raw: dict[str, Any]) -> Scope:
+        return cls(coverage=bool(raw.get("coverage")), specs=bool(raw.get("specs")), e2e_files=tuple(raw.get("e2e_files") or ()))
 
 
 @dataclass
@@ -144,35 +117,18 @@ def report_block(findings: list[Finding], *, workspace: Path, job_dir: Path, nam
     return f"The full report with every message is in `{path}`. Read it completely before you change anything."
 
 
-class FixLoop:
-    """Findings in, fixer rounds and targeted re-checks until green or out of budget."""
+class Checks:
+    """One pass of checks over the change: the full verify, or the targeted re-check after a fixer round.
 
-    def __init__(
-        self,
-        *,
-        checker: Checker,
-        agents: Agents,
-        workspace: Path,
-        job_dir: Path,
-        scope: Scope,
-        agent: str,
-        model: str | None,
-        rounds: int,
-        context: str,
-    ) -> None:
+    `coverage_open`: apps whose diff coverage has not been measured green on the current state;
+    the supervisor keeps it between passes.
+    """
+
+    def __init__(self, *, checker: Checker, workspace: Path, scope: Scope, coverage_open: set[str] | None = None) -> None:
         self.checker = checker
-        self.agents = agents
         self.workspace = workspace
-        self.job_dir = job_dir
         self.scope = scope
-        self.agent = agent
-        self.model = model
-        self.rounds = rounds
-        self.context = context
-        self.timings: list[dict[str, Any]] = []
-        # Apps whose diff coverage has not been measured green on the current state.
-        self.coverage_open: set[str] = set()
-        self.last: list[Finding] = []
+        self.coverage_open: set[str] = set(coverage_open or ())
 
     # ── checks ───────────────────────────────────────────────────────────────
 
@@ -271,7 +227,6 @@ class FixLoop:
             found += self.checker.specs_coverage()
         for check in sorted(plan.scripts):
             found += self.checker.script_check(check)
-        self.last = found
         return found
 
     def _classify(self, app: str, found: list[Finding]) -> list[Finding]:
@@ -287,95 +242,6 @@ class FixLoop:
         # Failed only in the re-run: just as flaky.
         result += [replace(f, flaky=True) for f in again if f.key not in first and f.file]
         return result
-
-    # ── the loop ─────────────────────────────────────────────────────────────
-
-    def record(self, entry: dict[str, Any], found: list[Finding]) -> None:
-        entry = {**entry, "red": len(found), "flaky": sum(1 for f in found if f.flaky), "steps": self.checker.take_steps()}
-        self.timings.append({key: round(value) if isinstance(value, float) else value for key, value in entry.items()})
-
-    def run(self, found: list[Finding]) -> GateResult:
-        history = [F.digest(found)]
-        fix_round = 0
-        previous_diff = ""
-        stalled = False
-        while found:
-            stalled = len(history) >= 3 and history[-1] == history[-2] == history[-3]
-            if fix_round >= self.rounds or stalled:
-                break
-            fix_round += 1
-            before = head(self.workspace)
-            started = time.monotonic()
-            self._fix(found, fix_round, previous_diff)
-            commit(self.workspace, f"fix(quality): gate round {fix_round}")
-            fixed = time.monotonic()
-            changed = changed_between(self.workspace, before)
-            if changed:
-                self.checker.autofix(changed)
-                commit(self.workspace, f"style(quality): autofix after gate round {fix_round}")
-                found = self.recheck(found, changed)
-            else:
-                log("gate: the fixer changed nothing; the findings stand")
-            self.record({"round": fix_round, "fix_sec": fixed - started, "check_sec": time.monotonic() - fixed}, found)
-            history.append(F.digest(found))
-            previous_diff = ""
-            if history[-1] == history[-2]:
-                previous_diff = run(["git", "-C", str(self.workspace), "diff", before, "HEAD"], check=False).stdout
-        return self.result(found, stalled=stalled)
-
-    def _fix(self, found: list[Finding], fix_round: int, previous_diff: str) -> None:
-        block = report_block(
-            found,
-            workspace=self.workspace,
-            job_dir=self.job_dir,
-            name=f"gate-round-{fix_round}.md",
-            title=f"Gate findings before fix round {fix_round}",
-        )
-        previous = ""
-        if previous_diff:
-            previous = (
-                "\nThe previous round changed the code like this and left the same findings red. "
-                f"Take a different route:\n\n```diff\n{previous_diff[-20_000:]}\n```\n"
-            )
-        text = prompt(
-            "fix",
-            contract_rule=contracts.texts(P.active().contract).contract_rule,
-            context=self.context,
-            round=fix_round,
-            rounds=self.rounds,
-            count=len(found),
-            summary=F.summary(found),
-            report=block,
-            previous=previous,
-        )
-        log(f"gate: fix round {fix_round}/{self.rounds}, {len(found)} finding(s)")
-        result = self.agents.opencode(agent=self.agent, model=self.model, prompt=text, workspace=self.workspace)
-        if hit_rate_limit(result):
-            raise RateLimited(result.output[-2000:])
-
-    def result(self, found: list[Finding], *, stalled: bool = False) -> GateResult:
-        if all(f.flaky for f in found):
-            flaky = [f.key for f in found]
-            if flaky:
-                log(f"gate: green with {len(flaky)} flaky finding(s) left")
-            return GateResult(ok=True, rounds=self.timings, flaky=flaky)
-        hard = [f for f in found if not f.flaky]
-        reason = "two rounds in a row left the same findings" if stalled else f"{self.rounds} fix round(s) spent"
-        detail = f"{len(hard)} finding(s) still red ({reason}):\n{F.summary(hard)}\n\n" + F.render_report(
-            hard, title="Remaining findings", limit=15_000
-        )
-        return GateResult(
-            ok=False,
-            kind=hard[0].kind,
-            detail=detail,
-            rounds=self.timings,
-            flaky=[f.key for f in found if f.flaky],
-        )
-
-    def timeout_result(self) -> GateResult:
-        hard = [f for f in self.last if not f.flaky]
-        detail = "Wall-clock budget of the gate spent." + (f" Last findings:\n{F.summary(hard)}" if hard else "")
-        return GateResult(ok=False, kind="timeout", detail=detail, rounds=self.timings)
 
 
 def scope_for(base: str, e2e_files: tuple[str, ...] = ()) -> Scope:
@@ -393,49 +259,23 @@ def scope_for(base: str, e2e_files: tuple[str, ...] = ()) -> Scope:
     )
 
 
-def run_gate(
-    settings: GateSettings,
-    workspace: Path,
-    *,
-    base: str,
-    job_dir: Path,
-    agents: Agents,
-    context: str,
-    e2e_files: tuple[str, ...] = (),
-) -> GateResult:
-    problem = preflight(workspace)
-    if problem:
-        return GateResult(ok=False, kind="infra", detail=problem)
-
-    start_sha = merge_base(workspace, f"origin/{base}")
-    # A journey run boots the whole stack; the journey ticket gets twice the budget.
-    budget = settings.timeout_sec * (2 if e2e_files else 1)
-    checker = Checker(workspace, job_dir / "gate", compare_ref=start_sha, deadline=time.monotonic() + budget)
-    loop = FixLoop(
-        checker=checker,
-        agents=agents,
-        workspace=workspace,
-        job_dir=job_dir,
-        scope=scope_for(base, e2e_files),
-        agent=settings.fixer_agent,
-        model=settings.fixer_model,
-        rounds=settings.rounds,
-        context=context,
+def verdict(found: list[Finding], *, stalled: bool, rounds: int) -> dict[str, Any]:
+    """How a gate ends once no further round runs: green (only flaky left) or red with what is left."""
+    if all(f.flaky for f in found):
+        flaky = [f.key for f in found]
+        if flaky:
+            log(f"gate: green with {len(flaky)} flaky finding(s) left")
+        return {"ok": True, "kind": "", "detail": "", "flaky": flaky}
+    hard = [f for f in found if not f.flaky]
+    reason = "two rounds in a row left the same findings" if stalled else f"{rounds} fix round(s) spent"
+    detail = f"{len(hard)} finding(s) still red ({reason}):\n{F.summary(hard)}\n\n" + F.render_report(
+        hard, title="Remaining findings", limit=15_000
     )
-    try:
-        started = time.monotonic()
-        checker.autofix(loop.change())
-        commit(workspace, "style(quality): gate autofix")
-        found = loop.verify()
-        loop.record({"round": 0, "check_sec": time.monotonic() - started}, found)
-        result = loop.run(found)
-    except GateTimeout:
-        result = loop.timeout_result()
-    except RateLimited as limited:
-        return GateResult(ok=False, kind="rate-limit", detail=limited.output, rounds=loop.timings)
-    if not result.ok and result.kind != "timeout":
-        # Red because the stack died under the tests is infrastructure, not code.
-        problem = preflight(workspace)
-        if problem:
-            return GateResult(ok=False, kind="infra", detail=problem, rounds=result.rounds)
-    return result
+    return {"ok": False, "kind": hard[0].kind, "detail": detail, "flaky": [f.key for f in found if f.flaky]}
+
+
+def timeout_verdict(last: list[Finding]) -> dict[str, Any]:
+    """The wall-clock budget ran out; `last`: the findings of the last complete pass."""
+    hard = [f for f in last if not f.flaky]
+    detail = "Wall-clock budget of the gate spent." + (f" Last findings:\n{F.summary(hard)}" if hard else "")
+    return {"ok": False, "kind": "timeout", "detail": detail, "flaky": []}

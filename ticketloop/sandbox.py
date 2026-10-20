@@ -361,14 +361,24 @@ def put_dir(box: Box, source: Path, target: str) -> None:
         raise CommandError(cmd, result.returncode, (result.stdout + result.stderr).decode("utf-8", errors="replace"))
 
 
-def run_job(box: Box, kind: str, *, log_path: Path, timeout: int) -> int:
-    """`python3 -m runner <kind>` in the container, output streamed into `log_path`."""
-    cmd = ["docker", "exec", "--workdir", "/", box.name, "timeout", "--kill-after=60", str(timeout), "python3", "-m", "runner", kind]
+def run_primitive(box: Box, primitive: str, *, input_path: str, output_path: str, log_path: Path, timeout: int) -> int:
+    """`python3 -m runner <primitive>` in the container, output streamed into `log_path`."""
+    cmd = [
+        "docker", "exec", "--workdir", "/", box.name,
+        "timeout", "--kill-after=60", str(timeout),
+        "python3", "-m", "runner", primitive, "--input", input_path, "--output", output_path,
+    ]  # fmt: skip
     return run_logged(cmd, cwd=Path("/"), log_path=log_path, timeout=timeout + 120)
 
 
+def read_file(box: Box, path: str) -> str | None:
+    """A file's text from the container, None if it is not there."""
+    result = exec_(box, ["cat", path], check=False)
+    return result.stdout if result.returncode == 0 else None
+
+
 def collect(box: Box, job_dir: Path) -> None:
-    """Copy /job (result.json, agent and gate output, evidence) out of the container."""
+    """Copy /job (the primitives' input and output, agent and gate output, evidence) out of the container."""
     job_dir.mkdir(parents=True, exist_ok=True)
     cmd = ["docker", "exec", box.name, "tar", "-C", CONTAINER_JOB_DIR, "-cf", "-", "."]
     with subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE) as proc:
@@ -388,15 +398,6 @@ def collect(box: Box, job_dir: Path) -> None:
         stderr = proc.stderr.read().decode("utf-8", errors="replace") if proc.stderr else ""
     if proc.returncode != 0:
         log(f"collect from {box.name} exited {proc.returncode}: {stderr.strip()[-500:]}")
-
-
-def read_result(job_dir: Path) -> dict | None:
-    path = job_dir / "result.json"
-    try:
-        value = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError):
-        return None
-    return value if isinstance(value, dict) else None
 
 
 def head(box: Box) -> str:
