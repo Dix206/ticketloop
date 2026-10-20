@@ -3,6 +3,8 @@ from __future__ import annotations
 import unittest
 from unittest import mock
 
+from opentelemetry.sdk.metrics import MeterProvider
+from opentelemetry.sdk.metrics.export import InMemoryMetricReader
 from opentelemetry.sdk.resources import Resource
 from opentelemetry.sdk.trace import TracerProvider
 from opentelemetry.sdk.trace.export import SimpleSpanProcessor
@@ -21,8 +23,11 @@ class TracingTest(unittest.TestCase):
             result.add_span_processor(SimpleSpanProcessor(self.exporter))
             return result
 
+        self.metrics = InMemoryMetricReader()
+
         for patch in (
             mock.patch.object(tracing, "_provider", provider),
+            mock.patch.object(tracing, "_meter_provider", lambda: MeterProvider(metric_readers=[self.metrics])),
             mock.patch.dict("os.environ", {"OTEL_EXPORTER_OTLP_ENDPOINT": "http://collector:4318"}),
         ):
             patch.start()
@@ -77,6 +82,52 @@ class TracingTest(unittest.TestCase):
         observe.emit("step.started", "shop", path=("review", "agent"), does="agent")
         observe.emit("job.ended", "shop", kind="review", target=7, run_id="r2", result="crash", crashed=True, seconds=1)
         self.assertEqual(set(self.spans()), {"job review", "container review", "agent"})
+
+    def test_an_agent_call_is_a_span_below_its_step_and_each_refusal_one_below_it(self) -> None:
+        observe.emit("job.started", "shop", kind="review", target=7, run_id="r3", job_id="review.pr7", runtime_max_sec=60)
+        observe.emit("segment.started", "shop", kind="review", key="pr7", run_id="r3")
+        observe.emit("step.started", "shop", path=("review", "agent"), does="agent")
+        usage = {
+            "cli": "opencode",
+            "role": "reviewer",
+            "model": "m-review",
+            "seconds": 12.5,
+            "tokens": {"input": 100, "output": 20, "reasoning": 0, "cache_read": 900, "cache_write": 0},
+            "cost_usd": 0,
+            "turns": 3,
+            "tool_calls": {"read": 4, "grep": 1},
+            "denied": [{"tool": "read", "target": "apps/backend/.env"}],
+        }
+        observe.emit("agent.ended", "shop", usage=usage, transcript=None, transcripts=True, log_dir=None)
+        trace_id, span_id = tracing.last_agent_ids()
+        observe.emit("step.ended", "shop", path=("review", "agent"), outcome="pass", seconds=13)
+        observe.emit("segment.ended", "shop", kind="review", key="pr7", run_id="r3", ok=True, outcome="ok", seconds=13)
+        observe.emit("job.ended", "shop", kind="review", target=7, run_id="r3", result="review green", crashed=False, seconds=13)
+
+        spans = self.spans()
+        agent, step, denied = spans["agent reviewer"], spans["agent"], spans["denied read"]
+        self.assertEqual(agent.parent.span_id, step.context.span_id)
+        self.assertEqual(denied.parent.span_id, agent.context.span_id)
+        self.assertEqual((f"{agent.context.trace_id:032x}", f"{agent.context.span_id:016x}"), (trace_id, span_id))
+        self.assertAlmostEqual((agent.end_time - agent.start_time) / 1e9, 12.5, places=3)
+        self.assertEqual(agent.attributes["gen_ai.request.model"], "m-review")
+        self.assertEqual(agent.attributes["gen_ai.usage.input_tokens"], 100)
+        self.assertEqual(agent.attributes["ticketloop.tokens.cache_read"], 900)
+        self.assertEqual((agent.attributes["ticketloop.tool_calls"], agent.attributes["ticketloop.denied"]), (5, 1))
+        self.assertEqual(agent.attributes["ticketloop.reported_by"], "run")
+        self.assertEqual(denied.attributes["ticketloop.target"], 7)
+        self.assertEqual(denied.attributes["ticketloop.denied_target"], "apps/backend/.env")
+
+        points = {
+            (metric.name, point.attributes.get("ticketloop.token_type")): point.value
+            for resource in self.metrics.get_metrics_data().resource_metrics
+            for scope in resource.scope_metrics
+            for metric in scope.metrics
+            for point in metric.data.data_points
+        }
+        self.assertEqual(points[("ticketloop.agent.tokens", "input")], 100)
+        self.assertEqual(points[("ticketloop.agent.tokens", "cache_read")], 900)
+        self.assertNotIn(("ticketloop.agent.tokens", "reasoning"), points)
 
     def test_without_an_endpoint_nothing_is_traced(self) -> None:
         with mock.patch.dict("os.environ", {"OTEL_EXPORTER_OTLP_ENDPOINT": ""}):

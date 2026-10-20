@@ -157,6 +157,9 @@ def agent(job: Job, payload: dict[str, Any]) -> dict[str, Any]:
         "rate_limited": hit_rate_limit(ran.agent),
         "output": ran.agent.output[-OUTPUT_TAIL:],
         "sec": round(time.monotonic() - started),
+        # For the monitoring stack (ADR-0009): the supervisor reads them, the flow does not.
+        "usage": ran.agent.usage,
+        "transcript": ran.agent.transcript,
         **ran.extra,
     }
 

@@ -11,7 +11,7 @@ import subprocess
 import sys
 import threading
 import time
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 
 
@@ -57,8 +57,13 @@ def run_streamed(
     out_path: Path,
     env: Mapping[str, str] | None = None,
     timeout: int | None = None,
+    render: Callable[[str], str | None] | None = None,
 ) -> int:
-    """Run `cmd`, echo its output live to stdout and keep a copy in `out_path`; exit code, 124 on timeout."""
+    """Run `cmd`, echo its output live to stdout and keep a copy in `out_path`; exit code, 124 on timeout.
+
+    With `render`, each line is echoed as `render` turns it (a JSON event into a readable line, or
+    nothing); the copy keeps the raw line.
+    """
     out_path.parent.mkdir(parents=True, exist_ok=True)
     print(f"\n$ {' '.join(cmd)[:300]}", flush=True)
     process = subprocess.Popen(
@@ -86,9 +91,14 @@ def run_streamed(
         assert process.stdout is not None
         with out_path.open("ab") as copy:
             for line in process.stdout:
-                sys.stdout.buffer.write(line)
-                sys.stdout.flush()
                 copy.write(line)
+                if render is None:
+                    sys.stdout.buffer.write(line)
+                else:
+                    shown = render(line.decode("utf-8", errors="replace"))
+                    if shown:
+                        sys.stdout.write(shown + "\n")
+                sys.stdout.flush()
         process.wait()
     finally:
         if timer:

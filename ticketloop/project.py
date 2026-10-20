@@ -168,6 +168,8 @@ class ProjectSpec:
     live: LiveSpec = field(default_factory=LiveSpec)
     limits: Limits = field(default_factory=Limits)
     run: RunSpec = field(default_factory=RunSpec)
+    # Send the agents' transcripts to the monitoring stack (ADR-0009); false: tokens and times only.
+    monitoring_transcripts: bool = True
     image: ImageSpec = field(default_factory=ImageSpec)
 
     def app(self, name: str) -> AppSpec | None:
@@ -451,6 +453,10 @@ def parse(data: Any, source: str = "project.yaml") -> ProjectSpec:
     )
     image_reader.done()
 
+    monitoring_reader = top.sub("monitoring")
+    monitoring_transcripts = monitoring_reader.bool_("transcripts", True)
+    monitoring_reader.done()
+
     contract_doc = top.str_("contract_doc")
     top.done()
 
@@ -489,6 +495,7 @@ def parse(data: Any, source: str = "project.yaml") -> ProjectSpec:
         limits=limits,
         run=run,
         image=image,
+        monitoring_transcripts=monitoring_transcripts,
     )
 
 

@@ -14,8 +14,9 @@ services:
       - --storage.tsdb.retention.time=395d # 13 months
       - --web.enable-remote-write-receiver # Alloy pushes; nothing is scraped from outside
       - --web.enable-otlp-receiver # the collector pushes the span metrics
-      # A new counter series starts at zero, so the first job of a kind counts in increase() too.
-      - --enable-feature=created-timestamp-zero-ingestion
+      # A new counter series starts at zero, so the first job of a kind counts in increase() too;
+      # `increase(…[range] anchored)` counts without extrapolating (the dashboards rely on both).
+      - --enable-feature=created-timestamp-zero-ingestion,promql-extended-range-selectors
     volumes:
       - ./prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
       - prometheus:/prometheus
@@ -42,7 +43,7 @@ services:
     mem_limit: 512m
 
   otel-collector:
-    image: otel/opentelemetry-collector-contrib:0.128.0
+    image: otel/opentelemetry-collector-contrib:0.161.0
     restart: unless-stopped
     command: [--config=/etc/otelcol/config.yaml]
     ports:

@@ -222,9 +222,12 @@ never reads. Two observers feed it: `ticketloop/metrics.py` writes what each job
 current step as a Prometheus text file (the tick adds slots, pauses and items waiting for a
 human), and `ticketloop/tracing.py` sends each job as an OpenTelemetry trace (job › container run ›
 step › nested step; off without `OTEL_EXPORTER_OTLP_ENDPOINT`). A self-hosted Grafana stack under
-`server/monitoring/` reads both and the job logs. Tokens and the agents' transcripts follow on the
-agent spans; they replace the herdr mirror and the timeline comment, and provenance moves into
-commit trailers and the PR description.
+`server/monitoring/` reads both and the job logs. The agent CLIs run with JSON output; the runner
+reads it (`runner/telemetry.py`) into the job log, the verdict text, and a summary and transcript
+per call. Each agent call becomes a span with model and tokens, each refused tool call one below
+it, and `ticketloop/transcripts.py` writes the transcripts, redacted, for Loki. The herdr mirror and
+the timeline comment are replaced next, and provenance moves into commit trailers and the PR
+description.
 
 ### 4.5 Structural tests and pictures
 

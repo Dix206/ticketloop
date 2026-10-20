@@ -17,7 +17,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from ticketloop import sandbox
+from ticketloop import observe, sandbox
 from ticketloop.shell import tail
 
 
@@ -38,6 +38,9 @@ class Segment:
     # time.monotonic() at which the run's time is spent.
     deadline: float
     calls: int = 0
+    project: str = ""
+    # The project sends its agents' transcripts to the monitoring stack (project.yaml `monitoring`).
+    transcripts: bool = True
 
     def call(self, primitive: str, **payload: Any) -> dict[str, Any]:
         """Run one primitive; its output, or PrimitiveError."""
@@ -65,7 +68,22 @@ class Segment:
         error = raw.get("error")
         if error:
             raise PrimitiveError("crash" if error == "crash" else "infra", str(raw.get("detail") or ""))
+        if primitive == "agent" and isinstance(raw.get("usage"), dict) and raw["usage"]:
+            self._agent_ended(raw)
         return raw
+
+    def _agent_ended(self, raw: dict[str, Any]) -> None:
+        """What the agent call used and did, for the observers (ADR-0009). Reported by the run: never trusted beyond its types."""
+        name = Path(str(raw.get("transcript") or "")).name
+        observe.emit(
+            "agent.ended",
+            self.project,
+            usage=raw["usage"],
+            # Under /job in the container; on the host once the run's /job is collected (flows.run_step).
+            transcript=self.job_dir / name if name else None,
+            transcripts=self.transcripts,
+            log_dir=self.log_path.parent,
+        )
 
     def note(self, message: str) -> None:
         """A line in the job's log (and so in the herdr mirror), next to the runner's own."""

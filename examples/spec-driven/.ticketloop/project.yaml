@@ -129,3 +129,7 @@ run:
 
 image:
   inputs: [.ticketloop, ":(glob)apps/*/pnpm-lock.yaml", apps/e2e/package.json]
+
+# Times and tokens only: no agent transcripts in the monitoring stack (ADR-0009). Default: true.
+monitoring:
+  transcripts: false

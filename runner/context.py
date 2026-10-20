@@ -39,6 +39,7 @@ class Job:
             job_dir=self.job_dir,
             claude_model=self.settings["claude_model"],
             timeout_sec=int(self.settings["agent_timeout_sec"]),
+            models=self.settings.get("models") or {},
         )
 
 

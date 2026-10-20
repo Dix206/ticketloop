@@ -3,7 +3,14 @@
 One trace per job: the job is the root span, each container run a span below it, each step of a
 flow a span below its container run, a step of a nested flow below the step that runs it:
 
-    job implement › container implement › implement › gate › fix
+    job implement › container implement › implement › gate › fix › agent fixer › denied read
+
+An agent call is a span below the step that ran it, with what the call reported (agent.ended):
+model, tokens, cost as the CLI states it, turns, tool calls; each tool call a permission rule
+refused is a span below it, so the collector can count refusals. These values come from the run
+container and are marked so (`ticketloop.reported_by = run`). The same call adds its tokens and
+stated cost to two counters (`ticketloop.agent.tokens` by type, `ticketloop.agent.cost_usd`) per
+project, job kind, role and model; the job sends them as deltas at its end.
 
 Every span carries the project, the job kind, the target and the run, so the collector can turn
 them into metrics per project and job kind (server/monitoring/otel-collector). The root span
@@ -23,6 +30,8 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
+    from opentelemetry.metrics import Counter
+    from opentelemetry.sdk.metrics import MeterProvider
     from opentelemetry.sdk.trace import TracerProvider
     from opentelemetry.trace import Span
 
@@ -41,16 +50,26 @@ def _now_ns() -> int:
 @dataclass
 class _Trace:
     provider: TracerProvider
+    meters: MeterProvider
+    tokens: Counter
+    cost: Counter
     root: Span
     common: dict[str, Any]
     segments: dict[str, Span] = field(default_factory=dict)
     segment: Span | None = None
     steps: dict[tuple[str, ...], Span] = field(default_factory=dict)
     gate_rounds: int = 0
+    # The last agent span's (trace id, span id) in hex, for its transcript (transcripts.py).
+    last_agent: tuple[str, str] = ("", "")
 
 
 # One job per process (cli._job).
 _current: _Trace | None = None
+
+
+def last_agent_ids() -> tuple[str, str]:
+    """(trace id, span id) of the agent call just reported, or empty strings without a trace."""
+    return _current.last_agent if _current is not None else ("", "")
 
 
 def _provider() -> TracerProvider:
@@ -62,6 +81,19 @@ def _provider() -> TracerProvider:
     provider = TracerProvider(resource=Resource.create({"service.name": SERVICE}))
     provider.add_span_processor(BatchSpanProcessor(OTLPSpanExporter()))
     return provider
+
+
+def _meter_provider() -> MeterProvider:
+    from opentelemetry.exporter.otlp.proto.http.metric_exporter import OTLPMetricExporter
+    from opentelemetry.sdk.metrics import Counter as CounterInstrument
+    from opentelemetry.sdk.metrics import MeterProvider
+    from opentelemetry.sdk.metrics.export import AggregationTemporality, PeriodicExportingMetricReader
+    from opentelemetry.sdk.resources import Resource
+
+    # Deltas: every job is its own process; the collector adds them up (deltatocumulative).
+    exporter = OTLPMetricExporter(preferred_temporality={CounterInstrument: AggregationTemporality.DELTA})
+    reader = PeriodicExportingMetricReader(exporter, export_interval_millis=60_000)
+    return MeterProvider(resource=Resource.create({"service.name": SERVICE}), metric_readers=[reader])
 
 
 def _start(trace_: _Trace, name: str, parent: Span | None, attributes: dict[str, Any]) -> Span:
@@ -84,6 +116,15 @@ def _start_job(event: Any) -> None:
         "ticketloop.run_id": str(attrs.get("run_id", "")),
     }
     provider = _provider()
+    meters = _meter_provider()
+    meter = meters.get_meter(SERVICE)
+    tokens = meter.create_counter(
+        "ticketloop.agent.tokens", unit="{token}", description="Tokens of the agent calls, by type, as the run reported them."
+    )
+    cost = meter.create_counter(
+        "ticketloop.agent.cost_usd",
+        description="Cost of the agent calls as the CLI states it (list price); 0 for a subscription that states none.",
+    )
     root = provider.get_tracer(SERVICE).start_span(
         f"job {common['ticketloop.kind']}",
         attributes={
@@ -95,7 +136,7 @@ def _start_job(event: Any) -> None:
         start_time=_now_ns(),
         kind=trace.SpanKind.INTERNAL,
     )
-    _current = _Trace(provider=provider, root=root, common=common)
+    _current = _Trace(provider=provider, meters=meters, tokens=tokens, cost=cost, root=root, common=common)
 
 
 def _end_job(trace_: _Trace, event: Any) -> None:
@@ -115,11 +156,81 @@ def _end_job(trace_: _Trace, event: Any) -> None:
     root.end(end_time=end)
     trace_.provider.force_flush(FLUSH_TIMEOUT_MS)
     trace_.provider.shutdown()
+    trace_.meters.force_flush(FLUSH_TIMEOUT_MS)
+    trace_.meters.shutdown()
 
 
 def _finish(span: Span, attrs: dict[str, Any]) -> None:
     span.set_attribute("ticketloop.outcome", str(attrs.get("outcome", "")))
     span.end(end_time=_now_ns())
+
+
+def _agent(trace_: _Trace, attrs: dict[str, Any]) -> None:
+    usage = attrs.get("usage") or {}
+    tokens = usage.get("tokens") or {}
+    end = _now_ns()
+    seconds = usage.get("seconds")
+    start = end - int(float(seconds) * 1e9) if isinstance(seconds, (int, float)) and seconds > 0 else end
+    # The step that called the agent primitive is the innermost open one.
+    parent = next(reversed(trace_.steps.values()), None) or trace_.segment or trace_.root
+    role, model = str(usage.get("role") or ""), str(usage.get("model") or "")
+    from opentelemetry import trace
+
+    tracer = trace_.provider.get_tracer(SERVICE)
+    span = tracer.start_span(
+        f"agent {role or usage.get('cli', '')}",
+        context=trace.set_span_in_context(parent),
+        start_time=start,
+        attributes={
+            **trace_.common,
+            "ticketloop.span": "agent",
+            "ticketloop.reported_by": "run",
+            "ticketloop.role": role,
+            "ticketloop.cli": str(usage.get("cli") or ""),
+            "gen_ai.request.model": model,
+            "gen_ai.usage.input_tokens": int(tokens.get("input") or 0),
+            "gen_ai.usage.output_tokens": int(tokens.get("output") or 0),
+            "ticketloop.tokens.reasoning": int(tokens.get("reasoning") or 0),
+            "ticketloop.tokens.cache_read": int(tokens.get("cache_read") or 0),
+            "ticketloop.tokens.cache_write": int(tokens.get("cache_write") or 0),
+            "ticketloop.cost_usd": float(usage.get("cost_usd") or 0),
+            "ticketloop.turns": int(usage.get("turns") or 0),
+            "ticketloop.tool_calls": sum(int(n) for n in (usage.get("tool_calls") or {}).values() if isinstance(n, int)),
+            "ticketloop.denied": len(usage.get("denied") or []),
+            "ticketloop.exit_code": int(usage.get("exit_code") or 0),
+        },
+    )
+    for denial in usage.get("denied") or []:
+        if isinstance(denial, dict):
+            tool = str(denial.get("tool") or "?")
+            refused = tracer.start_span(
+                f"denied {tool}",
+                context=trace.set_span_in_context(span),
+                start_time=end,
+                attributes={
+                    **trace_.common,
+                    "ticketloop.span": "denied",
+                    "ticketloop.reported_by": "run",
+                    "ticketloop.role": role,
+                    "ticketloop.tool": tool,
+                    "ticketloop.denied_target": str(denial.get("target") or "")[:200],
+                },
+            )
+            refused.end(end_time=end)
+    span.end(end_time=end)
+    dimensions = {
+        "ticketloop.project": trace_.common["ticketloop.project"],
+        "ticketloop.kind": trace_.common["ticketloop.kind"],
+        "ticketloop.role": role,
+        "gen_ai.request.model": model,
+    }
+    for kind in ("input", "output", "reasoning", "cache_read", "cache_write"):
+        count = int(tokens.get(kind) or 0)
+        if count > 0:
+            trace_.tokens.add(count, {**dimensions, "ticketloop.token_type": kind})
+    trace_.cost.add(float(usage.get("cost_usd") or 0), dimensions)
+    context = span.get_span_context()
+    trace_.last_agent = (f"{context.trace_id:032x}", f"{context.span_id:016x}")
 
 
 def job_observer(event: Any) -> None:
@@ -158,6 +269,8 @@ def job_observer(event: Any) -> None:
             _finish(trace_.steps.pop(path), attrs)
         if path[-2:] == ("gate", "fix"):
             trace_.gate_rounds += 1
+    elif event.name == "agent.ended":
+        _agent(trace_, attrs)
     elif event.name == "job.ended":
         _current = None
         _end_job(trace_, event)

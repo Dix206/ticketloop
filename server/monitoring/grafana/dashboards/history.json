@@ -21,6 +21,12 @@
       "type": "link",
       "url": "/d/ticketloop-now",
       "icon": "dashboard"
+    },
+    {
+      "title": "Job",
+      "type": "link",
+      "url": "/d/ticketloop-job",
+      "icon": "dashboard"
     }
   ],
   "templating": {
@@ -107,7 +113,7 @@
             "uid": "prometheus"
           },
           "refId": "A",
-          "expr": "round(sum(increase(traces_span_metrics_calls_total{ticketloop_span=\"job\", ticketloop_project=~\"$project\", ticketloop_kind=~\"$kind\"}[$__range])))",
+          "expr": "round(sum(increase(traces_span_metrics_calls_total{ticketloop_span=\"job\", ticketloop_project=~\"$project\", ticketloop_kind=~\"$kind\"}[$__range] anchored)))",
           "instant": true,
           "range": false,
           "format": "time_series"
@@ -167,7 +173,7 @@
             "uid": "prometheus"
           },
           "refId": "A",
-          "expr": "round(sum(increase(traces_span_metrics_calls_total{ticketloop_span=\"job\", status_code=\"STATUS_CODE_ERROR\", ticketloop_project=~\"$project\", ticketloop_kind=~\"$kind\"}[$__range]))) or vector(0)",
+          "expr": "round(sum(increase(traces_span_metrics_calls_total{ticketloop_span=\"job\", status_code=\"STATUS_CODE_ERROR\", ticketloop_project=~\"$project\", ticketloop_kind=~\"$kind\"}[$__range] anchored))) or vector(0)",
           "instant": true,
           "range": false,
           "format": "time_series"
@@ -231,7 +237,7 @@
             "uid": "prometheus"
           },
           "refId": "A",
-          "expr": "histogram_quantile(0.5, sum by (le) (increase(traces_span_metrics_duration_seconds_bucket{ticketloop_span=\"job\", ticketloop_project=~\"$project\", ticketloop_kind=~\"$kind\"}[$__range])))",
+          "expr": "histogram_quantile(0.5, sum by (le) (increase(traces_span_metrics_duration_seconds_bucket{ticketloop_span=\"job\", ticketloop_project=~\"$project\", ticketloop_kind=~\"$kind\"}[$__range] anchored)))",
           "instant": true,
           "range": false,
           "format": "time_series"
@@ -292,7 +298,7 @@
             "uid": "prometheus"
           },
           "refId": "A",
-          "expr": "sum(increase(traces_span_metrics_duration_seconds_sum{ticketloop_span=\"step\", ticketloop_does=\"agent\", ticketloop_project=~\"$project\", ticketloop_kind=~\"$kind\"}[$__range])) / sum(increase(traces_span_metrics_duration_seconds_sum{ticketloop_span=\"step\", ticketloop_does!=\"flow\", ticketloop_project=~\"$project\", ticketloop_kind=~\"$kind\"}[$__range]))",
+          "expr": "sum(increase(traces_span_metrics_duration_seconds_sum{ticketloop_span=\"step\", ticketloop_does=\"agent\", ticketloop_project=~\"$project\", ticketloop_kind=~\"$kind\"}[$__range] anchored)) / sum(increase(traces_span_metrics_duration_seconds_sum{ticketloop_span=\"step\", ticketloop_does!=\"flow\", ticketloop_project=~\"$project\", ticketloop_kind=~\"$kind\"}[$__range] anchored))",
           "instant": true,
           "range": false,
           "format": "time_series"
@@ -335,7 +341,7 @@
       "id": 5,
       "type": "timeseries",
       "title": "Jobs over time",
-      "description": "Finished jobs per bar (15 minutes or more, depending on the time range), by job kind.",
+      "description": "Finished jobs per bar (15 minutes or more, depending on the time range), by job kind. The current bar appears once its interval has ended.",
       "gridPos": {
         "x": 0,
         "y": 4,
@@ -353,7 +359,7 @@
             "uid": "prometheus"
           },
           "refId": "A",
-          "expr": "sum by (ticketloop_kind) (increase(traces_span_metrics_calls_total{ticketloop_span=\"job\", ticketloop_project=~\"$project\", ticketloop_kind=~\"$kind\"}[$__interval]))",
+          "expr": "sum by (ticketloop_kind) (increase(traces_span_metrics_calls_total{ticketloop_span=\"job\", ticketloop_project=~\"$project\", ticketloop_kind=~\"$kind\"}[$__interval] anchored))",
           "instant": false,
           "range": true,
           "format": "time_series",
@@ -412,7 +418,7 @@
             "uid": "prometheus"
           },
           "refId": "A",
-          "expr": "sort_desc(round(sum by (ticketloop_result) (increase(traces_span_metrics_calls_total{ticketloop_span=\"job\", ticketloop_project=~\"$project\", ticketloop_kind=~\"$kind\"}[$__range]))))",
+          "expr": "sort_desc(round(sum by (ticketloop_result) (increase(traces_span_metrics_calls_total{ticketloop_span=\"job\", ticketloop_project=~\"$project\", ticketloop_kind=~\"$kind\"}[$__range] anchored))))",
           "instant": true,
           "range": false,
           "format": "time_series",
@@ -476,7 +482,7 @@
             "uid": "prometheus"
           },
           "refId": "A",
-          "expr": "round(sum by (ticketloop_kind) (increase(traces_span_metrics_calls_total{ticketloop_span=\"job\", ticketloop_project=~\"$project\", ticketloop_kind=~\"$kind\"}[$__range])))",
+          "expr": "round(sum by (ticketloop_kind) (increase(traces_span_metrics_calls_total{ticketloop_span=\"job\", ticketloop_project=~\"$project\", ticketloop_kind=~\"$kind\"}[$__range] anchored)))",
           "instant": true,
           "range": false,
           "format": "table"
@@ -487,7 +493,7 @@
             "uid": "prometheus"
           },
           "refId": "B",
-          "expr": "histogram_quantile(0.5, sum by (le, ticketloop_kind) (increase(traces_span_metrics_duration_seconds_bucket{ticketloop_span=\"job\", ticketloop_project=~\"$project\", ticketloop_kind=~\"$kind\"}[$__range])))",
+          "expr": "histogram_quantile(0.5, sum by (le, ticketloop_kind) (increase(traces_span_metrics_duration_seconds_bucket{ticketloop_span=\"job\", ticketloop_project=~\"$project\", ticketloop_kind=~\"$kind\"}[$__range] anchored)))",
           "instant": true,
           "range": false,
           "format": "table"
@@ -498,7 +504,7 @@
             "uid": "prometheus"
           },
           "refId": "C",
-          "expr": "histogram_quantile(0.9, sum by (le, ticketloop_kind) (increase(traces_span_metrics_duration_seconds_bucket{ticketloop_span=\"job\", ticketloop_project=~\"$project\", ticketloop_kind=~\"$kind\"}[$__range])))",
+          "expr": "histogram_quantile(0.9, sum by (le, ticketloop_kind) (increase(traces_span_metrics_duration_seconds_bucket{ticketloop_span=\"job\", ticketloop_project=~\"$project\", ticketloop_kind=~\"$kind\"}[$__range] anchored)))",
           "instant": true,
           "range": false,
           "format": "table"
@@ -509,7 +515,7 @@
             "uid": "prometheus"
           },
           "refId": "D",
-          "expr": "sum by (ticketloop_kind) (increase(traces_span_metrics_duration_seconds_sum{ticketloop_span=\"step\", ticketloop_does=\"agent\", ticketloop_project=~\"$project\", ticketloop_kind=~\"$kind\"}[$__range])) / sum by (ticketloop_kind) (increase(traces_span_metrics_calls_total{ticketloop_span=\"job\", ticketloop_project=~\"$project\", ticketloop_kind=~\"$kind\"}[$__range]))",
+          "expr": "sum by (ticketloop_kind) (increase(traces_span_metrics_duration_seconds_sum{ticketloop_span=\"step\", ticketloop_does=\"agent\", ticketloop_project=~\"$project\", ticketloop_kind=~\"$kind\"}[$__range] anchored)) / sum by (ticketloop_kind) (increase(traces_span_metrics_calls_total{ticketloop_span=\"job\", ticketloop_project=~\"$project\", ticketloop_kind=~\"$kind\"}[$__range] anchored))",
           "instant": true,
           "range": false,
           "format": "table"
@@ -520,7 +526,7 @@
             "uid": "prometheus"
           },
           "refId": "E",
-          "expr": "sum by (ticketloop_kind) (increase(traces_span_metrics_duration_seconds_sum{ticketloop_span=\"step\", ticketloop_does=\"box\", ticketloop_project=~\"$project\", ticketloop_kind=~\"$kind\"}[$__range])) / sum by (ticketloop_kind) (increase(traces_span_metrics_calls_total{ticketloop_span=\"job\", ticketloop_project=~\"$project\", ticketloop_kind=~\"$kind\"}[$__range]))",
+          "expr": "sum by (ticketloop_kind) (increase(traces_span_metrics_duration_seconds_sum{ticketloop_span=\"step\", ticketloop_does=\"box\", ticketloop_project=~\"$project\", ticketloop_kind=~\"$kind\"}[$__range] anchored)) / sum by (ticketloop_kind) (increase(traces_span_metrics_calls_total{ticketloop_span=\"job\", ticketloop_project=~\"$project\", ticketloop_kind=~\"$kind\"}[$__range] anchored))",
           "instant": true,
           "range": false,
           "format": "table"
@@ -531,7 +537,7 @@
             "uid": "prometheus"
           },
           "refId": "F",
-          "expr": "sum by (ticketloop_kind) (increase(traces_span_metrics_duration_seconds_sum{ticketloop_span=\"step\", ticketloop_does=\"host\", ticketloop_project=~\"$project\", ticketloop_kind=~\"$kind\"}[$__range])) / sum by (ticketloop_kind) (increase(traces_span_metrics_calls_total{ticketloop_span=\"job\", ticketloop_project=~\"$project\", ticketloop_kind=~\"$kind\"}[$__range]))",
+          "expr": "sum by (ticketloop_kind) (increase(traces_span_metrics_duration_seconds_sum{ticketloop_span=\"step\", ticketloop_does=\"host\", ticketloop_project=~\"$project\", ticketloop_kind=~\"$kind\"}[$__range] anchored)) / sum by (ticketloop_kind) (increase(traces_span_metrics_calls_total{ticketloop_span=\"job\", ticketloop_project=~\"$project\", ticketloop_kind=~\"$kind\"}[$__range] anchored))",
           "instant": true,
           "range": false,
           "format": "table"
@@ -649,7 +655,7 @@
             "uid": "prometheus"
           },
           "refId": "A",
-          "expr": "round(sum by (ticketloop_gate_rounds) (increase(traces_span_metrics_calls_total{ticketloop_span=\"job\", ticketloop_kind=~\"implement|review-fix|resolve\", ticketloop_project=~\"$project\"}[$__range])))",
+          "expr": "round(sum by (ticketloop_gate_rounds) (increase(traces_span_metrics_calls_total{ticketloop_span=\"job\", ticketloop_kind=~\"implement|review-fix|resolve\", ticketloop_project=~\"$project\"}[$__range] anchored)))",
           "instant": true,
           "range": false,
           "format": "table"
@@ -753,7 +759,7 @@
             "uid": "prometheus"
           },
           "refId": "A",
-          "expr": "topk(15, histogram_quantile(0.9, sum by (le, ticketloop_step, ticketloop_does) (increase(traces_span_metrics_duration_seconds_bucket{ticketloop_span=\"step\", ticketloop_does!=\"flow\", ticketloop_project=~\"$project\", ticketloop_kind=~\"$kind\"}[$__range]))))",
+          "expr": "topk(15, histogram_quantile(0.9, sum by (le, ticketloop_step, ticketloop_does) (increase(traces_span_metrics_duration_seconds_bucket{ticketloop_span=\"step\", ticketloop_does!=\"flow\", ticketloop_project=~\"$project\", ticketloop_kind=~\"$kind\"}[$__range] anchored))))",
           "instant": true,
           "range": false,
           "format": "table"
@@ -764,7 +770,7 @@
             "uid": "prometheus"
           },
           "refId": "B",
-          "expr": "round(sum by (ticketloop_step, ticketloop_does) (increase(traces_span_metrics_calls_total{ticketloop_span=\"step\", ticketloop_does!=\"flow\", ticketloop_project=~\"$project\", ticketloop_kind=~\"$kind\"}[$__range])))",
+          "expr": "round(sum by (ticketloop_step, ticketloop_does) (increase(traces_span_metrics_calls_total{ticketloop_span=\"step\", ticketloop_does!=\"flow\", ticketloop_project=~\"$project\", ticketloop_kind=~\"$kind\"}[$__range] anchored)))",
           "instant": true,
           "range": false,
           "format": "table"
@@ -775,7 +781,7 @@
             "uid": "prometheus"
           },
           "refId": "C",
-          "expr": "sum by (ticketloop_step, ticketloop_does) (increase(traces_span_metrics_duration_seconds_sum{ticketloop_span=\"step\", ticketloop_does!=\"flow\", ticketloop_project=~\"$project\", ticketloop_kind=~\"$kind\"}[$__range]))",
+          "expr": "sum by (ticketloop_step, ticketloop_does) (increase(traces_span_metrics_duration_seconds_sum{ticketloop_span=\"step\", ticketloop_does!=\"flow\", ticketloop_project=~\"$project\", ticketloop_kind=~\"$kind\"}[$__range] anchored))",
           "instant": true,
           "range": false,
           "format": "table"
@@ -886,12 +892,377 @@
     },
     {
       "id": 10,
-      "type": "table",
-      "title": "Recent jobs",
-      "description": "The last 50 jobs as traces. Click a trace to open it: the job's container runs and steps with their times, and from each span its log.",
+      "type": "bargauge",
+      "title": "Tokens by project and role",
+      "description": "All tokens of the agent calls (input, output, reasoning, cache read and write), as the runs reported them.",
       "gridPos": {
         "x": 0,
         "y": 30,
+        "w": 12,
+        "h": 9
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "refId": "A",
+          "expr": "sort_desc(sum by (ticketloop_project, ticketloop_role) (increase(ticketloop_agent_tokens_total{ticketloop_project=~\"$project\", ticketloop_kind=~\"$kind\"}[$__range] anchored)))",
+          "instant": true,
+          "range": false,
+          "format": "time_series",
+          "legendFormat": "{{ticketloop_project}} · {{ticketloop_role}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "decimals": 1,
+          "min": 0,
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "purple"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "purple",
+                "value": null
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "orientation": "horizontal",
+        "displayMode": "basic",
+        "valueMode": "text",
+        "showUnfilled": true,
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        }
+      }
+    },
+    {
+      "id": 11,
+      "type": "table",
+      "title": "Tokens by model",
+      "description": "Per model: agent calls and their tokens. Stated cost is what the CLI reports at list price (Claude Code); opencode subscriptions report 0. A price table for all models follows.",
+      "gridPos": {
+        "x": 12,
+        "y": 30,
+        "w": 12,
+        "h": 9
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "refId": "A",
+          "expr": "sum by (gen_ai_request_model) (increase(ticketloop_agent_tokens_total{ticketloop_token_type=\"input\", ticketloop_project=~\"$project\", ticketloop_kind=~\"$kind\"}[$__range] anchored))",
+          "instant": true,
+          "range": false,
+          "format": "table"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "refId": "B",
+          "expr": "sum by (gen_ai_request_model) (increase(ticketloop_agent_tokens_total{ticketloop_token_type=\"output\", ticketloop_project=~\"$project\", ticketloop_kind=~\"$kind\"}[$__range] anchored))",
+          "instant": true,
+          "range": false,
+          "format": "table"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "refId": "C",
+          "expr": "sum by (gen_ai_request_model) (increase(ticketloop_agent_tokens_total{ticketloop_token_type=\"cache_read\", ticketloop_project=~\"$project\", ticketloop_kind=~\"$kind\"}[$__range] anchored))",
+          "instant": true,
+          "range": false,
+          "format": "table"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "refId": "D",
+          "expr": "sum by (gen_ai_request_model) (increase(ticketloop_agent_tokens_total{ticketloop_token_type=\"cache_write\", ticketloop_project=~\"$project\", ticketloop_kind=~\"$kind\"}[$__range] anchored))",
+          "instant": true,
+          "range": false,
+          "format": "table"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "refId": "E",
+          "expr": "round(sum by (gen_ai_request_model) (increase(traces_span_metrics_calls_total{ticketloop_span=\"agent\", ticketloop_project=~\"$project\", ticketloop_kind=~\"$kind\"}[$__range] anchored)))",
+          "instant": true,
+          "range": false,
+          "format": "table"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "refId": "F",
+          "expr": "sum by (gen_ai_request_model) (increase(ticketloop_agent_cost_usd_total{ticketloop_project=~\"$project\", ticketloop_kind=~\"$kind\"}[$__range] anchored))",
+          "instant": true,
+          "range": false,
+          "format": "table"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "align": "auto",
+            "cellOptions": {
+              "type": "auto"
+            }
+          },
+          "unit": "short",
+          "decimals": 1
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Calls"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "none"
+              },
+              {
+                "id": "decimals",
+                "value": 0
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Stated cost"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "currencyUSD"
+              },
+              {
+                "id": "decimals",
+                "value": 2
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "showHeader": true,
+        "cellHeight": "sm",
+        "sortBy": [
+          {
+            "displayName": "Input",
+            "desc": true
+          }
+        ]
+      },
+      "transformations": [
+        {
+          "id": "merge",
+          "options": {}
+        },
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": {
+              "Time": true
+            },
+            "indexByName": {
+              "gen_ai_request_model": 0,
+              "Value #E": 1,
+              "Value #A": 2,
+              "Value #B": 3,
+              "Value #C": 4,
+              "Value #D": 5,
+              "Value #F": 6
+            },
+            "renameByName": {
+              "gen_ai_request_model": "Model",
+              "Value #E": "Calls",
+              "Value #A": "Input",
+              "Value #B": "Output",
+              "Value #C": "Cache read",
+              "Value #D": "Cache write",
+              "Value #F": "Stated cost"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": 12,
+      "type": "timeseries",
+      "title": "Refused tool calls",
+      "description": "Tool calls a permission rule refused, e.g. an agent reading a .env file. A sudden rise is worth a look at the transcripts. The current bar appears once its interval has ended.",
+      "gridPos": {
+        "x": 0,
+        "y": 39,
+        "w": 12,
+        "h": 8
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "refId": "A",
+          "expr": "sum by (ticketloop_project) (increase(traces_span_metrics_calls_total{ticketloop_span=\"denied\", ticketloop_project=~\"$project\", ticketloop_kind=~\"$kind\"}[$__interval] anchored))",
+          "instant": false,
+          "range": true,
+          "format": "time_series",
+          "legendFormat": "{{ticketloop_project}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none",
+          "decimals": 0,
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "red"
+          },
+          "custom": {
+            "drawStyle": "bars",
+            "fillOpacity": 80,
+            "lineWidth": 0,
+            "stacking": {
+              "mode": "normal",
+              "group": "A"
+            }
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      },
+      "interval": "15m"
+    },
+    {
+      "id": 13,
+      "type": "table",
+      "title": "Refused tool calls by role and tool",
+      "description": "Which role tried which tool how often. What exactly it tried is in the job's transcript.",
+      "gridPos": {
+        "x": 12,
+        "y": 39,
+        "w": 12,
+        "h": 8
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "refId": "A",
+          "expr": "round(sum by (ticketloop_project, ticketloop_role, ticketloop_tool) (increase(traces_span_metrics_calls_total{ticketloop_span=\"denied\", ticketloop_project=~\"$project\", ticketloop_kind=~\"$kind\"}[$__range] anchored))) > 0",
+          "instant": true,
+          "range": false,
+          "format": "table"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "align": "auto",
+            "cellOptions": {
+              "type": "auto"
+            }
+          },
+          "unit": "none",
+          "decimals": 0
+        },
+        "overrides": []
+      },
+      "options": {
+        "showHeader": true,
+        "cellHeight": "sm",
+        "sortBy": [
+          {
+            "displayName": "Refused",
+            "desc": true
+          }
+        ]
+      },
+      "transformations": [
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": {
+              "Time": true
+            },
+            "renameByName": {
+              "ticketloop_project": "Project",
+              "ticketloop_role": "Role",
+              "ticketloop_tool": "Tool",
+              "Value": "Refused"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": 14,
+      "type": "table",
+      "title": "Recent jobs",
+      "description": "The last 50 jobs. Click a trace id for the job's detail: its trace, its agent calls with tokens, and the transcripts.",
+      "gridPos": {
+        "x": 0,
+        "y": 47,
         "w": 24,
         "h": 10
       },
@@ -914,7 +1285,25 @@
       ],
       "fieldConfig": {
         "defaults": {},
-        "overrides": []
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "traceID"
+            },
+            "properties": [
+              {
+                "id": "links",
+                "value": [
+                  {
+                    "title": "Job detail: trace, agent calls, transcripts",
+                    "url": "/d/ticketloop-job?var-trace_id=${__value.raw}&from=now-90d&to=now"
+                  }
+                ]
+              }
+            ]
+          }
+        ]
       },
       "options": {
         "showHeader": true,
