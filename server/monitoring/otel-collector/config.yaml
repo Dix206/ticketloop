@@ -1,0 +1,63 @@
+# The jobs' traces (ticketloop/tracing.py) arrive here over OTLP/HTTP from the host.
+# They go to Tempo, and become metrics per project, job kind, step and result (spanmetrics) in Prometheus.
+receivers:
+  otlp:
+    protocols:
+      http:
+        endpoint: 0.0.0.0:4318
+
+processors:
+  # Every job is its own process with its own instance id; as a label it would start new series per job.
+  resource/one-instance:
+    attributes:
+      - key: service.instance.id
+        action: delete
+  memory_limiter:
+    check_interval: 1s
+    limit_mib: 200
+  batch: {}
+
+connectors:
+  spanmetrics:
+    namespace: traces.span.metrics
+    # Jobs take minutes to hours; steps seconds to an hour.
+    histogram:
+      unit: s
+      explicit:
+        buckets: [1s, 5s, 15s, 30s, 1m, 2m, 5m, 10m, 20m, 30m, 45m, 1h, 90m, 2h, 3h]
+    dimensions:
+      - name: ticketloop.span
+      - name: ticketloop.project
+      - name: ticketloop.kind
+      - name: ticketloop.step
+      - name: ticketloop.does
+      - name: ticketloop.outcome
+      - name: ticketloop.result
+      - name: ticketloop.gate_rounds
+    metrics_flush_interval: 15s
+    # A job's series ends with it; keep counters alive across quiet hours.
+    metrics_expiration: 0
+
+exporters:
+  otlp/tempo:
+    endpoint: tempo:4317
+    tls:
+      insecure: true
+  # Prometheus' own OTLP receiver: it keeps each series' start time (created-timestamp-zero-ingestion).
+  otlphttp/prometheus:
+    endpoint: http://prometheus:9090/api/v1/otlp
+    tls:
+      insecure: true
+
+service:
+  telemetry:
+    metrics:
+      level: none
+  pipelines:
+    traces:
+      receivers: [otlp]
+      processors: [memory_limiter, resource/one-instance, batch]
+      exporters: [otlp/tempo, spanmetrics]
+    metrics:
+      receivers: [spanmetrics]
+      exporters: [otlphttp/prometheus]

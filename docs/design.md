@@ -218,12 +218,13 @@ shows), jobs and container runs into the supervisor log. The timeline comment is
 container runs' records, as before. An observer never fails the loop.
 
 Monitoring ([ADR-0009](adr/0009-monitoring-as-a-side-channel.md)) is a side channel the loop
-never reads. Its first part is the second observer (`ticketloop/metrics.py`): each job writes
-what it runs and its current step as a Prometheus text file, the tick the slots, pauses and items
-waiting for a human; a self-hosted Grafana stack under `server/monitoring/` reads them and the job
-logs. OpenTelemetry traces (job › step › agent call, with tokens) and the agents' transcripts
-follow; they replace the herdr mirror and the timeline comment, and provenance moves into commit
-trailers and the PR description.
+never reads. Two observers feed it: `ticketloop/metrics.py` writes what each job runs and its
+current step as a Prometheus text file (the tick adds slots, pauses and items waiting for a
+human), and `ticketloop/tracing.py` sends each job as an OpenTelemetry trace (job › container run ›
+step › nested step; off without `OTEL_EXPORTER_OTLP_ENDPOINT`). A self-hosted Grafana stack under
+`server/monitoring/` reads both and the job logs. Tokens and the agents' transcripts follow on the
+agent spans; they replace the herdr mirror and the timeline comment, and provenance moves into
+commit trailers and the PR description.
 
 ### 4.5 Structural tests and pictures
 

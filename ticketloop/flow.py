@@ -29,6 +29,8 @@ END_PREFIX = "end:"
 # What a step does, for the picture: a runner primitive in the container, an agent in the
 # container, or a decision of the supervisor's own.
 BOX, AGENT, HOST = "box", "agent", "host"
+# A step that runs a nested flow (`sub`), as the observers see it; its time is its steps'.
+FLOW = "flow"
 
 
 def end(outcome: str) -> str:
@@ -106,7 +108,7 @@ def execute(flow: Flow, state: Any, *, path: tuple[str, ...] = (), project: str 
     while True:
         step = flow.step(name)
         where = (*here, step.name)
-        observe.emit("step.started", project, path=where, log_path=log_path)
+        observe.emit("step.started", project, path=where, log_path=log_path, does=FLOW if isinstance(step.run, Sub) else step.does)
         started = time.monotonic()
         outcome = "error"
         try:

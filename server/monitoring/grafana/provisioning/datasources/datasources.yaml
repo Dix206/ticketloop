@@ -14,3 +14,21 @@ datasources:
     access: proxy
     url: http://loki:3100
     editable: false
+  - name: Tempo
+    uid: tempo
+    type: tempo
+    access: proxy
+    url: http://tempo:3200
+    editable: false
+    jsonData:
+      # From a span to the job log of its run (Loki labels project and key, the run as metadata).
+      tracesToLogsV2:
+        datasourceUid: loki
+        spanStartTimeShift: -5m
+        spanEndTimeShift: 5m
+        customQuery: true
+        query: '{source="job", project="$${__span.tags["ticketloop.project"]}"} | run="$${__span.tags["ticketloop.run_id"]}"'
+      nodeGraph:
+        enabled: false
+      search:
+        hide: false

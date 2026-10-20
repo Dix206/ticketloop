@@ -70,6 +70,7 @@ systemctl --user daemon-reload
 | `TICKETLOOP_RATE_LIMIT_PAUSE_SEC` (2700) | pause of a model that hit its quota, for every project        |
 | `TICKETLOOP_IMAGE_BUILD_ARGS` ()   | build args of the base image, e.g. `OPENCODE_VERSION=1.2.3`         |
 | `TICKETLOOP_FLOWS_PR` (1)          | propose each project's picture as `.ticketloop/FLOWS.md` via a bot PR |
+| `OTEL_EXPORTER_OTLP_ENDPOINT` ()   | send every job as a trace, e.g. `http://127.0.0.1:4318` (section 6); unset: no traces |
 
 `/opt/ticketloop/run.env`: the model credentials the agents need, e.g.
 `CLAUDE_CODE_OAUTH_TOKEN=…` (from `claude setup-token`). Log in to opencode once
@@ -165,10 +166,17 @@ volumes (`docker volume ls | grep ticketloop-<name>-run-docker`).
 
 ## 6. Monitoring
 
-A self-hosted Grafana stack shows what runs now across projects, the job logs, and alerts by
-e-mail ([ADR-0009](adr/0009-monitoring-as-a-side-channel.md)). The loop never reads from it; with
-the stack down, jobs run as before. Grafana, Prometheus, Loki and Alloy run as Docker Compose
-project `ticketloop-monitoring` from `server/monitoring/`, about 1.7 GB of memory at most.
+A self-hosted Grafana stack shows what runs now across projects, how long jobs and their steps
+took, every job as a trace, the job logs, and alerts by e-mail
+([ADR-0009](adr/0009-monitoring-as-a-side-channel.md)). The loop never reads from it; with the
+stack down, jobs run as before. Grafana, Prometheus, Loki, Tempo, Alloy and the OpenTelemetry
+Collector run as Docker Compose project `ticketloop-monitoring` from `server/monitoring/`, about
+2.5 GB of memory at most.
+
+Dashboards: **ticketloop · Now** (what runs, waiting items, live log, server) and **ticketloop ·
+History** (jobs per day, results, duration per job kind split into agent, container and
+supervisor, gate rounds, slowest steps, recent jobs). A recent job opens as a trace: job ›
+container run › step › nested step, each with its time and outcome, and from each span its log.
 
 **What feeds it**
 
@@ -178,6 +186,7 @@ project `ticketloop-monitoring` from `server/monitoring/`, about 1.7 GB of memor
 | `metrics/tick.prom`                     | every tick                                   | slots, model pauses, items in `needs-human`, runs firewall, heartbeat |
 | `metrics/isolation.prom`                | `check-isolation.sh` (daily via `ticketloop-isolation.timer`) | isolation probes                |
 | `projects/<name>/logs/*.log`            | jobs                                         | job log (Loki labels `project`, `key`; the run as metadata) |
+| traces over OTLP to `127.0.0.1:4318`    | each job (`ticketloop/tracing.py`)           | traces in Tempo; the collector turns them into duration and count metrics per project, job kind, step, result and gate rounds |
 | journal of the `ticketloop*` user units | systemd                                      | supervisor output (Loki `source="journal"`) |
 | host                                    | Alloy                                        | disk, memory, CPU                           |
 
@@ -188,6 +197,7 @@ mkdir -p /opt/ticketloop/metrics        # turns the loop's text files on
 cd /opt/ticketloop/core/server/monitoring
 cp .env.example .env && chmod 600 .env  # GRAFANA_BIND = `tailscale ip -4`, admin password, SMTP, ALERT_EMAIL
 docker compose up -d
+echo 'OTEL_EXPORTER_OTLP_ENDPOINT=http://127.0.0.1:4318' >> /opt/ticketloop/config.env   # jobs send traces
 ln -sf /opt/ticketloop/core/server/systemd/ticketloop-isolation.{service,timer} ~/.config/systemd/user/
 systemctl --user daemon-reload && systemctl --user enable --now ticketloop-isolation.timer
 systemctl --user start ticketloop-isolation.service   # first result now instead of tomorrow
@@ -196,7 +206,8 @@ systemctl --user start ticketloop-isolation.service   # first result now instead
 Open `http://<GRAFANA_BIND>:3000` from a device in the tailnet, log in as admin, create one
 personal account per person (Administration → Users) and use those. Only Grafana listens, and
 only on `GRAFANA_BIND`: a port Docker publishes on `0.0.0.0` bypasses UFW, so never leave it
-unset on the server (the default is `127.0.0.1`). The alloy container reads the host read-only
+unset on the server (the default is `127.0.0.1`). The collector listens on `127.0.0.1:4318` only:
+the loop's processes on the host reach it, run containers do not. The alloy container reads the host read-only
 (`/`, `/proc`, `/sys`, the journal, `metrics/`, `projects/`).
 
 **Dashboards and alerts are files** under `server/monitoring/grafana/`; edits in the UI are not
@@ -212,5 +223,5 @@ kept. After a change on `main` the deploy updates the checkout; apply it with
 | Isolation check failed / not run for two days | a probe failed / the timer did not run | `bash server/check-isolation.sh`, stop the loop until every line says ok |
 | Disk above 80 %                     | root filesystem, for 10 minutes                | `docker system df`, `projects/*/runs` and `logs`   |
 
-**Retention:** metrics 13 months (Prometheus), logs 90 days (Loki). The data lives in the
+**Retention:** metrics 13 months (Prometheus), logs and traces 90 days (Loki, Tempo). The data lives in the
 compose project's volumes; `docker compose down` keeps it, `down -v` deletes it.

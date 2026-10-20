@@ -1,17 +1,21 @@
-# The monitoring stack of the agent server (ADR-0009): Grafana, Prometheus, Loki and Alloy.
-# Only Grafana listens, on GRAFANA_BIND (the server's overlay network address, e.g. Tailscale).
+# The monitoring stack of the agent server (ADR-0009): Grafana, Prometheus, Loki, Tempo, Alloy and
+# the OpenTelemetry Collector. Grafana listens on GRAFANA_BIND (the server's overlay network address,
+# e.g. Tailscale); the collector on 127.0.0.1:4318 only, for the loop's processes on the host.
 # Docker-published ports bypass UFW: never bind to 0.0.0.0. Setup: docs/operations.md, "Monitoring".
 name: ticketloop-monitoring
 
 services:
   prometheus:
-    image: prom/prometheus:v3.4.1
+    image: prom/prometheus:v3.15.0
     restart: unless-stopped
     command:
       - --config.file=/etc/prometheus/prometheus.yml
       - --storage.tsdb.path=/prometheus
       - --storage.tsdb.retention.time=395d # 13 months
       - --web.enable-remote-write-receiver # Alloy pushes; nothing is scraped from outside
+      - --web.enable-otlp-receiver # the collector pushes the span metrics
+      # A new counter series starts at zero, so the first job of a kind counts in increase() too.
+      - --enable-feature=created-timestamp-zero-ingestion
     volumes:
       - ./prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
       - prometheus:/prometheus
@@ -25,6 +29,29 @@ services:
       - ./loki/loki.yaml:/etc/loki/loki.yaml:ro
       - loki:/loki
     mem_limit: 512m
+
+  tempo:
+    image: grafana/tempo:2.8.1
+    restart: unless-stopped
+    command: [-config.file=/etc/tempo/tempo.yaml]
+    # The image runs as uid 10001; the volume must be writable for it.
+    user: "0"
+    volumes:
+      - ./tempo/tempo.yaml:/etc/tempo/tempo.yaml:ro
+      - tempo:/var/tempo
+    mem_limit: 512m
+
+  otel-collector:
+    image: otel/opentelemetry-collector-contrib:0.128.0
+    restart: unless-stopped
+    command: [--config=/etc/otelcol/config.yaml]
+    ports:
+      # The loop runs on the host (OTEL_EXPORTER_OTLP_ENDPOINT=http://127.0.0.1:4318); run containers cannot reach it.
+      - 127.0.0.1:4318:4318
+    volumes:
+      - ./otel-collector/config.yaml:/etc/otelcol/config.yaml:ro
+    depends_on: [tempo, prometheus]
+    mem_limit: 256m
 
   alloy:
     image: grafana/alloy:v1.9.1
@@ -63,11 +90,12 @@ services:
       - ./grafana/provisioning:/etc/grafana/provisioning:ro
       - ./grafana/dashboards:/var/lib/grafana/dashboards:ro
       - grafana:/var/lib/grafana
-    depends_on: [prometheus, loki]
+    depends_on: [prometheus, loki, tempo]
     mem_limit: 384m
 
 volumes:
   prometheus:
   loki:
+  tempo:
   alloy:
   grafana:
