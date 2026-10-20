@@ -119,9 +119,14 @@ def models_of(kind: str, config: Config) -> frozenset[str]:
     return frozenset(model for model in by_kind.get(kind, ()) if model)
 
 
-def paused_models(state_dir: Path, now: float) -> frozenset[str]:
+def pauses(state_dir: Path, now: float) -> dict[str, float]:
+    """Paused models and until when."""
     data = _read(state_dir / PAUSES_FILE)
-    return frozenset(model for model, until in data.items() if isinstance(until, (int, float)) and until > now)
+    return {model: float(until) for model, until in data.items() if isinstance(until, (int, float)) and until > now}
+
+
+def paused_models(state_dir: Path, now: float) -> frozenset[str]:
+    return frozenset(pauses(state_dir, now))
 
 
 def pause(state_dir: Path, models: Sequence[str] | frozenset[str], *, seconds: int, now: float | None = None) -> float:

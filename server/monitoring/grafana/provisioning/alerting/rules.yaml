@@ -1,0 +1,149 @@
+# Few alerts, each one asks for an action (ADR-0009). Metrics: ticketloop/metrics.py, check-isolation.sh, Alloy's host metrics.
+apiVersion: 1
+
+groups:
+  - orgId: 1
+    name: ticketloop
+    folder: ticketloop
+    interval: 1m
+    rules:
+      - uid: ticketloop-tick-stale
+        title: No tick for 15 minutes
+        condition: C
+        # 10 minutes plus 5 pending: no alert while the stack starts and has no data yet.
+        for: 5m
+        noDataState: Alerting
+        execErrState: Error
+        annotations:
+          summary: "The last tick finished {{ humanizeDuration $values.A.Value }} ago. Check `systemctl --user status ticketloop.timer ticketloop.service` and the journal."
+        labels:
+          severity: critical
+        data:
+          - refId: A
+            datasourceUid: prometheus
+            relativeTimeRange: { from: 600, to: 0 }
+            model: { refId: A, instant: true, expr: "time() - max(ticketloop_tick_last_success_timestamp_seconds)" }
+          - refId: C
+            datasourceUid: __expr__
+            model: { refId: C, type: threshold, expression: A, conditions: [{ evaluator: { type: gt, params: [600] } }] }
+
+      - uid: ticketloop-job-near-limit
+        title: Job near its run-time limit
+        condition: C
+        for: 0m
+        noDataState: OK
+        execErrState: Error
+        annotations:
+          summary: "{{ $labels.project }}: {{ $labels.kind }} #{{ $labels.target }} has used {{ humanizePercentage $values.A.Value }} of its run time; systemd stops it at the limit."
+        labels:
+          severity: warning
+        data:
+          - refId: A
+            datasourceUid: prometheus
+            relativeTimeRange: { from: 600, to: 0 }
+            model:
+              refId: A
+              instant: true
+              expr: "(time() - ticketloop_job_started_timestamp_seconds) / on(project, kind, target, run_id) ticketloop_job_runtime_max_seconds"
+          - refId: C
+            datasourceUid: __expr__
+            model: { refId: C, type: threshold, expression: A, conditions: [{ evaluator: { type: gt, params: [0.9] } }] }
+
+      - uid: ticketloop-model-paused
+        title: Model paused for its quota
+        condition: C
+        for: 0m
+        noDataState: OK
+        execErrState: Error
+        annotations:
+          summary: "{{ $labels.model }} hit its quota and is paused for every project for another {{ humanizeDuration $values.A.Value }}."
+        labels:
+          severity: warning
+        data:
+          - refId: A
+            datasourceUid: prometheus
+            relativeTimeRange: { from: 600, to: 0 }
+            model: { refId: A, instant: true, expr: "ticketloop_model_paused_until_timestamp_seconds - time()" }
+          - refId: C
+            datasourceUid: __expr__
+            model: { refId: C, type: threshold, expression: A, conditions: [{ evaluator: { type: gt, params: [0] } }] }
+
+      - uid: ticketloop-firewall-inactive
+        title: Runs firewall inactive
+        condition: C
+        for: 0m
+        noDataState: OK
+        execErrState: Error
+        annotations:
+          summary: "ticketloop-runs-firewall.service is not active: run containers may reach the host and private networks. Stop the loop (`systemctl --user stop ticketloop.timer`) and check the unit."
+        labels:
+          severity: critical
+        data:
+          - refId: A
+            datasourceUid: prometheus
+            relativeTimeRange: { from: 600, to: 0 }
+            model: { refId: A, instant: true, expr: "min(ticketloop_runs_firewall_active)" }
+          - refId: C
+            datasourceUid: __expr__
+            model: { refId: C, type: threshold, expression: A, conditions: [{ evaluator: { type: lt, params: [1] } }] }
+
+      - uid: ticketloop-isolation-failed
+        title: Isolation check failed
+        condition: C
+        for: 0m
+        noDataState: OK
+        execErrState: Error
+        annotations:
+          summary: "The daily isolation check found {{ $values.A.Value }} failed probes. Run `bash /opt/ticketloop/core/server/check-isolation.sh` and stop the loop until every line says ok."
+        labels:
+          severity: critical
+        data:
+          - refId: A
+            datasourceUid: prometheus
+            relativeTimeRange: { from: 600, to: 0 }
+            model: { refId: A, instant: true, expr: "max(ticketloop_isolation_failures)" }
+          - refId: C
+            datasourceUid: __expr__
+            model: { refId: C, type: threshold, expression: A, conditions: [{ evaluator: { type: gt, params: [0] } }] }
+
+      - uid: ticketloop-isolation-stale
+        title: Isolation check has not run for two days
+        condition: C
+        # Never run counts too (the timer is part of the setup); pending covers the stack's start.
+        for: 10m
+        noDataState: Alerting
+        execErrState: Error
+        annotations:
+          summary: "The isolation check last ran {{ humanizeDuration $values.A.Value }} ago. Check `systemctl --user status ticketloop-isolation.timer`."
+        labels:
+          severity: warning
+        data:
+          - refId: A
+            datasourceUid: prometheus
+            relativeTimeRange: { from: 600, to: 0 }
+            model: { refId: A, instant: true, expr: "time() - max(ticketloop_isolation_last_run_timestamp_seconds)" }
+          - refId: C
+            datasourceUid: __expr__
+            model: { refId: C, type: threshold, expression: A, conditions: [{ evaluator: { type: gt, params: [172800] } }] }
+
+      - uid: ticketloop-disk-full
+        title: Disk above 80 %
+        condition: C
+        for: 10m
+        noDataState: OK
+        execErrState: Error
+        annotations:
+          summary: "{{ $labels.mountpoint }} is {{ humanizePercentage $values.A.Value }} full. Images: `docker system df`; run data: /opt/ticketloop/projects/*/runs and logs."
+        labels:
+          severity: warning
+        data:
+          - refId: A
+            datasourceUid: prometheus
+            relativeTimeRange: { from: 600, to: 0 }
+            model:
+              refId: A
+              instant: true
+              expr: "1 - node_filesystem_avail_bytes{mountpoint=\"/\"} / node_filesystem_size_bytes{mountpoint=\"/\"}"
+          - refId: C
+            datasourceUid: __expr__
+            model: { refId: C, type: threshold, expression: A, conditions: [{ evaluator: { type: gt, params: [0.8] } }] }

@@ -174,7 +174,15 @@ def _job(core: config_module.CoreConfig, name: str, kind: str, target: int, extr
         "pr-live-verify": lambda: flows.pr_live_verify(ctx, target),
     }
     started, crashed = time.time(), False
-    observe.emit("job.started", name, kind=kind, target=target, run_id=run_id)
+    observe.emit(
+        "job.started",
+        name,
+        kind=kind,
+        target=target,
+        run_id=run_id,
+        job_id=Action(kind, target).job_id,
+        runtime_max_sec=jobs.runtime_max_sec(kind, cfg),
+    )
     try:
         handlers[kind]()
     except Exception:

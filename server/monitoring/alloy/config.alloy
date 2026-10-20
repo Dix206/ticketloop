@@ -1,0 +1,104 @@
+// What Alloy collects on the agent server (ADR-0009):
+// - host metrics, and the loop's text files under <root>/metrics (ticketloop/metrics.py) → Prometheus
+// - every job log under <root>/projects/<project>/logs/<key>.<run>.log → Loki
+// - the journal of the loop's units (tick, jobs, follow-up ticks, isolation check) → Loki
+
+prometheus.exporter.unix "host" {
+  set_collectors = ["cpu", "filesystem", "loadavg", "meminfo", "textfile"]
+  procfs_path    = "/host/proc"
+  sysfs_path     = "/host/sys"
+  rootfs_path    = "/host/root"
+
+  filesystem {
+    mount_points_exclude = "^/(dev|proc|run|sys|var/lib/docker/.+|var/lib/sysbox/.+|snap/.+)($|/)"
+    fs_types_exclude     = "^(overlay|tmpfs|squashfs|nsfs|shiftfs|autofs|binfmt_misc|cgroup2?|configfs|debugfs|devpts|devtmpfs|fusectl|mqueue|proc|pstore|securityfs|sysfs|tracefs)$"
+  }
+
+  textfile {
+    directory = "/ticketloop/metrics"
+  }
+}
+
+prometheus.scrape "host" {
+  targets         = prometheus.exporter.unix.host.targets
+  scrape_interval = "15s"
+  forward_to      = [prometheus.remote_write.local.receiver]
+}
+
+prometheus.remote_write "local" {
+  endpoint {
+    url = "http://prometheus:9090/api/v1/write"
+  }
+}
+
+// ── job logs ──────────────────────────────────────────────────────────────────
+
+local.file_match "job_logs" {
+  path_targets = [{"__path__" = "/ticketloop/projects/*/logs/*.log"}]
+}
+
+loki.source.file "job_logs" {
+  targets    = local.file_match.job_logs.targets
+  forward_to = [loki.process.job_logs.receiver]
+}
+
+loki.process "job_logs" {
+  // <project>/logs/<key>.<run>.log: project and key are labels, the run is metadata (one per job, too many for a label).
+  stage.regex {
+    source     = "filename"
+    expression = "^/ticketloop/projects/(?P<project>[^/]+)/logs/(?P<key>[^.]+)\\.(?P<run>.+)\\.log$"
+  }
+
+  stage.labels {
+    values = {project = "", key = ""}
+  }
+
+  stage.structured_metadata {
+    values = {run = ""}
+  }
+
+  stage.static_labels {
+    values = {source = "job"}
+  }
+
+  stage.label_drop {
+    values = ["filename"]
+  }
+
+  forward_to = [loki.write.local.receiver]
+}
+
+// ── the loop's journal ────────────────────────────────────────────────────────
+
+loki.relabel "journal" {
+  forward_to = []
+
+  rule {
+    source_labels = ["__journal__systemd_user_unit"]
+    target_label  = "unit"
+  }
+}
+
+loki.source.journal "loop" {
+  path          = "/var/log/journal"
+  max_age       = "24h"
+  relabel_rules = loki.relabel.journal.rules
+  labels        = {source = "journal"}
+  forward_to    = [loki.process.journal.receiver]
+}
+
+loki.process "journal" {
+  // Only the loop's own units: ticketloop.service, ticketloop-job-*, ticketloop-tick-after-*, ticketloop-isolation.
+  stage.match {
+    selector = "{unit!~\"ticketloop.*\"}"
+    action   = "drop"
+  }
+
+  forward_to = [loki.write.local.receiver]
+}
+
+loki.write "local" {
+  endpoint {
+    url = "http://loki:3100/loki/api/v1/push"
+  }
+}

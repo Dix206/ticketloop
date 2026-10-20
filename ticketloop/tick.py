@@ -9,7 +9,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 
-from ticketloop import deploy, jobs, observe, picture, pool, projects, sandbox, snapshot
+from ticketloop import deploy, jobs, metrics, observe, picture, pool, projects, sandbox, snapshot
 from ticketloop.config import Config, CoreConfig
 from ticketloop.decide import candidates
 from ticketloop.github import GitHub
@@ -45,7 +45,7 @@ def tick(core: CoreConfig, *, dry_run: bool = False, finished: str | None = None
         configs, problems = projects.load_all(core)
         for problem in problems:
             log(f"project {problem.name} paused: {problem.reason}")
-        return run_tick(core, configs, dry_run=dry_run)
+        return run_tick(core, configs, dry_run=dry_run, paused_projects=tuple(problem.name for problem in problems))
 
 
 @dataclass
@@ -57,7 +57,9 @@ class _Plan:
     want: pool.Want
 
 
-def run_tick(core: CoreConfig, configs: Sequence[Config], *, dry_run: bool = False) -> dict[str, list[Action]]:
+def run_tick(
+    core: CoreConfig, configs: Sequence[Config], *, dry_run: bool = False, paused_projects: Sequence[str] = ()
+) -> dict[str, list[Action]]:
     now = time.time()
     live = {config.project: jobs.live_jobs(config.project) for config in configs}
     held: frozenset[str] = frozenset()
@@ -124,7 +126,24 @@ def run_tick(core: CoreConfig, configs: Sequence[Config], *, dry_run: bool = Fal
                     sandbox.discard_warm(plan.config)
             except CommandError as error:
                 log(f"{plan.config.project}: prewarm skipped: {error}")
+        _write_metrics(core, configs, plans, paused_projects)
     return done
+
+
+def _write_metrics(core: CoreConfig, configs: Sequence[Config], plans: Sequence[_Plan], paused_projects: Sequence[str]) -> None:
+    """The live state for the monitoring stack (metrics.py); never a reason to stop the loop."""
+    if metrics.metrics_dir() is None:
+        return
+    try:
+        snaps = {plan.config.project: plan.snap for plan in plans}
+        states = [metrics.ProjectState(config.project, config.repo, snapshot=snaps.get(config.project)) for config in configs]
+        states += [metrics.ProjectState(name, "", paused=True) for name in paused_projects]
+        # Read again: the jobs this tick launched are live now, and their files must stay.
+        live = {config.project: jobs.live_jobs(config.project) for config in configs}
+        now = time.time()
+        metrics.write_tick(projects=states, slots=core.slots, live=live, pauses=pool.pauses(core.state_dir, now), now=now)
+    except Exception as error:  # noqa: BLE001 - monitoring is a side channel (ADR-0009)
+        log(f"metrics not written: {error!r}")
 
 
 def execute(action: Action, github: GitHub, config: Config, snap: Snapshot) -> None:
