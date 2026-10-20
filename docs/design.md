@@ -151,25 +151,49 @@ actions, in-flight jobs, new tickets); the slot pool shares the slots across pro
 ### 4.2 Flow (inside a job)
 
 A **flow** is a set of named **steps** with transitions on the step's outcome, run by the
-executor. State lives in memory for the duration of the job only; there is no checkpointer.
+**executor** (`ticketloop/flow.py`) on the host. A step returns an outcome; its transitions
+name the next step or an end of the flow (`end("green")`). State lives in a plain object the
+steps share, for the duration of the job only; there is no checkpointer. The declarations are
+`ticketloop/jobflows.py`:
 
 ```python
-GATE = Flow(
+GATE = flow(
     "gate",
-    start="autofix",
-    steps=[
-        Step("autofix", run=box("check", "autofix"), next="verify"),
-        Step("verify", run=gate.verify, next={"green": END, "red": "flake-check"}),
-        Step("flake-check", run=gate.rerun_failed, next={"only-flaky": END, "red": "fix"}),
-        Step("fix", run=agent("fixer"), next="recheck", limit=Limit("gate_rounds", then=Fail("rounds"))),
-        Step("recheck", run=gate.recheck, next={"green": END, "red": "fix", "same-findings": Fail("no-progress")}),
+    "Hard gate",
+    [
+        step("preflight", _gate_preflight, {"ok": "autofix", "broken": end("infra")}, label="services and tools up"),
+        step("autofix", _gate_autofix, {"done": "verify", "timeout": "timed-out"}, label="prettier and eslint --fix, committed"),
+        step("verify", _gate_verify, {"green": "clean", "red": "round", "timeout": "timed-out"}, label="static checks, related tests, …"),
+        step("round", _gate_round, {"fix": "fix", "stop": "verdict"}, does=HOST, label="rounds left, progress made?"),
+        step(
+            "fix",
+            _gate_fix,
+            {"changed": "recheck", "unchanged": "round", "rate-limit": end("rate-limit")},
+            does=AGENT,
+            label="fixer with every finding, committed",
+            limit="gate_rounds",
+        ),
+        step("recheck", _gate_recheck, {"green": "clean", "red": "round", "timeout": "timed-out"}, label="…"),
+        step("verdict", _gate_verdict, {"green": end("green"), "red": "postflight"}, label="only flaky left: green"),
+        ...,
     ],
-    deadline=Limit("gate_timeout_sec", then=Fail("timeout")),
 )
 ```
 
-Flows nest: `implement` uses `GATE` as a sub-flow. Steps that run repository code call
-`box(...)`, a `docker exec` of a runner primitive whose result is a JSON file under `/job`.
+- A step `does` one of three things: a **runner primitive** in the container (`BOX`), an
+  **agent** in the container (`AGENT`, the primitive `agent`), or a decision of the supervisor's
+  own (`HOST`). Every step that needs the workspace is a `docker exec` of a primitive whose input
+  and output are JSON files under `/job/steps` (`ticketloop/segment.py`).
+- Flows nest: `implement`, `review-fix` and `resolve` run `GATE` as a step (`sub(GATE, enter=…,
+  leave=…)`); its end outcomes are that step's outcomes. `pr-fix` runs `pr-fix-recheck`, the
+  gate's loop after a CI fix.
+- `limit` names what bounds a loop, as in the lifecycles; the step checks it (the round
+  counter, the budget), the pictures and the structural tests read it.
+- One flow per kind of container run; a job runs one or two of them (`JOB_FLOWS`: `implement`
+  runs `sync`, then `implement`, in one container). What a job writes to GitHub before and after
+  stays in `ticketloop/flows.py`.
+- What must survive from one primitive to the next lives on disk in the container: the
+  workspace, and the gate's measured coverage and output numbering (`/job/gate/gate.state.json`).
 
 ### 4.3 Strategies
 
@@ -186,15 +210,17 @@ steps, prompt texts or parsers. Initial set (from the inventory of the two curre
 
 ### 4.4 Observer
 
-The executor and `decide` report events to observers: tick decided (item, state, action),
-job started/ended, step started/ended (with outcome, duration, round). The only observer in
-this build writes the log and feeds the timeline comment. An OpenTelemetry observer plugs in
-later without touching flows (§13).
+The tick, the jobs and the executor report events to observers (`ticketloop/observe.py`):
+`tick.decided` (project, kind, target), `job.started`/`job.ended`, `segment.started`/`segment.ended`
+(one container run), `step.started`/`step.ended` (path such as `implement › gate › fix`, outcome,
+duration). The only observer in this build writes the log: steps into the job's log (what the
+herdr mirror shows), jobs and container runs into the supervisor log. The timeline comment is
+fed from the container runs' records, as before. An OpenTelemetry or Langfuse observer plugs in
+later without touching a flow (§13). An observer never fails the loop.
 
 ### 4.5 Structural tests and pictures
 
-**Structural tests** (`ticketloop/structure.py`, run in CI for every lifecycle; flows follow
-with step 3):
+**Structural tests** (`ticketloop/structure.py`, run in CI). For every lifecycle:
 
 - every state and guard has a label, state names are unique;
 - every transition yields a known job or action, every strategy is a known one;
@@ -203,13 +229,20 @@ with step 3):
   the loop (`entered_by`);
 - every loop through `leads_to` passes a transition with a `limit`.
 
+For every flow inside a job: every step has a label and a unique name; every outcome leads to
+an existing step or an end; every step is reachable from the start; every loop passes a step
+with a `limit`; a step that runs a flow has a transition for each of that flow's ends; every job
+kind names its flows, and every flow is run by a job or another flow.
+
 **Pictures**, generated from the same declarations by `ticketloop graph`:
 
-- **Core picture** ([`docs/flows/lifecycles.md`](flows/lifecycles.md)): an overview of how the
+- **Core picture** ([`docs/flows/README.md`](flows/README.md)): an overview of how the
   lifecycles hand items to each other, then per lifecycle a Mermaid diagram and a table (state,
-  condition, guard, what it starts, limit, strategy, source line). Every strategy variant is
-  drawn, marked `[strategy = value]`; limits by the name of their setting. CI fails when it is
-  not current.
+  condition, guard, what it starts, limit, strategy, source line), then under "Jobs" which flows
+  each job runs and per flow a diagram and a table (step, what it does, outcome → next, limit,
+  source line). Every job in a lifecycle table links to its flow (drill-down). Every strategy
+  variant is drawn, marked `[strategy = value]`; limits by the name of their setting. CI fails
+  when it is not current.
 - **Project picture**: the same, resolved with a project's `project.yaml`: only the transitions
   of its strategies, limits with its values, no core source lines (they would churn with every
   core edit, and not every reader of a project can open the core). The supervisor proposes it
@@ -226,9 +259,10 @@ with step 3):
 - Locally: `ticketloop graph --config <project dir>` draws any configuration, also before it is
   merged.
 
-Shapes: rounded box a state, double-sided box a job, parallelogram an action, hexagon
-`needs-human`; dotted arrows for `leads_to` and outside events. With step 3, job nodes will
-link to their flow diagrams (drill-down).
+Lifecycle shapes: rounded box a state, double-sided box a job, parallelogram an action,
+hexagon `needs-human`; dotted arrows for `leads_to` and outside events. Flow shapes: rectangle a
+primitive, hexagon an agent, rounded box a decision of the supervisor's, double-sided box a flow
+run as a step, stadium an end.
 
 ## 5. Lifecycles (current behaviour)
 
@@ -310,22 +344,27 @@ or the image.
 
 ### 6.3 Runner primitives
 
-The run image exposes single steps, each `docker exec <container> ticketloop-runner <step> …`,
-input from `/job/context.json`, output to `/job/<step>.json`:
+The run image offers single steps, each `docker exec <container> python3 -m runner <primitive>
+--input /job/steps/<n>-<primitive>.json --output /job/steps/<n>-<primitive>.out.json`, with the
+container run's context in `/job/context.json` (`runner/primitives.py`):
 
 | Primitive                    | Does                                                                                   |
 | ---------------------------- | -------------------------------------------------------------------------------------- |
+| `setup`                      | once per container run: git identity, the core's roles with the project's models, the trusted paths |
 | `prepare`                    | clone from `/mirror`, check out branch, copy untracked env files, install dependencies |
-| `agent <role>`               | run an opencode role or `claude -p` with a rendered prompt; exit, timing, rate-limit detection |
-| `check autofix\|static\|tests\|script\|diff-coverage\|specs-coverage\|e2e` | one check, findings as JSON                                      |
-| `merge <ref>`                | merge and report conflicts / lost commits                                              |
-| `ci-findings`                | turn `/job/ci` (logs, reports) into findings; mark what can be re-checked locally       |
-| `bundle`                     | write the commits since a base as a git bundle to stdout                               |
+| `agent`                      | one agent task (`runner/tasks.py`: implement, review, review-fix, resolve, branch-review, pr-fix, fix, live-verify, pr-describe): renders its prompt, runs opencode or Claude Code; exit, rate-limit detection, verdict |
+| `commit`, `ahead`, `head`, `merge-base`, `merge`, `merge-problem`, `changed`, `diff`, `epic-journeys` | git in the workspace |
+| `preflight`                  | services and tools the gate needs                                                     |
+| `autofix`, `verify`, `recheck` | the gate's passes (§6.2), findings as JSON                                          |
+| `verdict`                    | how a gate ends: green with flaky notes, red with what is left, or out of time         |
+| `ci-findings`, `preexisting` | red CI checks as findings; the same failures on the integration branch                 |
 
-The commands behind `check` come from the project's `project.yaml` (§7.2), run by the core's
-gate primitives (`runner/checks.py`); the projects need no gate scripts of their own. Until step 3,
-the runner still runs a whole job kind per call (`python3 -m runner <kind>`); the primitives
-above are the target shape.
+A primitive that fails writes `{"error": "infra" | "crash"}`; one that ends without an output is
+an infra failure. A container run has the time one runner call had (`agent_timeout_sec * 3`);
+each primitive gets what is left of it. The commits leave as a git bundle (`sandbox.export_bundle`).
+
+The commands behind the checks come from the project's `project.yaml` (§7.2), run by the core's
+gate primitives (`runner/checks.py`); the projects need no gate scripts of their own.
 
 ## 7. Project interface
 
@@ -493,7 +532,7 @@ this repo, free of host-specific values; how to use it: [operations.md](operatio
 
 ```
 ticketloop/
-  ticketloop/           supervisor: tick, snapshot, decide, lifecycles, flows, executor,
+  ticketloop/           supervisor: tick, snapshot, decide, lifecycles, jobflows, flow (executor), observe,
                         strategies, github, sandbox, deploy, registry, config schema, graph
   runner/               job runner, gate primitives, prompts, roles, contract texts, base Dockerfile
   server/               provisioning, firewall, isolation check, systemd units
@@ -533,6 +572,11 @@ both projects gave the same actions. The frozen copy and that test were removed 
 
 **Step 3 — executor.**
 Flows of §6 as declarations, executor on the host, runner reduced to primitives, observer hook.
+*Built:* `ticketloop/flow.py` (model, executor), `ticketloop/jobflows.py` (every flow of §6 and
+the gate), `ticketloop/segment.py` (a container run), `ticketloop/observe.py`, `runner/primitives.py`.
+Tests run the flows against the primitives in-process (`tests/runner/test_executor.py`). The
+acceptance below needs the server: until then the old runner interface is gone from the code, so
+roll out base image, project images and supervisor together (the deploy does).
 *Accepted when:* job tests pass; one ticket, one review round, one CI fix round, one epic end
 with live verification run on a real project; the timeline comment shows the same rows as before.
 

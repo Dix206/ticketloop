@@ -1,0 +1,72 @@
+"""Observers: what the tick decided and how jobs and their steps went, as events.
+
+`emit` hands every event to every registered observer. The only observer in this build writes
+the log: a line per job and container run in the supervisor log, a line per step in the job's
+own log (what the herdr mirror shows). The timeline comment is fed from the container runs'
+records (flows.Context.runs). An OpenTelemetry or Langfuse observer plugs in here later,
+without touching a flow: a trace per job, a span per step (docs/design.md §13).
+
+Events:
+
+- `tick.decided`: project, kind, target, detail
+- `job.started` / `job.ended`: project, kind, target, run_id (+ seconds, result, crashed)
+- `segment.started` / `segment.ended`: one container run of a job (kind, key, + seconds, ok, outcome)
+- `step.started` / `step.ended`: path (e.g. implement › gate › fix) (+ outcome, seconds)
+
+An observer must never fail the loop: its errors are logged and swallowed.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+
+from ticketloop.shell import log
+
+
+@dataclass(frozen=True)
+class Event:
+    name: str
+    project: str
+    attrs: dict[str, Any] = field(default_factory=dict)
+
+
+Observer = Callable[[Event], None]
+
+
+def _seconds(value: Any) -> str:
+    return f"{round(value)}s" if isinstance(value, (int, float)) else "?"
+
+
+def log_observer(event: Event) -> None:
+    """Steps into the job's log, jobs and container runs into the supervisor log."""
+    attrs = event.attrs
+    if event.name == "step.ended":
+        line = f"[ticketloop] step {' › '.join(attrs.get('path') or ())}: {attrs.get('outcome')} ({_seconds(attrs.get('seconds'))})"
+        log_path = attrs.get("log_path")
+        if isinstance(log_path, Path):
+            log_path.parent.mkdir(parents=True, exist_ok=True)
+            with log_path.open("a", encoding="utf-8") as handle:
+                handle.write(line + "\n")
+        else:
+            log(line)
+    elif event.name == "segment.ended":
+        log(f"{event.project}: {attrs.get('kind')} in the container: {attrs.get('outcome')} ({_seconds(attrs.get('seconds'))})")
+    elif event.name == "job.ended":
+        log(
+            f"{event.project}: job {attrs.get('kind')} #{attrs.get('target')} ended: {attrs.get('result')} ({_seconds(attrs.get('seconds'))})"
+        )
+
+
+OBSERVERS: list[Observer] = [log_observer]
+
+
+def emit(name: str, project: str, **attrs: Any) -> None:
+    event = Event(name=name, project=project, attrs=attrs)
+    for observer in list(OBSERVERS):
+        try:
+            observer(event)
+        except Exception as error:  # noqa: BLE001 - observing never stops the loop
+            log(f"observer {getattr(observer, '__name__', observer)!r} failed on {name}: {error!r}")

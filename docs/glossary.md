@@ -35,7 +35,9 @@ Terms as ticketloop uses them in code, docs and pictures. One term per concept; 
 | **Flow**        | The declared steps of a job with transitions on their outcomes; may nest (the gate is a sub-flow).          | pipeline         |
 | **Step**        | One node of a flow; returns an outcome.                                                                     | task             |
 | **Outcome**     | The named result of a step (`green`, `red`, `same-findings`, …) that selects the next step.                 |                  |
-| **Executor**    | The host-side code that runs a flow.                                                                        | engine           |
+| **Executor**    | The host-side code that runs a flow (`flow.execute`).                                                       | engine           |
+| **Primitive**   | A single step the run container offers (`python3 -m runner <primitive>`): `prepare`, `agent`, `verify`, …; no control flow of its own. | command |
+| **Container run** | One context in a run container: the flow of one kind (`implement`, the `sync` before it), primitive by primitive. | segment (only in code) |
 | **Strategy**    | A core-defined choice with fixed values that a project selects (`contract`, `merge.sub_pr`, …).             | plugin, override |
 | **Chain**       | A job running the next job's step in its own container when the lifecycle would start exactly that step.    |                  |
 | **Observer**    | A receiver of events from `decide` and the executor (log, timeline; later tracing).                         | hook (in docs)   |
@@ -51,7 +53,7 @@ Terms as ticketloop uses them in code, docs and pictures. One term per concept; 
 | **Slot**            | One unit of the server-wide job capacity; one job holds one slot.                                       | worker       |
 | **Run container**   | The Sysbox container a job executes repository code in; untrusted, no GitHub token.                     | sandbox (in code), box (only as the code's handle) |
 | **Warm container**  | A run container started ahead of a job and adopted by it when its fingerprint matches.                  |              |
-| **Runner**          | The library of single steps inside the run image (`prepare`, `agent`, `check`, `merge`, `ci-findings`, `bundle`). | job runner |
+| **Runner**          | The library of primitives inside the run image (runner/primitives.py).                                  | job runner |
 | **Trusted clone**   | The supervisor's clone of a project, mounted read-only as `/mirror`; pushes leave from it.              | mirror (only as the mount point) |
 | **Marker**          | The supervisor's state comment on an issue or PR (`<!-- ticketloop {…} -->`).                           |              |
 | **Timeline**        | The comment per ticket/epic that lists every job with start, wait, duration and result.                |              |

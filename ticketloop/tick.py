@@ -9,7 +9,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 
-from ticketloop import deploy, jobs, picture, pool, projects, sandbox, snapshot
+from ticketloop import deploy, jobs, observe, picture, pool, projects, sandbox, snapshot
 from ticketloop.config import Config, CoreConfig
 from ticketloop.decide import candidates
 from ticketloop.github import GitHub
@@ -106,6 +106,7 @@ def run_tick(core: CoreConfig, configs: Sequence[Config], *, dry_run: bool = Fal
         todo = plan.actions + picked.get(plan.config.project, [])
         for action in todo:
             log(f"{'[dry-run] ' if dry_run else ''}{plan.config.project}: {action.kind} #{action.target} {action.detail}".rstrip())
+            observe.emit("tick.decided", plan.config.project, kind=action.kind, target=action.target, detail=action.detail, dry_run=dry_run)
             if not dry_run:
                 execute(action, plan.github, plan.config, plan.snap)
         done[plan.config.project] = todo

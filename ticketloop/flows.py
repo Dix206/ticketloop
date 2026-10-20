@@ -1,11 +1,11 @@
 """What one job does on the supervisor's side. Each function runs inside its own systemd unit.
 
-The split: the supervisor decides *when* and talks to GitHub; the run container decides
-*how* a job is done (runner/: prompts, roles, gate). A flow here reads GitHub,
-hands the container a context.json, runs `python3 -m runner <kind>` in it, takes the
-commits out as a bundle, pushes them and writes the outcome back to GitHub (labels,
-statuses, the marker comment). A flow that dies half-way leaves state the next tick can
-recover from.
+The split: the supervisor decides *when* and talks to GitHub; what a job does in its
+container is a declared flow (jobflows.py), run step by step from here, each step that needs
+the workspace a runner primitive in the container (runner/: prompts, roles, checks). A job here
+reads GitHub, hands the container a context.json, runs its flow, takes the commits out as a
+bundle, pushes them and writes the outcome back to GitHub (labels, statuses, the marker
+comment). A job that dies half-way leaves state the next tick can recover from.
 """
 
 from __future__ import annotations
@@ -18,7 +18,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from ticketloop import contract, decide, evidence, jobs, mirror, pool, sandbox, snapshot, timeline, workspace
+from ticketloop import contract, decide, evidence, jobflows, jobs, mirror, observe, pool, sandbox, segment, snapshot, timeline, workspace
 from ticketloop.config import FIXER_AGENT, Config
 from ticketloop.github import GitHub
 from ticketloop.model import (
@@ -65,7 +65,7 @@ class Context:
 
 @dataclass(frozen=True)
 class Outcome:
-    """The runner's result.json, normalised. Container output: never trusted beyond its types."""
+    """A container run's outcome (jobflows.run), normalised. Container output: never trusted beyond its types."""
 
     ok: bool
     kind: str
@@ -164,7 +164,7 @@ def run_step(
     take_commits: bool = True,
     ci_dir: Path | None = None,
 ) -> Outcome:
-    """One `python3 -m runner <kind>` in `box`; with take_commits, import its HEAD.
+    """One container run of `kind` in `box`: its flow (jobflows.py), step by step; with take_commits, import its HEAD.
 
     `step` names a step besides the job's own (`sync` before `implement`): its own job
     directory and herdr workspace, next to the job's.
@@ -200,15 +200,18 @@ def run_step(
     inherited = box.name in ctx.used
     ctx.used.add(box.name)
     started = time.monotonic()
-    # Leftovers of the step before: /job is per step, /vol/work is cloned afresh by the runner.
-    # A stale result.json would pass for this step's, should it end without one.
+    # Leftovers of the step before: /job is per step, /vol/work is cloned afresh by `prepare`.
+    # A stale output under /job/steps would pass for this step's, should a primitive end without one.
     sandbox.exec_(box, ["find", sandbox.CONTAINER_JOB_DIR, "-mindepth", "1", "-delete"])
+    sandbox.exec_(box, ["mkdir", "-p", f"{sandbox.CONTAINER_JOB_DIR}/steps"])
     sandbox.put_file(box, context_path, f"{sandbox.CONTAINER_JOB_DIR}/context.json")
     if ci_dir is not None and ci_dir.is_dir():
         sandbox.put_dir(box, ci_dir, f"{sandbox.CONTAINER_JOB_DIR}/ci")
-    code = sandbox.run_job(box, kind, log_path=log_path, timeout=config.agent_timeout_sec * 3)
+    container_run = segment.Segment(box=box, job_dir=job_dir, log_path=log_path, deadline=time.monotonic() + config.agent_timeout_sec * 3)
+    observe.emit("segment.started", config.project, kind=kind, key=key, run_id=ctx.run_id)
+    raw = jobflows.run(kind, container_run, config, inputs)
     sandbox.collect(box, job_dir)
-    outcome = normalise(sandbox.read_result(job_dir), exit_code=code, log_path=log_path, job_dir=job_dir)
+    outcome = normalise(raw, exit_code=0, log_path=log_path, job_dir=job_dir)
     if take_commits and outcome.commits > 0:
         sha = workspace.import_head(config, box)
         outcome = Outcome(**{**outcome.__dict__, "sha": sha})
@@ -223,6 +226,16 @@ def run_step(
             ready_sec=None if inherited else box.ready_sec,
             container="inherited" if inherited else "warm" if box.warm else "cold",
         )
+    )
+    observe.emit(
+        "segment.ended",
+        config.project,
+        kind=kind,
+        key=key,
+        run_id=ctx.run_id,
+        ok=outcome.ok,
+        outcome="ok" if outcome.ok else outcome.kind,
+        seconds=time.monotonic() - started,
     )
     return outcome
 

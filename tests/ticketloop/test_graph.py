@@ -7,6 +7,7 @@ import unittest
 from pathlib import Path
 
 from ticketloop import graph
+from ticketloop.jobflows import GATE, IMPLEMENT
 from ticketloop.lifecycles import LIFECYCLES, STANDALONE_PR, SUB_PR
 
 from .test_decide import CONFIG
@@ -61,6 +62,33 @@ class TableTest(unittest.TestCase):
         self.assertIn(f"](../x.py#L{line})", graph.table(SUB_PR, source_link="../x.py"))
 
 
+class FlowPictureTest(unittest.TestCase):
+    def test_a_flow_is_one_mermaid_flowchart_with_its_ends(self) -> None:
+        text = graph.flow_diagram(GATE)
+        self.assertTrue(text.startswith("```mermaid\nflowchart TD\n"))
+        for outcome in GATE.ends():
+            self.assertIn(f'(["{outcome}"])', text)
+
+    def test_shapes_follow_what_a_step_does(self) -> None:
+        self.assertIn('gate_fix{{"<b>fix</b>', graph.flow_diagram(GATE))  # an agent
+        self.assertIn('gate_round("<b>round</b>', graph.flow_diagram(GATE))  # the supervisor's own
+        self.assertIn('implement_gate[["<b>gate</b>', graph.flow_diagram(IMPLEMENT))  # a flow as a step
+
+    def test_limits_by_name_in_the_core_by_value_in_a_project(self) -> None:
+        self.assertIn("limit: gate_rounds", graph.flow_diagram(GATE))
+        self.assertIn(f"max {CONFIG.gate_rounds}", graph.flow_diagram(GATE, CONFIG))
+
+    def test_lifecycle_tables_link_jobs_to_their_flow(self) -> None:
+        self.assertIn("[`review`](#flow-review)", graph.table(SUB_PR))
+        text = graph.render()
+        self.assertIn('<a id="flow-review"></a>', text)
+        self.assertIn("| `epic-finish` | [branch-review](#flow-branch-review) |", text)
+
+    def test_a_project_picture_names_no_core_source_lines(self) -> None:
+        self.assertNotIn("jobflows.py:", graph.render(SUPERVISOR))
+        self.assertIn("jobflows.py:", graph.render())
+
+
 class RenderTest(unittest.TestCase):
     def test_a_project_picture_states_its_strategies(self) -> None:
         text = graph.render(SUPERVISOR, core_version="0123456789abcdef")
@@ -74,7 +102,7 @@ class RenderTest(unittest.TestCase):
     def test_the_committed_core_picture_is_current(self) -> None:
         result = subprocess.run(
             [sys.executable, "-m", "ticketloop", "graph", "--source-link", "../../ticketloop/lifecycles.py",
-             "--out", "docs/flows/lifecycles.md", "--check"],
+             "--out", "docs/flows/README.md", "--check"],
             cwd=ROOT, capture_output=True, text=True, check=False,
         )  # fmt: skip
         self.assertEqual(result.returncode, 0, result.stderr)

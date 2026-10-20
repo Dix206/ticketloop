@@ -106,7 +106,7 @@ def active_project():
 @pytest.fixture(autouse=True)
 def no_container_setup(monkeypatch, tmp_path):
     """Tests never write roles into the real home or export into /vol."""
-    from runner import jobs
+    from runner import work
 
     monkeypatch.setenv("RUNNER_OPENCODE_AGENTS_DIR", str(tmp_path / "agents"))
-    monkeypatch.setattr(jobs, "prepare_container", lambda job: None)
+    monkeypatch.setattr(work, "setup", lambda **kwargs: None)

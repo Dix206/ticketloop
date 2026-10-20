@@ -108,7 +108,7 @@ class Config:
     # The supervisor's trusted clone: fetched and pushed only by the supervisor, mounted
     # read-only into run containers as /mirror.
     repo_dir: Path
-    # Per job: context.json, result.json, agent/gate output and evidence copied out of the container.
+    # Per job: context.json, every primitive's input and output, agent/gate output and evidence copied out of the container.
     runs_dir: Path
     logs_dir: Path
     develop: str

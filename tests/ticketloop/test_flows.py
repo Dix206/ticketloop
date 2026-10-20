@@ -28,9 +28,8 @@ class RunStep(unittest.TestCase):
             mock.patch.object(flows.jobs, "live_jobs", return_value=frozenset()),
             mock.patch.object(flows.sandbox, "exec_", side_effect=lambda b, cmd, **k: calls.append(cmd)),
             mock.patch.object(flows.sandbox, "put_file"),
-            mock.patch.object(flows.sandbox, "run_job", side_effect=lambda b, kind, **k: calls.append(kind) or 0),
+            mock.patch.object(flows.jobflows, "run", side_effect=lambda kind, run, config, inputs: calls.append(kind) or {"ok": True}),
             mock.patch.object(flows.sandbox, "collect"),
-            mock.patch.object(flows.sandbox, "read_result", return_value={"ok": True}),
         ):
             for step in steps:
                 flows.run_step(ctx, box, inputs={}, log_path=tmp / "x.log", take_commits=False, **step)
@@ -41,8 +40,8 @@ class RunStep(unittest.TestCase):
             ctx, calls, show = self.run_steps(
                 Path(tmp), {"kind": "review", "key": "review-pr12"}, {"kind": "review-fix", "key": "review-fix-pr12", "step": "review-fix"}
             )
-        clear = ["find", sandbox.CONTAINER_JOB_DIR, "-mindepth", "1", "-delete"]
-        self.assertEqual(calls, [clear, "review", clear, "review-fix"])
+        clear = [["find", sandbox.CONTAINER_JOB_DIR, "-mindepth", "1", "-delete"], ["mkdir", "-p", f"{sandbox.CONTAINER_JOB_DIR}/steps"]]
+        self.assertEqual(calls, [*clear, "review", *clear, "review-fix"])
         self.assertEqual([(r["step"], r["container"]) for r in ctx.runs], [("review", "warm"), ("review-fix", "inherited")])
         self.assertEqual(ctx.runs[0]["ready_sec"], 4)
         self.assertNotIn("ready_sec", ctx.runs[1])

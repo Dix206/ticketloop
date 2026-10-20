@@ -1,0 +1,120 @@
+from __future__ import annotations
+
+import json
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+from runner import __main__ as entry
+from runner import context, primitives, tasks, work
+from runner.agents import AgentResult, hit_rate_limit, last_json_block
+from runner.shell import CommandError
+
+
+def _context(tmp: Path, kind: str = "sync", inputs: dict | None = None) -> Path:
+    path = tmp / "context.json"
+    settings = {"claude_model": "opus", "agent_timeout_sec": 60}
+    path.write_text(
+        json.dumps({"kind": kind, "run_id": "r1", "repo": "o/r", "develop": "develop", "settings": settings, "inputs": inputs or {}})
+    )
+    return path
+
+
+class Context(unittest.TestCase):
+    def test_load(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            job = context.load(_context(Path(tmp), inputs={"branch": "epic/x"}))
+        self.assertEqual((job.kind, job.inputs["branch"]), ("sync", "epic/x"))
+
+
+class Main(unittest.TestCase):
+    def run_main(self, tmp: Path, primitive: str, payload: dict) -> dict:
+        (tmp / "in.json").write_text(json.dumps(payload))
+        with mock.patch.dict(entry.os.environ, {}):
+            entry.main([primitive, "--input", str(tmp / "in.json"), "--output", str(tmp / "out.json"), "--context", str(_context(tmp))])
+        return json.loads((tmp / "out.json").read_text())
+
+    def test_writes_the_primitives_output(self):
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(work, "commits_ahead", return_value=3):
+            self.assertEqual(self.run_main(Path(tmp), "ahead", {"base": "origin/epic/x"}), {"ahead": 3})
+
+    def test_a_failing_command_is_infra_a_bug_a_crash(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            with mock.patch.object(work, "commits_ahead", side_effect=CommandError(["git"], 1, "boom")):
+                self.assertEqual(self.run_main(Path(tmp), "ahead", {"base": "x"})["error"], "infra")
+            with mock.patch.object(work, "commits_ahead", side_effect=KeyError("x")):
+                out = self.run_main(Path(tmp), "ahead", {"base": "x"})
+        self.assertEqual(out["error"], "crash")
+        self.assertIn("KeyError", out["detail"])
+
+
+class CheckerState(unittest.TestCase):
+    def test_coverage_and_output_numbering_survive_from_one_primitive_to_the_next(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            job = context.Job(kind="implement", run_id="r", repo="o/r", develop="develop", settings={}, inputs={}, job_dir=Path(tmp))
+            payload = {"compare_ref": "base", "budget_sec": 60}
+            first = primitives._checker(job, payload)
+            first.coverage = {"web-app": {"apps/web-app/src/a.tsx": {3: 1, 4: 0}}}
+            first._calls = 5
+            primitives._keep(job, payload, first)
+            second = primitives._checker(job, payload)
+        self.assertEqual((second.coverage, second._calls, second.compare_ref), (first.coverage, 5, "base"))
+
+
+class Prepare(unittest.TestCase):
+    def test_reports_clone_and_install_time(self):
+        with (
+            mock.patch.object(work, "run"),
+            mock.patch.object(work, "git"),
+            mock.patch.object(work, "copy_env_files"),
+            mock.patch.object(work, "install_dependencies"),
+            mock.patch.object(work.time, "monotonic", side_effect=[0.0, 5.0, 5.0, 65.0]),
+        ):
+            self.assertEqual(work.prepare(branch="task/1-x", start="origin/develop"), {"clone": 5.0, "install": 60.0})
+        with mock.patch.object(work, "run"), mock.patch.object(work, "git"), mock.patch.object(work, "copy_env_files"):
+            self.assertEqual(list(work.prepare(branch=None, start="abc", install=False)), ["clone"])
+
+
+class Merge(unittest.TestCase):
+    def test_a_conflict_names_the_files_and_aborts_only_when_asked(self):
+        job = context.Job(kind="sync", run_id="r", repo="o/r", develop="develop", settings={}, inputs={})
+        with (
+            mock.patch.object(work, "merge", return_value=False),
+            mock.patch.object(work, "conflicts", return_value=["a.ts"]),
+            mock.patch.object(work, "abort_merge") as abort,
+        ):
+            self.assertEqual(primitives.merge(job, {"ref": "origin/develop"}), {"merged": False, "conflicts": ["a.ts"]})
+            abort.assert_not_called()
+            primitives.merge(job, {"ref": "origin/develop", "abort": True})
+            abort.assert_called_once()
+
+
+class Agents(unittest.TestCase):
+    def test_last_valid_json_block_wins(self):
+        text = 'thinking\n```json\n{"verdict": "fail"}\n```\nmore\n```json\n{"verdict": "pass"}\n```\n'
+        self.assertEqual(last_json_block(text), {"verdict": "pass"})
+        self.assertIsNone(last_json_block("no verdict"))
+
+    def test_rate_limit_is_recognised_only_on_a_failed_run(self):
+        self.assertTrue(hit_rate_limit(AgentResult(1, "Error: 429 Too Many Requests")))
+        self.assertTrue(hit_rate_limit(AgentResult(1, "Claude usage limit reached. Resets at 5pm")))
+        self.assertFalse(hit_rate_limit(AgentResult(0, "fixed the rate limiter middleware")))
+        self.assertFalse(hit_rate_limit(AgentResult(1, "TypeError: x is undefined")))
+
+    def test_the_agent_primitive_reports_exit_quota_and_what_the_task_read(self):
+        job = context.Job(kind="review", run_id="r", repo="o/r", develop="develop", settings={}, inputs={})
+        ran = tasks.Ran(AgentResult(1, "x" * 5000 + " 429 Too Many Requests"), {"verdict": None})
+        with mock.patch.dict(tasks.TASKS, {"review": lambda job, payload: ran}):
+            out = primitives.agent(job, {"task": "review"})
+        self.assertEqual(
+            (out["exit_code"], out["rate_limited"], out["verdict"], len(out["output"])), (1, True, None, primitives.OUTPUT_TAIL)
+        )
+
+    def test_section_reads_one_markdown_section(self):
+        body = "## Agent\ntype: impl\n\n## Journeys\n- a.spec.ts\n\n## Other\nx"
+        self.assertEqual(tasks._section(body, "Journeys"), "- a.spec.ts")
+
+
+if __name__ == "__main__":
+    unittest.main()
