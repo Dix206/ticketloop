@@ -29,6 +29,8 @@ import time
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
+from ticketloop import transcripts
+
 if TYPE_CHECKING:
     from opentelemetry.metrics import Counter
     from opentelemetry.sdk.metrics import MeterProvider
@@ -200,9 +202,14 @@ def _agent(trace_: _Trace, attrs: dict[str, Any]) -> None:
             "ticketloop.exit_code": int(usage.get("exit_code") or 0),
         },
     )
+    # What a refused call aimed at (a path, a command) is transcript content: redacted, and left out
+    # where the project sends no transcripts.
+    show_targets = bool(attrs.get("transcripts", True))
+    known = transcripts.known_secrets() if show_targets and usage.get("denied") else []
     for denial in usage.get("denied") or []:
         if isinstance(denial, dict):
             tool = str(denial.get("tool") or "?")
+            target = {"ticketloop.denied_target": transcripts.redact(str(denial.get("target") or ""), known)[:200]} if show_targets else {}
             refused = tracer.start_span(
                 f"denied {tool}",
                 context=trace.set_span_in_context(span),
@@ -213,7 +220,7 @@ def _agent(trace_: _Trace, attrs: dict[str, Any]) -> None:
                     "ticketloop.reported_by": "run",
                     "ticketloop.role": role,
                     "ticketloop.tool": tool,
-                    "ticketloop.denied_target": str(denial.get("target") or "")[:200],
+                    **target,
                 },
             )
             refused.end(end_time=end)

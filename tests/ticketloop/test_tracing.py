@@ -96,7 +96,7 @@ class TracingTest(unittest.TestCase):
             "cost_usd": 0,
             "turns": 3,
             "tool_calls": {"read": 4, "grep": 1},
-            "denied": [{"tool": "read", "target": "apps/backend/.env"}],
+            "denied": [{"tool": "read", "target": "apps/backend/.env"}, {"tool": "bash", "target": "echo API_TOKEN=abcdef123456"}],
         }
         observe.emit("agent.ended", "shop", usage=usage, transcript=None, transcripts=True, log_dir=None)
         trace_id, span_id = tracing.last_agent_ids()
@@ -106,6 +106,7 @@ class TracingTest(unittest.TestCase):
 
         spans = self.spans()
         agent, step, denied = spans["agent reviewer"], spans["agent"], spans["denied read"]
+        self.assertEqual(spans["denied bash"].attributes["ticketloop.denied_target"], "echo API_TOKEN=[redacted]")
         self.assertEqual(agent.parent.span_id, step.context.span_id)
         self.assertEqual(denied.parent.span_id, agent.context.span_id)
         self.assertEqual((f"{agent.context.trace_id:032x}", f"{agent.context.span_id:016x}"), (trace_id, span_id))
@@ -113,7 +114,7 @@ class TracingTest(unittest.TestCase):
         self.assertEqual(agent.attributes["gen_ai.request.model"], "m-review")
         self.assertEqual(agent.attributes["gen_ai.usage.input_tokens"], 100)
         self.assertEqual(agent.attributes["ticketloop.tokens.cache_read"], 900)
-        self.assertEqual((agent.attributes["ticketloop.tool_calls"], agent.attributes["ticketloop.denied"]), (5, 1))
+        self.assertEqual((agent.attributes["ticketloop.tool_calls"], agent.attributes["ticketloop.denied"]), (5, 2))
         self.assertEqual(agent.attributes["ticketloop.reported_by"], "run")
         self.assertEqual(denied.attributes["ticketloop.target"], 7)
         self.assertEqual(denied.attributes["ticketloop.denied_target"], "apps/backend/.env")
@@ -128,6 +129,15 @@ class TracingTest(unittest.TestCase):
         self.assertEqual(points[("ticketloop.agent.tokens", "input")], 100)
         self.assertEqual(points[("ticketloop.agent.tokens", "cache_read")], 900)
         self.assertNotIn(("ticketloop.agent.tokens", "reasoning"), points)
+
+    def test_without_transcripts_a_refusal_keeps_only_its_tool(self) -> None:
+        observe.emit("job.started", "shop", kind="review", target=7, run_id="r4", job_id="review.pr7", runtime_max_sec=60)
+        usage = {"role": "reviewer", "tokens": {}, "denied": [{"tool": "bash", "target": "cat .env"}]}
+        observe.emit("agent.ended", "shop", usage=usage, transcript=None, transcripts=False, log_dir=None)
+        observe.emit("job.ended", "shop", kind="review", target=7, run_id="r4", result="x", crashed=False, seconds=1)
+        denied = self.spans()["denied bash"]
+        self.assertEqual(denied.attributes["ticketloop.tool"], "bash")
+        self.assertNotIn("ticketloop.denied_target", denied.attributes)
 
     def test_without_an_endpoint_nothing_is_traced(self) -> None:
         with mock.patch.dict("os.environ", {"OTEL_EXPORTER_OTLP_ENDPOINT": ""}):

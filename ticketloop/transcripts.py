@@ -23,7 +23,6 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from ticketloop import tracing
 from ticketloop.shell import log
 
 REDACTED = "[redacted]"
@@ -46,7 +45,7 @@ ASSIGNMENT = re.compile(
 MIN_KNOWN = 8
 
 
-def _known_secrets() -> list[str]:
+def known_secrets() -> list[str]:
     """The values of the model credentials file every run gets (config.CoreConfig.run_env_file)."""
     root = Path(os.environ.get("TICKETLOOP_ROOT", "").strip() or "/opt/ticketloop")
     path = Path(os.environ.get("TICKETLOOP_RUN_ENV_FILE", "").strip() or root / "run.env")
@@ -92,7 +91,7 @@ _current: _Job | None = None
 
 
 def _write(job: _Job) -> None:
-    known = _known_secrets()
+    known = known_secrets()
     for call in job.pending:
         if not call.transcript.is_file():
             continue
@@ -136,6 +135,8 @@ def job_observer(event: Any) -> None:
         if not attrs.get("transcripts", True) or not isinstance(transcript, Path) or not isinstance(log_dir, Path):
             return
         usage = attrs.get("usage") or {}
+        from ticketloop import tracing  # tracing redacts with this module
+
         trace_id, span_id = tracing.last_agent_ids()
         job.pending.append(
             _Call(transcript, log_dir, trace_id, span_id, role=str(usage.get("role") or ""), model=str(usage.get("model") or ""))
