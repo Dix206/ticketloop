@@ -9,11 +9,11 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 
-from ticketloop import deploy, jobs, pool, projects, sandbox, snapshot
+from ticketloop import deploy, jobs, picture, pool, projects, sandbox, snapshot
 from ticketloop.config import Config, CoreConfig
 from ticketloop.decide import candidates
 from ticketloop.github import GitHub
-from ticketloop.model import BLOCKED, JOB_KINDS, NEEDS_HUMAN, READY, RUNNING, Action, Snapshot
+from ticketloop.model import BLOCKED, JOB_KINDS, LIVE_CONTEXT, NEEDS_HUMAN, READY, RUNNING, Action, Snapshot
 from ticketloop.shell import CommandError, log
 
 
@@ -75,6 +75,11 @@ def run_tick(core: CoreConfig, configs: Sequence[Config], *, dry_run: bool = Fal
     plans: list[_Plan] = []
     for config in configs:
         github = GitHub(config.repo, config.token)
+        if not dry_run and config.flows_pr:
+            try:
+                picture.propose(config, github)
+            except (CommandError, OSError) as error:
+                log(f"{config.project}: flows PR skipped: {error}")
         try:
             snap = snapshot.build(github, config, live[config.project])
         except CommandError as error:
@@ -127,6 +132,7 @@ def execute(action: Action, github: GitHub, config: Config, snap: Snapshot) -> N
         return
     handler = {
         "close-merged": _close_merged,
+        "mark-flows-pr": _mark_flows_pr,
         "recover-crashed": _recover_crashed,
         "reject-contract": _reject_contract,
         "needs-human": _needs_human,
@@ -142,6 +148,10 @@ def _close_merged(action: Action, github: GitHub, config: Config, snap: Snapshot
     for label in (RUNNING, READY):
         github.remove_label(action.target, label)
     github.close_issue(action.target, "✅ PR merged, ticket done (ticketloop).")
+
+
+def _mark_flows_pr(action: Action, github: GitHub, config: Config, snap: Snapshot) -> None:
+    github.set_status(str(action.extra["sha"]), context=LIVE_CONTEXT, state="success", description=action.detail)
 
 
 def _recover_crashed(action: Action, github: GitHub, config: Config, snap: Snapshot) -> None:

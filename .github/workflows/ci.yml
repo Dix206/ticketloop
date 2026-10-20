@@ -30,3 +30,6 @@ jobs:
 
       - name: Tests
         run: uv run pytest
+
+      - name: Pictures are current
+        run: uv run python -m ticketloop graph --source-link ../../ticketloop/lifecycles.py --out docs/flows/lifecycles.md --check

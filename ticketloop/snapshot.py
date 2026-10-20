@@ -10,10 +10,13 @@ from ticketloop import contract
 from ticketloop.config import Config
 from ticketloop.github import GitHub
 from ticketloop.model import (
+    FLOWS_BRANCH,
+    LIVE_CONTEXT,
     READY,
     REVIEW_CONTEXT,
     RUNNING,
     Epic,
+    FlowsPullRequest,
     Issue,
     PullRequest,
     Snapshot,
@@ -64,6 +67,18 @@ def _pull_request(github: GitHub, config: Config, raw: dict[str, Any], detail: d
         # A standalone PR into develop is judged by CI like the epic PR; task PRs into
         # an epic only by agent-review.
         checks=github.pr_checks(raw["number"], raw["head"]["sha"]) if base == config.develop else {},
+    )
+
+
+def _flows_pull_request(github: GitHub, raw: dict[str, Any]) -> FlowsPullRequest:
+    sha = raw["head"]["sha"]
+    live = github.status_of(sha, LIVE_CONTEXT)
+    return FlowsPullRequest(
+        number=raw["number"],
+        head_sha=sha,
+        labels=frozenset(label["name"] for label in raw.get("labels", [])),
+        files=tuple(github.pull_request_files(raw["number"])) if live != "success" else (),
+        live_state=live,
     )
 
 
@@ -121,6 +136,7 @@ def build(github: GitHub, config: Config, live_jobs: frozenset[str]) -> Snapshot
     raw_prs = github.open_pull_requests()
 
     pull_requests: list[PullRequest] = []
+    flows_prs: list[FlowsPullRequest] = []
     epic_prs: dict[str, dict[str, Any]] = {}
     pr_issue_numbers: set[int] = set()
     for raw in raw_prs:
@@ -128,6 +144,9 @@ def build(github: GitHub, config: Config, live_jobs: frozenset[str]) -> Snapshot
         issue_number = contract.issue_number_of_branch(head)
         if head.startswith("epic/") and base == config.develop:
             epic_prs[head] = raw
+            continue
+        if head == FLOWS_BRANCH and base == config.develop:
+            flows_prs.append(_flows_pull_request(github, raw))
             continue
         if issue_number is None or not (base.startswith("epic/") or base == config.develop):
             continue
@@ -187,6 +206,7 @@ def build(github: GitHub, config: Config, live_jobs: frozenset[str]) -> Snapshot
         merged_open_issues=tuple(merged_open),
         live_jobs=live_jobs,
         now=time.time(),
+        flows_pull_requests=tuple(flows_prs),
     )
 
 
@@ -236,6 +256,7 @@ def to_json(snap: Snapshot) -> dict[str, Any]:
         "merged_open_issues": list(snap.merged_open_issues),
         "live_jobs": sorted(snap.live_jobs),
         "now": snap.now,
+        "flows_pull_requests": [{**dataclasses.asdict(value), "labels": sorted(value.labels)} for value in snap.flows_pull_requests],
     }
 
 
@@ -286,4 +307,8 @@ def from_json(data: dict[str, Any]) -> Snapshot:
         merged_open_issues=tuple(data["merged_open_issues"]),
         live_jobs=frozenset(data["live_jobs"]),
         now=float(data["now"]),
+        flows_pull_requests=tuple(
+            FlowsPullRequest(**{**raw, "labels": frozenset(raw["labels"]), "files": tuple(raw["files"])})
+            for raw in data.get("flows_pull_requests", [])
+        ),
     )

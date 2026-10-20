@@ -98,47 +98,55 @@ Two levels of statecharts.
 ### 4.1 Lifecycle (across jobs)
 
 A **lifecycle** describes one kind of item: ticket, sub-PR, standalone PR, epic, flows-PR.
-Its state is never stored; a **derive** function maps the snapshot of an item to a named
-state. Each state has an ordered list of **transitions**; the first whose **guard** holds
-yields the action.
+Its state is never stored: each tick **derives** it from the item's snapshot as the first
+state whose condition holds. Each state has an ordered list of **transitions**; the first
+whose **guard** holds (and whose strategy, if any, the project chose) yields the action, or
+nothing (wait). The model is `ticketloop/lifecycle.py`, the declarations `ticketloop/lifecycles.py`:
 
 ```python
-SUB_PR = Lifecycle(
+SUB_PR = lifecycle(
     "sub-pr",
-    derive=sub_pr_state,  # snapshot item → state name
-    states=[
-        State(
-            "conflicted",
-            [
-                T(Guard("resolver attempts left", lambda pr, c: pr.marker.resolver_attempts < c.resolver_attempts), Job("resolve")),
-                T(Guard("restarts left", ...), Action("discard")),
-                T(otherwise, NeedsHuman("conflict still unresolvable after a restart")),
-            ],
-        ),
-        State("unreviewed", [T(always, Job("review"))]),
-        State(
+    "Sub-PR (task branch into its epic)",
+    [
+        state("parked", Guard("needs-human, or a job runs on it", _parked_pr), always(WAIT), entered_by=PARKED),
+        _conflicted(),  # resolve (limit resolver_attempts) → discard (limit restarts) → needs-human
+        state("unreviewed", Guard("no agent-review on the head", ...), always(Then("review", leads_to=("review-red", "review-green")))),
+        state(
             "review-red",
-            [
-                T(Guard("review rounds left", ...), Job("review-fix"), limit=Limit("review_rounds")),
-                T(otherwise, NeedsHuman("agent-review red after {review_rounds} review fixes")),
-            ],
+            Guard("agent-review red", ...),
+            on(Guard("review rounds left", _review_rounds_left), Then("review-fix", leads_to=("unreviewed",)), limit="review_rounds"),
+            always(Then("needs-human", detail=_review_exhausted, leads_to=("parked",))),
         ),
-        State("review-green", [T(always, Strategy("merge.sub_pr"))]),
+        state(
+            "review-green",
+            Guard("agent-review green", ...),
+            on(Guard("mergeable", ...), Then("merge-sub-pr", ...), strategy=("merge.sub_pr", "supervisor")),
+            always(WAIT),
+        ),
+        ...,
     ],
+    target=lambda pr: pr.number,
+    entry=("unreviewed",),
 )
 ```
 
 - **Guard** carries a human-readable label; the label is what the picture shows.
-- **Limit** names the config value that bounds a loop and the action once it is spent.
-- **Job** starts a flow and costs a slot; **Action** (labels, comments, merges, branch updates)
-  costs none; **NeedsHuman** is an action with a reason.
-- **Strategy** resolves to a transition per project (e.g. `merge.sub_pr: supervisor` → action
-  `merge-sub-pr`; `auto-merge` → nothing, GitHub merges).
+- **`limit`** names the `Config` value that bounds a loop (a project's picture shows its value)
+  or a fixed text (`2 attempts`); the transition after it says what happens once it is spent.
+- **`Then(kind)`**: a **job** (starts a flow, costs a slot) or an **action** the tick takes
+  itself (labels, comments, merges, branch updates, statuses); `needs-human` is an action with
+  a reason. An empty `Then` (`WAIT`) means: nothing to do this tick.
+- **`strategy=(name, value)`**: the transition exists only for projects that chose that value
+  (e.g. `merge.sub_pr: supervisor` → action `merge-sub-pr`; with `auto-merge` GitHub merges).
+- **`leads_to`** and **`entered_by`** are documentation: where a job's outcome usually leads,
+  and what outside the loop moves an item into a state. They feed the pictures and the
+  reachability check, never `decide`.
+- Every declaration records its source line; the core picture links to it.
 - **Chains** (a job running the next step in its own container) stay: the job asks the
   lifecycle whether the next tick would start exactly that step (`next_step`), and runs it if so.
 
-`decide(snapshot, config, pool)` is generic: derive each item's state, take the first matching
-transition, then allocate slots (in-flight work before new tickets, across projects; §8).
+`decide(snapshot, config)` is generic: evaluate each item in its lifecycle, then sort (non-job
+actions, in-flight jobs, new tickets); the slot pool shares the slots across projects (§8).
 
 ### 4.2 Flow (inside a job)
 
@@ -185,27 +193,42 @@ later without touching flows (§13).
 
 ### 4.5 Structural tests and pictures
 
-**Structural tests**, run in CI for every lifecycle and flow:
+**Structural tests** (`ticketloop/structure.py`, run in CI for every lifecycle; flows follow
+with step 3):
 
-- every state is reachable from the start state;
-- every cycle passes a `Limit`;
-- every guard and every outcome edge has a label;
-- every `Job` names an existing flow, every `Strategy` has a resolution for each of its values.
+- every state and guard has a label, state names are unique;
+- every transition yields a known job or action, every strategy is a known one;
+- every `leads_to` names an existing state (`state` or `lifecycle:state`);
+- every state is reachable: an entry state, the target of a `leads_to`, or entered from outside
+  the loop (`entered_by`);
+- every loop through `leads_to` passes a transition with a `limit`.
 
 **Pictures**, generated from the same declarations by `ticketloop graph`:
 
-- **Core picture** (`docs/flows/`): every lifecycle and flow, strategy points marked, each
-  element linked to its source line.
-- **Project picture**: the same, resolved with a project's `project.yaml` (only what runs
-  there). The supervisor writes it as `.ticketloop/FLOWS.md` into the project via a bot PR on
-  a fixed branch `ticketloop/flows`, after every core deploy and every change to
-  `.ticketloop/` on the integration branch. One open PR at most; it is updated in place. The
-  `flows-pr` lifecycle sets `live-verification` to `success` ("not applicable: generated flow
-  diagram only") when the PR changes exactly that file, so rulesets that require it do not
-  block. A human merges it.
+- **Core picture** ([`docs/flows/lifecycles.md`](flows/lifecycles.md)): an overview of how the
+  lifecycles hand items to each other, then per lifecycle a Mermaid diagram and a table (state,
+  condition, guard, what it starts, limit, strategy, source line). Every strategy variant is
+  drawn, marked `[strategy = value]`; limits by the name of their setting. CI fails when it is
+  not current.
+- **Project picture**: the same, resolved with a project's `project.yaml`: only the transitions
+  of its strategies, limits with its values, no core source lines (they would churn with every
+  core edit, and not every reader of a project can open the core). The supervisor proposes it
+  as `.ticketloop/FLOWS.md` (`ticketloop/picture.py`): each tick it draws the picture with the
+  running core and the configuration from the integration branch; when that differs from the
+  file there, the branch `ticketloop/flows` is reset to the integration tip with the new file as
+  its only commit and one PR is kept open (also redone when the integration branch changed the
+  file meanwhile). Nothing is stored, so a core deploy and a change to `.ticketloop/` both simply
+  make the drawing differ. Once the integration branch carries the current picture, an open PR
+  is closed and the branch removed. The `flows-pr` lifecycle sets `live-verification` to
+  `success` ("not applicable: generated flow diagram only") while the PR changes exactly that
+  file, so rulesets that require it do not block. A human merges it. Off with
+  `TICKETLOOP_FLOWS_PR=0`, and always off for a project whose registry entry sets `config_dir`.
+- Locally: `ticketloop graph --config <project dir>` draws any configuration, also before it is
+  merged.
 
-Mermaid: one diagram per lifecycle with each `Job` node linking to its flow diagram (drill-down);
-labels on edges carry guard text and limits ("max 4 → agent:blocked").
+Shapes: rounded box a state, double-sided box a job, parallelogram an action, hexagon
+`needs-human`; dotted arrows for `leads_to` and outside events. With step 3, job nodes will
+link to their flow diagrams (drill-down).
 
 ## 5. Lifecycles (current behaviour)
 
@@ -239,14 +262,15 @@ no sub-issues) → wait · `unfinished` (no PR) → `epic-finish` (≤ 2 attempt
 `epic-sync` · `ci-pending` → wait · `ci-red` → `epic-fix` (≤ `pr_fix_rounds`) ·
 `undescribed` → `epic-describe` · `live` → `live-verify` · `verified` → needs-human.
 
-**Flows-PR** (new, §4.5): `open` with only `.ticketloop/FLOWS.md` changed → set the
-`live-verification` status; otherwise needs-human.
+**Flows-PR** (new, §4.5): `parked` (needs-human) → wait · `foreign-changes` (more than
+`.ticketloop/FLOWS.md` changed) → needs-human · `unmarked` (`live-verification` not set on the
+head) → action `mark-flows-pr` · `ready` → wait (a human merges).
 
 **Across all:** a job killed from outside counts as an attempt; two attempts of the same job
 on the same item end in needs-human. Items with `needs-human` or a live job are skipped.
 
-Removal candidate: the standalone-PR branch for "auto-merge armed before the fix loop
-existed" is legacy. The cutover waits until nothing is in flight, so it can go.
+The legacy standalone-PR branch for "auto-merge armed before the fix loop existed" was
+dropped in step 2 (nothing was in flight at the cutover).
 
 ## 6. Jobs
 
@@ -460,7 +484,7 @@ its feature map, `journey`), `AGENTS.md`, project scripts referenced by name
 | Docker labels        | `ticketloop.project`, `ticketloop.job`, `ticketloop.slot`, `ticketloop.warm` |
 | network              | `ticketloop-runs` (no inter-container traffic; private ranges, VPN overlays, link-local and host blocked) |
 | marker / tags        | `<!-- ticketloop {…} -->`, `<!-- ticketloop-timeline -->`, `<!-- ticketloop-ui-screenshots -->` |
-| CLI                  | `ticketloop tick \| status \| snapshot \| validate \| bootstrap \| build-image \| job` (`graph` in step 2) |
+| CLI                  | `ticketloop tick \| status \| snapshot \| validate \| graph \| bootstrap \| build-image \| job` |
 
 Server provisioning (`server/provision.sh`, firewall, isolation check, systemd units) lives in
 this repo, free of host-specific values; how to use it: [operations.md](operations.md).
@@ -502,6 +526,10 @@ Replace `decide`'s code by the lifecycle declarations of §5, generic evaluation
 tests, generated pictures (core and per project, `flows-pr` lifecycle).
 *Accepted when:* the recorded snapshots produce the same actions before and after; structural
 tests pass; the generated pictures match §5.
+*Proof:* `tests/ticketloop/test_lifecycle_equivalence.py` runs the step-1 `decide` (frozen in
+`tests/ticketloop/legacy_decide.py`) and the declarations side by side on generated snapshots
+of every shape and both merge strategies; the recorded snapshots of both projects gave the same
+actions. Delete the frozen copy once step 2 has run in production for a while.
 
 **Step 3 — executor.**
 Flows of §6 as declarations, executor on the host, runner reduced to primitives, observer hook.

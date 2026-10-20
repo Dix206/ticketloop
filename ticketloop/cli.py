@@ -90,6 +90,49 @@ def _snapshot(core: config_module.CoreConfig, name: str, out: Path | None) -> in
     return 0
 
 
+def _graph(args: argparse.Namespace) -> int:
+    """The flow pictures: the core's, or one project's (from the registry or a local configuration)."""
+    from ticketloop import graph
+
+    if args.config is not None:
+        file = args.config / ".ticketloop" / "project.yaml" if (args.config / ".ticketloop").is_dir() else args.config
+        file = file / "project.yaml" if file.is_dir() else file
+        core = config_module.load_core()
+        spec = project.load(file)
+        slots = project.load_slots(file.parent / "prompts")
+        name = args.name or file.resolve().parent.parent.name
+        cfg = config_module.for_project(
+            core,
+            name=name,
+            repo="",
+            token="",
+            git_name="",
+            git_email="",
+            evidence_repo="",
+            run_env_file=None,
+            spec=spec,
+            prompt_slots=slots,
+        )
+        text = graph.render(cfg)
+    elif args.project:
+        text = graph.render(projects.load_one(config_module.load_core(), args.project, fetch=False))
+    else:
+        text = graph.render(source_link=args.source_link)
+    if args.out is None:
+        print(text, end="")
+        return 0
+    if args.check:
+        current = args.out.read_text(encoding="utf-8") if args.out.is_file() else ""
+        if current != text:
+            print(f"{args.out} is not current: run `ticketloop graph{' --out ' + str(args.out)}`", file=sys.stderr)
+            return 1
+        return 0
+    args.out.parent.mkdir(parents=True, exist_ok=True)
+    args.out.write_text(text, encoding="utf-8")
+    print(f"written: {args.out}")
+    return 0
+
+
 def _validate(path: Path) -> int:
     """Check a project's configuration against the schema this core understands."""
     file = path / ".ticketloop" / "project.yaml" if path.is_dir() else path
@@ -185,6 +228,13 @@ def main(argv: list[str] | None = None) -> None:
     snapshot_parser = commands.add_parser("snapshot", help="record a project's snapshot and the actions decide derives from it, as JSON")
     snapshot_parser.add_argument("--project", required=True)
     snapshot_parser.add_argument("--out", type=Path, help="file to write (default: stdout)")
+    graph_parser = commands.add_parser("graph", help="draw the lifecycles as Mermaid: the core's, or one project's")
+    graph_parser.add_argument("--project", help="a registered project (on the server)")
+    graph_parser.add_argument("--config", type=Path, help="a project directory, .ticketloop/ or project.yaml (anywhere)")
+    graph_parser.add_argument("--name", help="with --config: the project's name in the title")
+    graph_parser.add_argument("--out", type=Path, help="file to write (default: stdout)")
+    graph_parser.add_argument("--check", action="store_true", help="with --out: fail if the file is not current")
+    graph_parser.add_argument("--source-link", help="core picture: link prefix for source lines (e.g. ../../ticketloop/lifecycles.py)")
     validate_parser = commands.add_parser("validate", help="check a project's .ticketloop/project.yaml")
     validate_parser.add_argument("path", nargs="?", type=Path, default=Path("."), help="project directory or project.yaml (default: .)")
     job_parser = commands.add_parser("job", help="run one job in the foreground (normally via systemd-run)")
@@ -196,6 +246,8 @@ def main(argv: list[str] | None = None) -> None:
 
     if args.command == "validate":
         sys.exit(_validate(args.path))
+    if args.command == "graph":
+        sys.exit(_graph(args))
     core = config_module.load_core()
     if args.command == "bootstrap":
         sys.exit(_bootstrap(core))

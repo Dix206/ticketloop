@@ -177,6 +177,9 @@ class GitHub:
     def set_pull_request_body(self, number: int, body: str) -> None:
         self.api(f"repos/{{repo}}/pulls/{number}", method="PATCH", body={"body": body})
 
+    def pull_request_files(self, number: int) -> list[str]:
+        return [item["filename"] for item in self.api(f"repos/{{repo}}/pulls/{number}/files?per_page=100", paginate=True) or []]
+
     def find_pull_request(self, *, head: str, base: str) -> int | None:
         owner = self.repo.split("/")[0]
         items = self.api(f"repos/{{repo}}/pulls?state=open&head={owner}:{head}&base={base}") or []
@@ -278,15 +281,39 @@ class GitHub:
 
     # ── files in another repo ────────────────────────────────────────────────
 
-    def put_file(self, repo: str, path: str, content: bytes, *, message: str) -> dict[str, Any] | None:
-        """Create a file in `repo` (the evidence repo) on its default branch; the response names its URL."""
-        return self.api(
-            f"repos/{repo}/contents/{quote(path, safe='/')}",
-            method="PUT",
-            body={"message": message, "content": base64.b64encode(content).decode("ascii")},
-        )
+    def put_file(
+        self,
+        repo: str,
+        path: str,
+        content: bytes,
+        *,
+        message: str,
+        branch: str = "",
+        sha: str = "",
+        committer: dict[str, str] | None = None,
+    ) -> dict[str, Any] | None:
+        """Write a file in `repo` as one commit (default branch unless `branch`); `sha`: the blob it replaces.
+
+        The response names its URL."""
+        body: dict[str, Any] = {"message": message, "content": base64.b64encode(content).decode("ascii")}
+        if branch:
+            body["branch"] = branch
+        if sha:
+            body["sha"] = sha
+        if committer:
+            body["committer"] = committer
+        return self.api(f"repos/{repo}/contents/{quote(path, safe='/')}", method="PUT", body=body)
 
     # ── refs ─────────────────────────────────────────────────────────────────
+
+    def force_branch(self, branch: str, sha: str) -> None:
+        """Point `branch` at `sha`, creating it if needed (only for the supervisor's own branches)."""
+        try:
+            self.api(f"repos/{{repo}}/git/refs/heads/{branch}", method="PATCH", body={"sha": sha, "force": True})
+        except CommandError as error:
+            if "HTTP 422" not in error.output and "HTTP 404" not in error.output:
+                raise
+            self.api("repos/{repo}/git/refs", method="POST", body={"ref": f"refs/heads/{branch}", "sha": sha})
 
     def delete_branch(self, branch: str) -> None:
         try:
