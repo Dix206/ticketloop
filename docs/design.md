@@ -526,10 +526,10 @@ Replace `decide`'s code by the lifecycle declarations of §5, generic evaluation
 tests, generated pictures (core and per project, `flows-pr` lifecycle).
 *Accepted when:* the recorded snapshots produce the same actions before and after; structural
 tests pass; the generated pictures match §5.
-*Proof:* `tests/ticketloop/test_lifecycle_equivalence.py` runs the step-1 `decide` (frozen in
-`tests/ticketloop/legacy_decide.py`) and the declarations side by side on generated snapshots
-of every shape and both merge strategies; the recorded snapshots of both projects gave the same
-actions. Delete the frozen copy once step 2 has run in production for a while.
+*Proof (done):* a differential test ran the step-1 `decide` and the declarations side by side
+on generated snapshots of every shape and both merge strategies, and the recorded snapshots of
+both projects gave the same actions. The frozen copy and that test were removed afterwards;
+`test_decide.py` keeps the behaviour pinned.
 
 **Step 3 — executor.**
 Flows of §6 as declarations, executor on the host, runner reduced to primitives, observer hook.
