@@ -764,7 +764,8 @@ def _head_prepare_no_install(j: Job) -> str:
 def _live_agent(j: Job) -> str:
     raw = _agent(j, "live-verify")
     verdict = raw.get("verdict")
-    j.succeed(verdict=verdict if isinstance(verdict, dict) else {})
+    detail = str(raw.get("detail") or "")
+    j.succeed(verdict=verdict if isinstance(verdict, dict) else {}, detail=detail)
     return "done"
 
 

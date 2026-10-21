@@ -459,7 +459,16 @@ class AfterCi(unittest.TestCase):
         inputs = {"subject": "ticket #7", "branch": "task/7-t", "sha": "abc", "pr": 12, "deliverables": "-", "plan": "-"}
         result, _ = h.run("live-verify", inputs)
         self.assertEqual((result["ok"], result["verdict"]["verdict"]), (True, "PASS"))
+        self.assertEqual(result["detail"], "")
         self.assertTrue((h.dir / "evidence").is_dir())
+
+    def test_live_verification_without_a_verdict_keeps_the_output_tail(self):
+        tail = "Error: the app never came up"
+        h = Harness(self, agents=FakeAgents(AgentResult(0, tail)))
+        inputs = {"subject": "ticket #7", "branch": "task/7-t", "sha": "abc", "pr": 12, "deliverables": "-", "plan": "-"}
+        result, _ = h.run("live-verify", inputs)
+        self.assertEqual((result["ok"], result["verdict"]), (True, {}))
+        self.assertEqual(result["detail"], tail)
 
 
 if __name__ == "__main__":

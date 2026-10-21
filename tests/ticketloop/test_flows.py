@@ -301,6 +301,23 @@ class CollectCi(unittest.TestCase):
         self.assertEqual([run_id for run_id, _ in github.downloads], ["11"])
 
 
+class StatusReason(unittest.TestCase):
+    def test_summary_first(self):
+        verdict = {"summary": "Artikel-Bild löschen: Datei bleibt in MinIO", "steps": [{"ok": False, "observed": "x"}]}
+        self.assertEqual(flows._status_reason(verdict), "Artikel-Bild löschen: Datei bleibt in MinIO")
+
+    def test_failed_step_without_summary(self):
+        verdict = {"steps": [{"ok": True, "observed": "fine"}, {"ok": False, "criterion": "Artikel löschen", "observed": "Datei bleibt"}]}
+        self.assertEqual(flows._status_reason(verdict), "Artikel löschen: Datei bleibt")
+
+    def test_failed_req_step_and_unreachable_reason(self):
+        verdict = {"steps": [{"ok": False, "req": "REQ-A-1-S1", "unreachable_reason": "no seed"}]}
+        self.assertEqual(flows._status_reason(verdict), "REQ-A-1-S1: no seed")
+
+    def test_empty_without_verdict(self):
+        self.assertEqual(flows._status_reason({}), "")
+
+
 class LiveRow(unittest.TestCase):
     step = {"req": "REQ-X-001-S1", "step": "open", "expected": "a", "observed": "b"}
 
@@ -324,7 +341,7 @@ class LiveScreenshots(unittest.TestCase):
         ],
     }
 
-    def live(self, tmp: Path, verdict: dict, *, evidence_repo: str = "o/ev"):
+    def live(self, tmp: Path, verdict: dict, *, evidence_repo: str = "o/ev", detail: str = ""):
         ctx = _ctx(tmp)
         ctx.config = dataclasses.replace(ctx.config, evidence_repo=evidence_repo)
         github = ctx.github
@@ -337,7 +354,7 @@ class LiveScreenshots(unittest.TestCase):
         job_dir = tmp / "job"
         (job_dir / "evidence").mkdir(parents=True)
         (job_dir / "evidence" / "REQ-X-001-S1-1.png").write_bytes(evidence.PNG_MAGIC)
-        outcome = flows.normalise({"ok": True, "verdict": verdict}, exit_code=0, log_path=tmp / "log", job_dir=job_dir)
+        outcome = flows.normalise({"ok": True, "verdict": verdict, "detail": detail}, exit_code=0, log_path=tmp / "log", job_dir=job_dir)
         with mock.patch.object(flows, "_run", return_value=outcome), mock.patch.object(flows.workspace, "fetch"):
             flows._live(
                 ctx, marker_number=12, pr_number=12, subject="PR #12", key="pr12", deliverables=[], plan="", labelled=[12], box=None
@@ -356,7 +373,7 @@ class LiveScreenshots(unittest.TestCase):
         self.assertIn(f"[REQ-X-001-S1-1.png]({url}) |", body)
         self.assertIn("UI: 1 of 2 files shown, 0 left out with a reason, ⚠️ 1 without a reason", body)
         self.assertIn(f"![REQ-X-001-S1-1.png]({url})", body)
-        github.set_status.assert_called_once_with("abcdef1234567", context=mock.ANY, state="success", description="PASS+NOTES")
+        github.set_status.assert_called_once_with("abcdef1234567", context=mock.ANY, state="success", description="hält")
         new_body = github.set_pull_request_body.call_args.args[1]
         self.assertTrue(new_body.startswith("## Zusammenfassung\n\nText"))
         self.assertIn(f'<img src="{url}"', new_body)
@@ -370,9 +387,13 @@ class LiveScreenshots(unittest.TestCase):
 
     def test_no_verdict_leaves_the_description_alone(self):
         with tempfile.TemporaryDirectory() as tmp:
-            github = self.live(Path(tmp), {})
+            github = self.live(Path(tmp), {}, detail="Traceback: the verifier crashed\n")
         github.set_pull_request_body.assert_not_called()
         self.assertIn("NO VERDICT", github.comment.call_args.args[1])
+        self.assertIn("Traceback: the verifier crashed", github.comment.call_args.args[1])
+        github.set_status.assert_called_once_with(
+            "abcdef1234567", context=mock.ANY, state="failure", description="Traceback: the verifier crashed"
+        )
 
 
 class PrBody(unittest.TestCase):

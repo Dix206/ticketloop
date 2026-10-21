@@ -602,8 +602,8 @@ flowchart TD
 
 | Step | Does | Outcome → next | Limit | Source |
 |---|---|---|---|---|
-| **prepare**: checkout of the head, install | box | done → `verifier` |  | [ticketloop/jobflows.py:775](../../ticketloop/jobflows.py#L775) |
-| **verifier**: Claude Code with Playwright and the project's verify skill | agent | done → `end:ok` |  | [ticketloop/jobflows.py:776](../../ticketloop/jobflows.py#L776) |
+| **prepare**: checkout of the head, install | box | done → `verifier` |  | [ticketloop/jobflows.py:776](../../ticketloop/jobflows.py#L776) |
+| **verifier**: Claude Code with Playwright and the project's verify skill | agent | done → `end:ok` |  | [ticketloop/jobflows.py:777](../../ticketloop/jobflows.py#L777) |
 
 <a id="flow-pr-describe"></a>
 
@@ -625,8 +625,8 @@ flowchart TD
 
 | Step | Does | Outcome → next | Limit | Source |
 |---|---|---|---|---|
-| **prepare**: checkout of the head, no install | box | done → `describer` |  | [ticketloop/jobflows.py:805](../../ticketloop/jobflows.py#L805) |
-| **describer**: Claude Code with the project's pr skill writes the PR text | agent | written → `end:ok`, rate-limit → `end:rate-limit`, empty → `end:empty` |  | [ticketloop/jobflows.py:806](../../ticketloop/jobflows.py#L806) |
+| **prepare**: checkout of the head, no install | box | done → `describer` |  | [ticketloop/jobflows.py:806](../../ticketloop/jobflows.py#L806) |
+| **describer**: Claude Code with the project's pr skill writes the PR text | agent | written → `end:ok`, rate-limit → `end:rate-limit`, empty → `end:empty` |  | [ticketloop/jobflows.py:807](../../ticketloop/jobflows.py#L807) |
 
 <a id="flow-gate"></a>
 

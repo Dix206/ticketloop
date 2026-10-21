@@ -1103,6 +1103,30 @@ def _live_row(step: dict, urls: dict[str, str] | None = None) -> str:
     )
 
 
+def _one_line(text: str) -> str:
+    return " ".join(str(text).split())
+
+
+def _status_reason(verdict: dict[str, Any]) -> str:
+    """The verdict's reason for the commit status, in one line (GitHub caps it at 140 characters)."""
+    if not verdict:
+        return ""
+    summary = _one_line(verdict.get("summary") or "")
+    if summary:
+        return summary
+    for step in verdict.get("steps") or []:
+        if not isinstance(step, dict) or step.get("ok") is not False:
+            continue
+        reason = _one_line(step.get("observed") or step.get("unreachable_reason") or "")
+        if reason:
+            label = _one_line(step.get("req") or step.get("criterion") or "")
+            return f"{label}: {reason}" if label else reason
+        name = _one_line(step.get("step") or "")
+        if name:
+            return name
+    return ""
+
+
 def _proposal_note(evidence_dir: Path) -> str:
     """A comment line pointing at the verifier's feature-map proposals, if it wrote any."""
     proposals = evidence_dir / "map-proposals.md"
@@ -1171,6 +1195,10 @@ def _live(
     if verdict:
         outcome_label = evidence.judged(outcome_label, coverage)
     passed = outcome_label in ("PASS", "PASS+NOTES")
+    reason = _status_reason(verdict)
+    summary = str(verdict.get("summary") or "").strip()
+    if not verdict and outcome.detail.strip():
+        summary = f"The verifier gave no verdict. Tail of its output:\n\n{_fence(outcome.detail.strip(), 1800)}"
     urls = evidence.upload(github, config.evidence_repo, shots, f"pr-{pr_number}/{sha[:8]}-{ctx.run_id}") if config.evidence_repo else {}
     missing = len(shots) - len(urls) if config.evidence_repo else 0
 
@@ -1182,20 +1210,20 @@ def _live(
     failed_uploads = f"⚠️ {missing} screenshot(s) not uploaded to `{config.evidence_repo}` (see the log).\n\n" if missing else ""
     comment = github.comment(
         pr_number,
-        f"🔎 **Live verification `{outcome_label or 'NO VERDICT'}`** for `{sha[:8]}`\n\n{verdict.get('summary', '')}\n\n{table}\n\n"
+        f"🔎 **Live verification `{outcome_label or 'NO VERDICT'}`** for `{sha[:8]}`\n\n{summary}\n\n{table}\n\n"
         f"{ui}{gallery}{failed_uploads}"
         f"Evidence on the agent server: `{evidence_dir}` · log: `{log_path}`"
         f"{_proposal_note(evidence_dir)}",
     )
     if verdict:
         comment_url = comment.get("html_url", "") if isinstance(comment, dict) else ""
-        section = evidence.body_section(coverage, urls, sha=sha, comment_url=comment_url)
+        section = evidence.body_section(coverage, urls, sha=sha, comment_url=comment_url, verdict=verdict)
         github.set_pull_request_body(pr_number, evidence.with_section(github.pull_request(pr_number).get("body") or "", section))
     github.set_status(
         sha,
         context=LIVE_CONTEXT,
         state="success" if passed else "failure",
-        description=outcome_label or "no usable verdict",
+        description=reason or (_one_line(outcome.detail)[:140] if outcome.detail else outcome_label) or "no usable verdict",
     )
     github.update_marker(marker_number, live={**live, sha: "pass" if passed else "fail"})
     ctx.result = f"{'✅' if passed else '❌'} `{outcome_label or 'NO VERDICT'}` for `{sha[:8]}`"
