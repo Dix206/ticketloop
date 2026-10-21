@@ -9,7 +9,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 
-from ticketloop import deploy, jobs, metrics, observe, picture, pool, projects, sandbox, snapshot
+from ticketloop import deploy, housekeeping, jobs, metrics, observe, picture, pool, prices, projects, sandbox, snapshot
 from ticketloop.config import Config, CoreConfig
 from ticketloop.decide import candidates
 from ticketloop.github import GitHub
@@ -127,6 +127,7 @@ def run_tick(
             except CommandError as error:
                 log(f"{plan.config.project}: prewarm skipped: {error}")
         _write_metrics(core, configs, plans, paused_projects)
+        housekeeping.run(core, configs)
     return done
 
 
@@ -141,7 +142,14 @@ def _write_metrics(core: CoreConfig, configs: Sequence[Config], plans: Sequence[
         # Read again: the jobs this tick launched are live now, and their files must stay.
         live = {config.project: jobs.live_jobs(config.project) for config in configs}
         now = time.time()
-        metrics.write_tick(projects=states, slots=core.slots, live=live, pauses=pool.pauses(core.state_dir, now), now=now)
+        metrics.write_tick(
+            projects=states,
+            slots=core.slots,
+            live=live,
+            pauses=pool.pauses(core.state_dir, now),
+            now=now,
+            model_prices=prices.load(core.root),
+        )
     except Exception as error:  # noqa: BLE001 - monitoring is a side channel (ADR-0009)
         log(f"metrics not written: {error!r}")
 

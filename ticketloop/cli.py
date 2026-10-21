@@ -11,7 +11,7 @@ import uuid
 from pathlib import Path
 
 from ticketloop import config as config_module
-from ticketloop import deploy, flows, jobs, observe, pool, project, projects, provenance, sandbox, snapshot, tracing
+from ticketloop import deploy, flows, jobs, observe, pool, prices, project, projects, provenance, sandbox, snapshot, tracing
 from ticketloop.github import GitHub
 from ticketloop.model import NEEDS_HUMAN, Action
 from ticketloop.shell import log
@@ -38,6 +38,30 @@ def _bootstrap(core: config_module.CoreConfig) -> int:
         )
         failed = failed or bool(isolation)
     return 1 if failed else 0
+
+
+def _prices(core: config_module.CoreConfig) -> int:
+    """Update `<root>/prices.yaml` from models.dev for the models the projects use (prices.py)."""
+    configs, problems = projects.load_all(core, fetch=False)
+    for problem in problems:
+        log(f"project {problem.name} skipped: {problem.reason}")
+    names = {
+        name
+        for cfg in configs
+        for name in (cfg.spec.models.implementer, cfg.spec.models.reviewer, cfg.spec.models.resolver, cfg.spec.models.fixer)
+        if "/" in name
+    }
+    found = prices.from_catalogue(prices.fetch(), names)
+    target = prices.write(core.root, found, keep=prices.load(core.root))
+    for name in sorted(names - set(found)):
+        print(f"no price for {name} at {prices.SOURCE}: add it to {target} by hand", file=sys.stderr)
+    for name in sorted(names & set(found)):
+        entry = found[name]
+        print(
+            f"{name}: input {entry.get('input', '–')}, output {entry.get('output', '–')}, cache read {entry.get('cache_read', '–')} USD/M"
+        )
+    print(f"written: {target} ({len(prices.load(core.root))} models, Anthropic included)")
+    return 0
 
 
 def _status(core: config_module.CoreConfig) -> int:
@@ -244,6 +268,7 @@ def main(argv: list[str] | None = None) -> None:
     tick_parser.add_argument("--dry-run", action="store_true", help="decide and print, change nothing")
     tick_parser.add_argument("--finished", help="<project>:<job id> whose end started this tick (set by the job itself)")
     commands.add_parser("status", help="print the snapshots the next tick would decide on")
+    commands.add_parser("prices", help="update <root>/prices.yaml from models.dev for the shadow price (prices.py)")
     snapshot_parser = commands.add_parser("snapshot", help="record a project's snapshot and the actions decide derives from it, as JSON")
     snapshot_parser.add_argument("--project", required=True)
     snapshot_parser.add_argument("--out", type=Path, help="file to write (default: stdout)")
@@ -274,6 +299,8 @@ def main(argv: list[str] | None = None) -> None:
         sys.exit(_build_image(core, args))
     if args.command == "status":
         sys.exit(_status(core))
+    if args.command == "prices":
+        sys.exit(_prices(core))
     if args.command == "snapshot":
         sys.exit(_snapshot(core, args.project, args.out))
     if args.command == "tick":

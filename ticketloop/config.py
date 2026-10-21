@@ -60,6 +60,8 @@ class CoreConfig:
     image_build_args: tuple[str, ...]
     # Propose each project's picture as `.ticketloop/FLOWS.md` via a bot PR (picture.py).
     flows_pr: bool = True
+    # Days the raw run data stays on the server (housekeeping.py); 0: never deleted.
+    raw_retention_days: int = 14
 
     @property
     def registry_dir(self) -> Path:
@@ -94,6 +96,7 @@ def load_core() -> CoreConfig:
         rate_limit_pause_sec=_env_int("TICKETLOOP_RATE_LIMIT_PAUSE_SEC", 45 * 60),
         image_build_args=tuple(_env("TICKETLOOP_IMAGE_BUILD_ARGS", "").split()),
         flows_pr=_env_flag("TICKETLOOP_FLOWS_PR"),
+        raw_retention_days=_env_int("TICKETLOOP_RAW_RETENTION_DAYS", 14),
     )
 
 
