@@ -400,7 +400,7 @@
       "id": 6,
       "type": "bargauge",
       "title": "Results",
-      "description": "What the jobs came to, as the job reports it (the same text the timeline shows).",
+      "description": "What the jobs came to, as the job reports it (the same text the PR's provenance block shows).",
       "gridPos": {
         "x": 16,
         "y": 4,
@@ -1129,8 +1129,8 @@
     {
       "id": 12,
       "type": "timeseries",
-      "title": "Refused tool calls",
-      "description": "Tool calls a permission rule refused, e.g. an agent reading a .env file. A sudden rise is worth a look at the transcripts. The current bar appears once its interval has ended.",
+      "title": "Refused and flagged tool calls",
+      "description": "denied: a permission rule refused the call. flagged: the call went for an env file, the process environment or a credential, refused or not (an alert fires). The current bar appears once its interval has ended.",
       "gridPos": {
         "x": 0,
         "y": 39,
@@ -1148,11 +1148,11 @@
             "uid": "prometheus"
           },
           "refId": "A",
-          "expr": "sum by (ticketloop_project) (increase(traces_span_metrics_calls_total{ticketloop_span=\"denied\", ticketloop_project=~\"$project\", ticketloop_kind=~\"$kind\"}[$__interval] anchored))",
+          "expr": "sum by (ticketloop_project, ticketloop_span) (increase(traces_span_metrics_calls_total{ticketloop_span=~\"denied|flagged\", ticketloop_project=~\"$project\", ticketloop_kind=~\"$kind\"}[$__interval] anchored))",
           "instant": false,
           "range": true,
           "format": "time_series",
-          "legendFormat": "{{ticketloop_project}}"
+          "legendFormat": "{{ticketloop_project}} · {{ticketloop_span}}"
         }
       ],
       "fieldConfig": {
@@ -1190,7 +1190,7 @@
     {
       "id": 13,
       "type": "table",
-      "title": "Refused tool calls by role and tool",
+      "title": "Refused and flagged tool calls by role and tool",
       "description": "Which role tried which tool how often. What exactly it tried is in the job's transcript.",
       "gridPos": {
         "x": 12,
@@ -1209,7 +1209,7 @@
             "uid": "prometheus"
           },
           "refId": "A",
-          "expr": "round(sum by (ticketloop_project, ticketloop_role, ticketloop_tool) (increase(traces_span_metrics_calls_total{ticketloop_span=\"denied\", ticketloop_project=~\"$project\", ticketloop_kind=~\"$kind\"}[$__range] anchored))) > 0",
+          "expr": "round(sum by (ticketloop_project, ticketloop_role, ticketloop_tool, ticketloop_span) (increase(traces_span_metrics_calls_total{ticketloop_span=~\"denied|flagged\", ticketloop_project=~\"$project\", ticketloop_kind=~\"$kind\"}[$__range] anchored))) > 0",
           "instant": true,
           "range": false,
           "format": "table"
@@ -1233,7 +1233,7 @@
         "cellHeight": "sm",
         "sortBy": [
           {
-            "displayName": "Refused",
+            "displayName": "Calls",
             "desc": true
           }
         ]
@@ -1249,7 +1249,8 @@
               "ticketloop_project": "Project",
               "ticketloop_role": "Role",
               "ticketloop_tool": "Tool",
-              "Value": "Refused"
+              "ticketloop_span": "Kind",
+              "Value": "Calls"
             }
           }
         }

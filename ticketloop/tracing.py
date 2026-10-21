@@ -7,7 +7,8 @@ flow a span below its container run, a step of a nested flow below the step that
 
 An agent call is a span below the step that ran it, with what the call reported (agent.ended):
 model, tokens, cost as the CLI states it, turns, tool calls; each tool call a permission rule
-refused is a span below it, so the collector can count refusals. These values come from the run
+refused, and each that went for credentials (runner/telemetry.CREDENTIAL_HINT), is a span below
+it, so the collector can count them. These values come from the run
 container and are marked so (`ticketloop.reported_by = run`). The same call adds its tokens and
 stated cost to two counters (`ticketloop.agent.tokens` by type, `ticketloop.agent.cost_usd`) per
 project, job kind, role and model; the job sends them as deltas at its end.
@@ -67,6 +68,13 @@ class _Trace:
 
 # One job per process (cli._job).
 _current: _Trace | None = None
+
+
+def current_trace_id() -> str:
+    """The running job's trace id in hex, for its provenance entry; empty without a trace."""
+    if _current is None:
+        return ""
+    return f"{_current.root.get_span_context().trace_id:032x}"
 
 
 def last_agent_ids() -> tuple[str, str]:
@@ -199,31 +207,35 @@ def _agent(trace_: _Trace, attrs: dict[str, Any]) -> None:
             "ticketloop.turns": int(usage.get("turns") or 0),
             "ticketloop.tool_calls": sum(int(n) for n in (usage.get("tool_calls") or {}).values() if isinstance(n, int)),
             "ticketloop.denied": len(usage.get("denied") or []),
+            "ticketloop.flagged": len(usage.get("flagged") or []),
             "ticketloop.exit_code": int(usage.get("exit_code") or 0),
         },
     )
-    # What a refused call aimed at (a path, a command) is transcript content: redacted, and left out
-    # where the project sends no transcripts.
+    # A refused tool call, and one that went for credentials (refused or not), each a span below the
+    # agent call so the collector counts them. What it aimed at (a path, a command) is transcript
+    # content: redacted, and left out where the project sends no transcripts.
     show_targets = bool(attrs.get("transcripts", True))
-    known = transcripts.known_secrets() if show_targets and usage.get("denied") else []
-    for denial in usage.get("denied") or []:
-        if isinstance(denial, dict):
-            tool = str(denial.get("tool") or "?")
-            target = {"ticketloop.denied_target": transcripts.redact(str(denial.get("target") or ""), known)[:200]} if show_targets else {}
-            refused = tracer.start_span(
-                f"denied {tool}",
+    known = transcripts.known_secrets() if show_targets and (usage.get("denied") or usage.get("flagged")) else []
+    for kind in ("denied", "flagged"):
+        for item in usage.get(kind) or []:
+            if not isinstance(item, dict):
+                continue
+            tool = str(item.get("tool") or "?")
+            target = {f"ticketloop.{kind}_target": transcripts.redact(str(item.get("target") or ""), known)[:200]} if show_targets else {}
+            marker = tracer.start_span(
+                f"{kind} {tool}",
                 context=trace.set_span_in_context(span),
                 start_time=end,
                 attributes={
                     **trace_.common,
-                    "ticketloop.span": "denied",
+                    "ticketloop.span": kind,
                     "ticketloop.reported_by": "run",
                     "ticketloop.role": role,
                     "ticketloop.tool": tool,
                     **target,
                 },
             )
-            refused.end(end_time=end)
+            marker.end(end_time=end)
     span.end(end_time=end)
     dimensions = {
         "ticketloop.project": trace_.common["ticketloop.project"],

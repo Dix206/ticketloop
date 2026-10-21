@@ -11,7 +11,7 @@ import uuid
 from pathlib import Path
 
 from ticketloop import config as config_module
-from ticketloop import deploy, flows, jobs, observe, pool, project, projects, sandbox, snapshot, timeline
+from ticketloop import deploy, flows, jobs, observe, pool, project, projects, provenance, sandbox, snapshot, tracing
 from ticketloop.github import GitHub
 from ticketloop.model import NEEDS_HUMAN, Action
 from ticketloop.shell import log
@@ -155,7 +155,12 @@ def _job(core: config_module.CoreConfig, name: str, kind: str, target: int, extr
     cfg = projects.load_one(core, name, fetch=False)
     run_id = f"{time.strftime('%Y%m%d-%H%M%S')}-{uuid.uuid4().hex[:6]}"
     ctx = flows.Context(
-        config=cfg, github=GitHub(cfg.repo, cfg.token), run_id=run_id, deadline=time.monotonic() + jobs.runtime_max_sec(kind, cfg)
+        config=cfg,
+        github=GitHub(cfg.repo, cfg.token),
+        run_id=run_id,
+        deadline=time.monotonic() + jobs.runtime_max_sec(kind, cfg),
+        kind=kind,
+        core=deploy.core_version(),
     )
     log(f"{name}: job {kind} #{target} run {run_id}")
     handlers = {
@@ -197,14 +202,16 @@ def _job(core: config_module.CoreConfig, name: str, kind: str, target: int, extr
             )
         raise
     finally:
-        item = timeline.entry(
+        item = provenance.entry(
             kind=kind,
+            run_id=run_id,
             started=started,
             ended=time.time(),
-            result=ctx.result if ctx.result and not crashed else timeline.default_result(ctx.runs, crashed),
-            runs=ctx.runs,
+            result=ctx.result if ctx.result and not crashed else provenance.default_result(ctx.runs, crashed),
+            agents=ctx.agents,
+            trace_id=tracing.current_trace_id(),
         )
-        timeline.record(ctx.github, kind=kind, target=target, item=item)
+        provenance.record(ctx.github, kind=kind, target=target, item=item, grafana_url=cfg.grafana_url)
         observe.emit(
             "job.ended", name, kind=kind, target=target, run_id=run_id, result=item["result"], crashed=crashed, seconds=item["sec"]
         )

@@ -40,7 +40,7 @@ Terms as ticketloop uses them in code, docs and pictures. One term per concept; 
 | **Container run** | One context in a run container: the flow of one kind (`implement`, the `sync` before it), primitive by primitive. | segment (only in code) |
 | **Strategy**    | A core-defined choice with fixed values that a project selects (`contract`, `merge.sub_pr`, …).             | plugin, override |
 | **Chain**       | A job running the next job's step in its own container when the lifecycle would start exactly that step.    |                  |
-| **Observer**    | A receiver of events from `decide` and the executor (log, timeline; later tracing).                         | hook (in docs)   |
+| **Observer**    | A receiver of events from `decide` and the executor (log, live state, traces, transcripts; ADR-0009).        | hook (in docs)   |
 
 ## Runtime
 
@@ -56,7 +56,7 @@ Terms as ticketloop uses them in code, docs and pictures. One term per concept; 
 | **Runner**          | The library of primitives inside the run image (runner/primitives.py).                                  | job runner |
 | **Trusted clone**   | The supervisor's clone of a project, mounted read-only as `/mirror`; pushes leave from it.              | mirror (only as the mount point) |
 | **Marker**          | The supervisor's state comment on an issue or PR (`<!-- ticketloop {…} -->`).                           |              |
-| **Timeline**        | The comment per ticket/epic that lists every job with start, wait, duration and result.                |              |
+| **Provenance block** | The section of a PR description that lists every job of its ticket or epic: run, agents and models, tokens, duration, result, trace. Replaced the timeline comment. | timeline (old) |
 | **Base image**      | `ticketloop-runner`, built from the core.                                                               |              |
 | **Project image**   | The project's `.ticketloop/Dockerfile` on top of the base image.                                        |              |
 

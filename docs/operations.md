@@ -65,7 +65,7 @@ systemctl --user daemon-reload
 | `TICKETLOOP_RUN_ENV_FILE` (/opt/ticketloop/run.env) | model credentials for the containers               |
 | `TICKETLOOP_RUN_OPENCODE_AUTH` (~/.local/share/opencode/auth.json) | opencode login copied into each run  |
 | `TICKETLOOP_PREWARM` (1)           | keep one container per project with work started ahead             |
-| `TICKETLOOP_HERDR_MIRROR` (1)      | open a read-only herdr workspace per job                            |
+| `TICKETLOOP_GRAFANA_URL` ()        | Grafana in the tailnet, e.g. `http://100.64.0.10:3000`; the PR provenance block links each job's trace there |
 | `TICKETLOOP_AUTO_DEPLOY` (1)       | follow `main` and the projects' integration branches                |
 | `TICKETLOOP_RATE_LIMIT_PAUSE_SEC` (2700) | pause of a model that hit its quota, for every project        |
 | `TICKETLOOP_IMAGE_BUILD_ARGS` ()   | build args of the base image, e.g. `OPENCODE_VERSION=1.2.3`         |
@@ -76,6 +76,11 @@ systemctl --user daemon-reload
 `CLAUDE_CODE_OAUTH_TOKEN=…` (from `claude setup-token`). Log in to opencode once
 (`opencode auth login`); its auth file is copied into each run. A GitHub variable in `run.env`
 makes `bootstrap` fail on purpose.
+
+Every run copies the trusted clone's untracked env files of each app (`projects/<name>/repo/<app
+dir>/.env*`, except `.env.example`) into its workspace. Every agent can read them, and a run has
+internet access: **test values only**. `bootstrap` fails on a value shaped like a real credential
+(ADR-0010).
 
 ## 3. Register a project
 
@@ -144,7 +149,7 @@ branch.
 | What would happen next       | `python -m ticketloop status` (slots, paused models, every project's tickets, PRs, epics) |
 | Pause / resume the loop      | `systemctl --user stop ticketloop.timer` / `start`; running jobs finish                 |
 | Pause one project            | `enabled: false` in its registry file                                                   |
-| Follow a job                 | Grafana "ticketloop · Now" (section 6), herdr workspace `<project> · <job>`, or `projects/<name>/logs/<key>.<run>.log` |
+| Follow a job                 | Grafana "ticketloop · Now" (section 6), or `projects/<name>/logs/<key>.<run>.log` |
 | Where a job is in its flow   | `[ticketloop] step implement › gate › fix: changed (42s)` lines in the job's log; every primitive's input and output under `projects/<name>/runs/<key>.<run>/steps/` |
 | Running jobs                 | `systemctl --user list-units 'ticketloop-job-*'`, `docker ps --filter label=ticketloop.job` |
 | A job's supervisor output    | `journalctl --user -u ticketloop-job-<project>-<kind>.<target>`                         |
@@ -211,6 +216,7 @@ cd /opt/ticketloop/core/server/monitoring
 cp .env.example .env && chmod 600 .env  # GRAFANA_BIND = `tailscale ip -4`, admin password, SMTP, ALERT_EMAIL
 docker compose up -d
 echo 'OTEL_EXPORTER_OTLP_ENDPOINT=http://127.0.0.1:4318' >> /opt/ticketloop/config.env   # jobs send traces
+echo "TICKETLOOP_GRAFANA_URL=http://$(tailscale ip -4):3000" >> /opt/ticketloop/config.env   # trace links in PRs
 ln -sf /opt/ticketloop/core/server/systemd/ticketloop-isolation.{service,timer} ~/.config/systemd/user/
 systemctl --user daemon-reload && systemctl --user enable --now ticketloop-isolation.timer
 systemctl --user start ticketloop-isolation.service   # first result now instead of tomorrow
@@ -234,7 +240,14 @@ kept. After a change on `main` the deploy updates the checkout; apply it with
 | Model paused for its quota          | a model hit its quota                          | nothing, unless it repeats: the plan's limits      |
 | Runs firewall inactive              | `ticketloop-runs-firewall.service` not active  | stop the timer, `sudo systemctl status ticketloop-runs-firewall` |
 | Isolation check failed / not run for two days | a probe failed / the timer did not run | `bash server/check-isolation.sh`, stop the loop until every line says ok |
+| Agent went for credentials          | a tool call went for an env file, the process environment or a credential (ADR-0010) | the job's transcript: History › Recent jobs › Job |
 | Disk above 80 %                     | root filesystem, for 10 minutes                | `docker system df`, `projects/*/runs` and `logs`   |
+
+**Provenance stays on GitHub.** Every commit a run brings back carries `Ticketloop-Run`,
+`Ticketloop-Job`, `Ticketloop-Agent` (role and model) and `Ticketloop-Core` trailers, written by the
+host on import. Each PR description has a provenance block with one row per job of its ticket or
+epic (run, agents and models, tokens, duration, result, a link to the trace); it outlives the 90
+days of the stack. It replaced the timeline comment; Grafana's "Now" replaced the herdr job mirror.
 
 **Retention:** metrics 13 months (Prometheus), logs and traces 90 days (Loki, Tempo). The data lives in the
 compose project's volumes; `docker compose down` keeps it, `down -v` deletes it.

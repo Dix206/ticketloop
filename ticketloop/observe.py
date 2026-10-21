@@ -1,11 +1,11 @@
 """Observers: what the tick decided and how jobs and their steps went, as events.
 
 `emit` hands every event to every registered observer. One writes the log: a line per job and
-container run in the supervisor log, a line per step in the job's own log (what the herdr mirror
-shows). Two feed the monitoring stack (ADR-0009): the job's live state as a text file
+container run in the supervisor log, a line per step in the job's own log (what Grafana's live
+log shows). Three feed the monitoring stack (ADR-0009): the job's live state as a text file
 (metrics.job_observer), the job as an OpenTelemetry trace (tracing.job_observer) and the agents'
-redacted transcripts (transcripts.job_observer). The timeline comment is fed from the container
-runs' records (flows.Context.runs).
+redacted transcripts (transcripts.job_observer). A job's provenance (provenance.py) is written
+by the job itself at its end.
 
 Events:
 

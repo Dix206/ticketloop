@@ -177,3 +177,20 @@ class Normalise(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class EnvFilesInTheTrustedClone(unittest.TestCase):
+    def test_a_credential_shaped_value_is_a_problem_test_values_and_examples_are_not(self):
+        from ticketloop.project import AppSpec, Models, ProjectSpec
+
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp)
+            app = repo / "apps" / "backend"
+            app.mkdir(parents=True)
+            (app / ".env.e2e").write_text("DATABASE_PASSWORD=postgres\nPORT=3000\n")
+            (app / ".env.example").write_text("STRIPE_KEY=sk-live-" + "x" * 30 + "\n")
+            (app / ".env.live").write_text("# local\nMAIL_TOKEN=ghp_" + "a" * 36 + "\n")
+            spec = ProjectSpec(apps=(AppSpec(name="backend", dir="apps/backend"),), models=Models("a", "b", "c", "d"))
+            problems = sandbox.env_files_with_credentials(dataclasses.replace(CONFIG, repo_dir=repo, spec=spec))
+        self.assertEqual(len(problems), 1)
+        self.assertIn("apps/backend/.env.live:2 (MAIL_TOKEN) looks like a real credential", problems[0])

@@ -1,7 +1,7 @@
 """Subprocess helpers and logging inside the run container.
 
 Everything the runner and its agents print goes to stdout. The supervisor streams that into
-the job log on the host, which is also what the herdr mirror shows live.
+the job log on the host, which is also what Grafana's live log shows.
 """
 
 from __future__ import annotations
@@ -58,18 +58,22 @@ def run_streamed(
     env: Mapping[str, str] | None = None,
     timeout: int | None = None,
     render: Callable[[str], str | None] | None = None,
+    unset: Sequence[str] = (),
 ) -> int:
     """Run `cmd`, echo its output live to stdout and keep a copy in `out_path`; exit code, 124 on timeout.
 
     With `render`, each line is echoed as `render` turns it (a JSON event into a readable line, or
-    nothing); the copy keeps the raw line.
+    nothing); the copy keeps the raw line. `unset` names environment variables `cmd` must not see.
     """
     out_path.parent.mkdir(parents=True, exist_ok=True)
     print(f"\n$ {' '.join(cmd)[:300]}", flush=True)
+    environment = {**os.environ, **(env or {})}
+    for name in unset:
+        environment.pop(name, None)
     process = subprocess.Popen(
         list(cmd),
         cwd=cwd,
-        env={**os.environ, **(env or {})},
+        env=environment,
         stdin=subprocess.DEVNULL,
         stdout=subprocess.PIPE,
         stderr=subprocess.STDOUT,

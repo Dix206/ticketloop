@@ -126,6 +126,28 @@ groups:
             datasourceUid: __expr__
             model: { refId: C, type: threshold, expression: A, conditions: [{ evaluator: { type: gt, params: [172800] } }] }
 
+      - uid: ticketloop-credential-access
+        title: Agent went for credentials
+        condition: C
+        for: 0m
+        noDataState: OK
+        execErrState: Error
+        annotations:
+          summary: "{{ $labels.ticketloop_project }}: the {{ $labels.ticketloop_role }} agent made {{ $values.A.Value }} tool call(s) with {{ $labels.ticketloop_tool }} that went for an env file, the process environment or a credential, refused or not. Read the job's transcript (History › Recent jobs › Job); the permission rules are a tripwire, not a boundary."
+        labels:
+          severity: warning
+        data:
+          - refId: A
+            datasourceUid: prometheus
+            relativeTimeRange: { from: 900, to: 0 }
+            model:
+              refId: A
+              instant: true
+              expr: 'sum by (ticketloop_project, ticketloop_role, ticketloop_tool) (increase(traces_span_metrics_calls_total{ticketloop_span="flagged"}[15m] anchored))'
+          - refId: C
+            datasourceUid: __expr__
+            model: { refId: C, type: threshold, expression: A, conditions: [{ evaluator: { type: gt, params: [0] } }] }
+
       - uid: ticketloop-disk-full
         title: Disk above 80 %
         condition: C

@@ -13,7 +13,7 @@ from __future__ import annotations
 
 import json
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
@@ -41,6 +41,9 @@ class Segment:
     project: str = ""
     # The project sends its agents' transcripts to the monitoring stack (project.yaml `monitoring`).
     transcripts: bool = True
+    # Each agent call of this run as it reported itself (runner/telemetry.Reader.usage): for the
+    # commits' trailers and the PR's provenance. Untrusted beyond its types.
+    agents: list[dict[str, Any]] = field(default_factory=list)
 
     def call(self, primitive: str, **payload: Any) -> dict[str, Any]:
         """Run one primitive; its output, or PrimitiveError."""
@@ -75,6 +78,7 @@ class Segment:
     def _agent_ended(self, raw: dict[str, Any]) -> None:
         """What the agent call used and did, for the observers (ADR-0009). Reported by the run: never trusted beyond its types."""
         name = Path(str(raw.get("transcript") or "")).name
+        self.agents.append(raw["usage"])
         observe.emit(
             "agent.ended",
             self.project,
@@ -86,7 +90,7 @@ class Segment:
         )
 
     def note(self, message: str) -> None:
-        """A line in the job's log (and so in the herdr mirror), next to the runner's own."""
+        """A line in the job's log (and so in Grafana's live log), next to the runner's own."""
         self.log_path.parent.mkdir(parents=True, exist_ok=True)
         with self.log_path.open("a", encoding="utf-8") as handle:
             handle.write(f"[{time.strftime('%Y-%m-%dT%H:%M:%S')}] [ticketloop] {message}\n")
