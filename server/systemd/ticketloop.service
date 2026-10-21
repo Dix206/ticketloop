@@ -1,6 +1,6 @@
 # One tick over every registered project. A systemd *user* unit of the loop's user; see
-# docs/operations.md. On the host the loop needs python (via uv), git, gh, docker and, for the
-# read-only job view, herdr: Node, pnpm and the agent CLIs live in the run images.
+# docs/operations.md. On the host the loop needs python (via uv), git, gh and docker: Node, pnpm
+# and the agent CLIs live in the run images.
 [Unit]
 Description=ticketloop supervisor tick
 

@@ -54,7 +54,7 @@ CONFIG = Config(
     run_opencode_auth=None,  # type: ignore[arg-type]
     git_name="shop-bot",
     git_email="bot@example.org",
-    herdr_mirror=False,
+    grafana_url="",
     project="shop",
     spec=REQ_SPEC,
 )

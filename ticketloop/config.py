@@ -48,8 +48,8 @@ class CoreConfig:
     # Model credentials for the containers; never a GitHub token (sandbox.env_file_problems).
     run_env_file: Path
     run_opencode_auth: Path
-    # Open a read-only herdr workspace per job that shows its live log (mirror.py).
-    herdr_mirror: bool
+    # Grafana's address in the tailnet (server/monitoring): the PR provenance block links each job's trace there.
+    grafana_url: str
     # Keep one run container per project with work started ahead of its next job.
     prewarm: bool
     # Follow main (the core) and the projects' integration branches: rebuild images, switch.
@@ -88,7 +88,7 @@ def load_core() -> CoreConfig:
         run_dns=tuple(_env("TICKETLOOP_RUN_DNS", "1.1.1.1 9.9.9.9").split()),
         run_env_file=Path(_env("TICKETLOOP_RUN_ENV_FILE", str(root / "run.env"))),
         run_opencode_auth=Path(_env("TICKETLOOP_RUN_OPENCODE_AUTH", str(Path.home() / ".local" / "share" / "opencode" / "auth.json"))),
-        herdr_mirror=_env_flag("TICKETLOOP_HERDR_MIRROR"),
+        grafana_url=_env("TICKETLOOP_GRAFANA_URL", ""),
         prewarm=_env_flag("TICKETLOOP_PREWARM"),
         auto_deploy=_env_flag("TICKETLOOP_AUTO_DEPLOY"),
         rate_limit_pause_sec=_env_int("TICKETLOOP_RATE_LIMIT_PAUSE_SEC", 45 * 60),
@@ -148,13 +148,13 @@ class Config:
     run_opencode_auth: Path
     git_name: str
     git_email: str
-    herdr_mirror: bool
+    grafana_url: str
     prewarm: bool = True
     auto_deploy: bool = True
     # Private repo the live verification's screenshots go to, shown inline on the PR (ADR-0008);
     # empty: they stay on the server only.
     evidence_repo: str = ""
-    # The project's name: in unit, container, label and herdr names.
+    # The project's name: in unit, container and label names.
     project: str = "default"
     # The project's bot token, handed to every `gh` and `git push` of this project.
     token: str = ""
@@ -218,7 +218,7 @@ def for_project(
         run_opencode_auth=core.run_opencode_auth,
         git_name=git_name,
         git_email=git_email,
-        herdr_mirror=core.herdr_mirror,
+        grafana_url=core.grafana_url,
         prewarm=core.prewarm,
         auto_deploy=core.auto_deploy,
         evidence_repo=evidence_repo,

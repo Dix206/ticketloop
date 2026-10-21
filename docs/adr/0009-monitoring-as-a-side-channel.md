@@ -69,9 +69,11 @@ the core names no project or host; no inbound port on the agent server outside t
   its quota, the runs firewall inactive or the daily isolation check failing, disk above 80 %.
 - **Retention:** traces and transcripts 90 days, metrics 13 months, raw run data on the server
   (`runs/`, `logs/`, agent output) 14 days. Screenshots stay in the evidence repo (ADR-0008).
-- **Provenance stays in GitHub.** Every agent commit carries trailers (`Ticketloop-Run`,
-  `Ticketloop-Role`, `Ticketloop-Model`, `Ticketloop-Core`); the PR description gets a provenance
-  block (runs, roles, models, gate result, trace link). This outlives the 90 days.
+- **Provenance stays in GitHub.** Every commit a run brings back carries trailers, written by the
+  host on import so no agent can leave them out: `Ticketloop-Run`, `Ticketloop-Job`, one
+  `Ticketloop-Agent: <role> <model>` per agent of the run, `Ticketloop-Core`. The PR description
+  gets a provenance block (per job: run, agents and models, tokens, duration, result, trace link).
+  This outlives the 90 days.
 - **What it replaces.** The herdr job mirror (`mirror.py`, `TICKETLOOP_HERDR_MIRROR`) goes once
   the "Now" dashboard runs; the timeline comment and the `timeline` marker entries go once
   "Job detail" and the provenance block run.

@@ -4,11 +4,16 @@
 read-only as /mirror. A job's commits come back as a git bundle (sandbox.export_bundle),
 are fetched into the trusted clone and pushed from there. Fetching a bundle executes
 nothing from it, and the supervisor never runs git in a directory a container can write.
+
+On the way in, every new commit gets provenance trailers (`Ticketloop-Run`, `-Job`, `-Agent`,
+`-Core`; ADR-0009): written here on the host, so no agent in the container can leave them out.
+Trees, authors, dates and merge parents stay as they were; only the message and so the sha change.
 """
 
 from __future__ import annotations
 
 import re
+from collections.abc import Sequence
 
 from ticketloop import sandbox
 from ticketloop.config import Config
@@ -18,6 +23,9 @@ from ticketloop.shell import CommandError, run
 
 STAGING_PREFIX = "supervisor-staging/"
 _SHA = re.compile(r"[0-9a-f]{40}")
+# A trailer value comes partly from the run (an agent's model): nothing but these characters.
+_TRAILER_VALUE = re.compile(r"[^A-Za-z0-9 ._:/@+\-]")
+TRAILER_RUN = "Ticketloop-Run"
 
 
 def git(*args: str, config: Config, check: bool = True) -> str:
@@ -38,22 +46,58 @@ def rev(config: Config, ref: str) -> str:
     return git("rev-parse", ref, config=config)
 
 
-def import_head(config: Config, box: sandbox.Box) -> str:
-    """Bring the container's /work HEAD into the trusted clone; return its sha."""
+def import_head(config: Config, box: sandbox.Box, trailers: Sequence[tuple[str, str]] = ()) -> str:
+    """Bring the container's /work HEAD into the trusted clone, with `trailers` on every new commit; return its sha."""
     sha = sandbox.head(box)
     # Container output is untrusted and ends up in supervisor commands.
     if not _SHA.fullmatch(sha):
         raise CommandError(["git", "rev-parse", "HEAD"], 1, f"unexpected HEAD {sha[:200]!r}")
-    if run(["git", "-C", str(config.repo_dir), "cat-file", "-e", f"{sha}^{{commit}}"], check=False).returncode == 0:
-        return sha
-    bundle = config.state_dir / "bundles" / f"{box.name}.bundle"
-    try:
-        sandbox.export_bundle(box, bundle)
-        git("fetch", "--quiet", str(bundle), "HEAD", config=config)
-    finally:
-        bundle.unlink(missing_ok=True)
-    git("cat-file", "-e", f"{sha}^{{commit}}", config=config)
-    return sha
+    if run(["git", "-C", str(config.repo_dir), "cat-file", "-e", f"{sha}^{{commit}}"], check=False).returncode != 0:
+        bundle = config.state_dir / "bundles" / f"{box.name}.bundle"
+        try:
+            sandbox.export_bundle(box, bundle)
+            git("fetch", "--quiet", str(bundle), "HEAD", config=config)
+        finally:
+            bundle.unlink(missing_ok=True)
+        git("cat-file", "-e", f"{sha}^{{commit}}", config=config)
+    return add_trailers(config, sha, trailers) if trailers else sha
+
+
+def trailer_value(value: str) -> str:
+    return _TRAILER_VALUE.sub("", value)[:120].strip() or "?"
+
+
+def add_trailers(config: Config, head: str, trailers: Sequence[tuple[str, str]]) -> str:
+    """Rewrite the commits of `head` that origin does not have, oldest first, each with `trailers`.
+
+    A commit that already names a run (`Ticketloop-Run`) keeps its message; it is rewritten only
+    when a parent was. Returns the new head.
+    """
+    commits = git("rev-list", "--reverse", "--topo-order", head, "--not", "--remotes=origin", config=config).split()
+    lines = [f"{key}: {trailer_value(value)}" for key, value in trailers]
+    rewritten: dict[str, str] = {}
+    for commit in commits:
+        fields = git("log", "-1", "--format=%T%x00%P%x00%an%x00%ae%x00%aI%x00%cn%x00%ce%x00%cI", commit, config=config).split("\x00")
+        tree, parents = fields[0], fields[1].split()
+        message = run(["git", "-C", str(config.repo_dir), "log", "-1", "--format=%B", commit]).stdout
+        new_parents = [rewritten.get(parent, parent) for parent in parents]
+        if f"\n{TRAILER_RUN}:" not in f"\n{message}" or new_parents != parents:
+            if f"\n{TRAILER_RUN}:" not in f"\n{message}":
+                args = [arg for line in lines for arg in ("--trailer", line)]
+                message = run(["git", "-C", str(config.repo_dir), "interpret-trailers", *args], input_text=message).stdout
+            env = {
+                "GIT_AUTHOR_NAME": fields[2],
+                "GIT_AUTHOR_EMAIL": fields[3],
+                "GIT_AUTHOR_DATE": fields[4],
+                "GIT_COMMITTER_NAME": fields[5],
+                "GIT_COMMITTER_EMAIL": fields[6],
+                "GIT_COMMITTER_DATE": fields[7],
+            }
+            parent_args = [arg for parent in new_parents for arg in ("-p", parent)]
+            rewritten[commit] = run(
+                ["git", "-C", str(config.repo_dir), "commit-tree", tree, *parent_args], env=env, input_text=message
+            ).stdout.strip()
+    return rewritten.get(head, head)
 
 
 def push(config: Config, sha: str, branch: str, *, force: bool = False) -> None:
