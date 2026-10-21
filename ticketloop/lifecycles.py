@@ -95,7 +95,7 @@ TICKET = lifecycle(
         state(
             "pullable",
             Guard("agent:ready, valid, no open blocker, no open PR, not paused", _pullable),
-            always(Then("implement", leads_to=("sub-pr:unreviewed", "standalone-pr:unreviewed", "waiting"))),
+            always(Then("implement", leads_to=(("Sub-PR", "sub-pr:unreviewed"), ("Standalone", "standalone-pr:unreviewed"), ("stays", "waiting")))),
         ),
         state("waiting", Guard("otherwise", lambda t, env: True), always(WAIT), note="blocked, needs-human, a blocker or a pause"),
     ],
@@ -113,6 +113,7 @@ MERGED_ISSUE = lifecycle(
     [state("merged", Guard("its PR merged, the issue still open", lambda n, env: True), always(Then("close-merged")))],
     target=lambda number: number,
     entry=("merged",),
+    entered_by="a human merged its PR, the issue is still open",
 )
 
 
@@ -129,7 +130,7 @@ def _conflicted() -> Any:
         Guard("mergeable state dirty", lambda pr, env: pr.mergeable_state == "dirty"),
         on(
             Guard("resolver attempts left", lambda pr, env: _marker(pr, "resolver_attempts") < env.config.resolver_attempts),
-            Then("resolve", leads_to=("unreviewed",)),
+            Then("resolve", leads_to=(("fixed", "unreviewed"), ("still dirty", "conflicted"))),
             limit="resolver_attempts",
         ),
         on(
@@ -159,12 +160,12 @@ SUB_PR = lifecycle(
         state(
             "unreviewed",
             Guard("no agent-review on the head", lambda pr, env: pr.review_state in (None, "pending")),
-            always(Then("review", leads_to=("review-red", "review-green"))),
+            always(Then("review", leads_to=(("red", "review-red"), ("green", "review-green")))),
         ),
         state(
             "review-red",
             Guard("agent-review red", lambda pr, env: pr.review_state in ("failure", "error")),
-            on(Guard("review rounds left", _review_rounds_left), Then("review-fix", leads_to=("unreviewed",)), limit="review_rounds"),
+            on(Guard("review rounds left", _review_rounds_left), Then("review-fix", leads_to=(("fixed", "unreviewed"), ("not fixed", "review-red"))), limit="review_rounds"),
             always(Then("needs-human", detail=_review_exhausted)),
         ),
         state(
@@ -218,7 +219,7 @@ def _live_states(verify: str, *, head: Any) -> list[Any]:
         state(
             "unverified",
             Guard("otherwise", lambda i, env: True),
-            always(Then(verify, leads_to=("verified-green", "verified-red", "live-unverifiable"))),
+            always(Then(verify, leads_to=(("green", "verified-green"), ("red", "verified-red"), ("no verdict", "live-unverifiable")))),
         ),
     ]
 
@@ -235,13 +236,13 @@ STANDALONE_PR = lifecycle(
                 "not judged yet, no agent-review on the head",
                 lambda pr, env: pr.marker.get("review") != "pass" and pr.review_state != "success" and pr.review_state in (None, "pending"),
             ),
-            always(Then("review", leads_to=("review-red", "unfinished"))),
+            always(Then("review", leads_to=(("red", "review-red"), ("passed", "unfinished")))),
             note="the verdict belongs to the ticket (marker `review: pass`), not to a head",
         ),
         state(
             "review-red",
             Guard("not judged green", lambda pr, env: pr.marker.get("review") != "pass" and pr.review_state != "success"),
-            on(Guard("review rounds left", _review_rounds_left), Then("review-fix", leads_to=("unreviewed",)), limit="review_rounds"),
+            on(Guard("review rounds left", _review_rounds_left), Then("review-fix", leads_to=(("fixed", "unreviewed"), ("not fixed", "review-red"))), limit="review_rounds"),
             always(Then("needs-human", detail=_review_exhausted)),
         ),
         state(
@@ -255,7 +256,7 @@ STANDALONE_PR = lifecycle(
                 Then("needs-human", detail="branch-review finished twice without a result"),
                 limit=ATTEMPTS,
             ),
-            always(Then("pr-finish", leads_to=("ci-pending",))),
+            always(Then("pr-finish", leads_to=(("pushed", "ci-pending"),))),
         ),
         state(
             "behind",
@@ -272,7 +273,7 @@ STANDALONE_PR = lifecycle(
                 Then("needs-human", detail=lambda pr, env: f"PR still red after {env.config.pr_fix_rounds} fix rounds"),
                 limit="pr_fix_rounds",
             ),
-            always(Then("pr-fix", extra=lambda pr, env: {"red": _red(pr.checks)}, leads_to=("ci-pending",))),
+            always(Then("pr-fix", extra=lambda pr, env: {"red": _red(pr.checks)}, leads_to=(("pushed", "ci-pending"),))),
             entered_by=CI_RED,
         ),
         state(
@@ -335,7 +336,7 @@ EPIC = lifecycle(
                 Then("needs-human", detail="epic end finished twice without a PR"),
                 limit=ATTEMPTS,
             ),
-            always(Then("epic-finish", leads_to=("ci-pending",))),
+            always(Then("epic-finish", leads_to=(("pushed", "ci-pending"),))),
             note="the journey ticket, if any, is the last sub-issue",
             entered_by="the last sub-issue closes",
         ),
@@ -343,7 +344,7 @@ EPIC = lifecycle(
         state(
             "behind",
             Guard("epic PR behind the integration branch", lambda e, env: _epic_pr(e).behind_base),
-            always(Then("epic-sync", leads_to=("ci-pending",))),
+            always(Then("epic-sync", leads_to=(("ok", "ci-pending"),))),
             entered_by=MOVED_ON,
         ),
         state("ci-pending", Guard("CI not done", lambda e, env: _pending(e.checks)), always(WAIT)),
@@ -356,7 +357,7 @@ EPIC = lifecycle(
                 limit="pr_fix_rounds",
             ),
             # No progress and failures the integration branch has too are judged by the fix job itself.
-            always(Then("epic-fix", extra=lambda e, env: {"red": _red(e.checks)}, leads_to=("ci-pending",))),
+            always(Then("epic-fix", extra=lambda e, env: {"red": _red(e.checks)}, leads_to=(("pushed", "ci-pending"),))),
             entered_by=CI_RED,
         ),
         state(
@@ -410,6 +411,7 @@ FLOWS_PR = lifecycle(
     target=lambda pr: pr.number,
     entry=("unmarked",),
     note="the supervisor proposes the project's picture on a branch of its own; a human merges it",
+    entered_by="the supervisor proposes only the generated file on its own branch",
 )
 
 

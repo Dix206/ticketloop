@@ -25,7 +25,7 @@ from __future__ import annotations
 from collections.abc import Iterable, Mapping
 
 from ticketloop.flow import AGENT, BOX, HOST, Flow, is_end
-from ticketloop.lifecycle import STRATEGIES, Lifecycle
+from ticketloop.lifecycle import STRATEGIES, Lifecycle, lead_ref
 from ticketloop.model import ACTION_KINDS, JOB_KINDS
 
 
@@ -42,7 +42,8 @@ def edges(lifecycle: Lifecycle) -> dict[str, set[str]]:
     graph: dict[str, set[str]] = {state.name: set() for state in lifecycle.states}
     for state in lifecycle.states:
         for transition in state.transitions:
-            for ref in transition.then.leads_to:
+            for lead in transition.then.leads_to:
+                ref = lead_ref(lead)
                 if ":" not in ref and ref in graph:  # unknown names are reported by `problems`
                     graph[state.name].add(ref)
     return graph
@@ -121,7 +122,8 @@ def problems(lifecycles: Iterable[Lifecycle]) -> list[str]:
                     found.append(f"{where}: unknown job or action {kind!r}")
                 if transition.strategy is not None and transition.strategy[0] not in STRATEGIES:
                     found.append(f"{where}: unknown strategy {transition.strategy[0]!r}")
-                for ref in transition.then.leads_to:
+                for lead in transition.then.leads_to:
+                    ref = lead_ref(lead)
                     target = _resolve(ref, lc, by_name)
                     if target is None:
                         found.append(f"{where}: leads to unknown state {ref!r}")

@@ -18,35 +18,74 @@ AUTO_MERGE = dataclasses.replace(CONFIG, spec=dataclasses.replace(CONFIG.spec, s
 
 
 class DiagramTest(unittest.TestCase):
-    def test_every_lifecycle_is_one_mermaid_flowchart(self) -> None:
+    def test_every_lifecycle_is_one_mermaid_state_diagram(self) -> None:
         for lc in LIFECYCLES:
             text = graph.diagram(lc)
-            self.assertTrue(text.startswith("```mermaid\nflowchart TD\n"), lc.name)
+            self.assertIn("```mermaid\n" + graph.INIT, text, lc.name)
+            self.assertIn("stateDiagram-v2", text, lc.name)
+            self.assertIn("classDef state fill:#fafafa", text, lc.name)
+            self.assertNotIn("flowchart", text, lc.name)
             self.assertTrue(text.endswith("\n```"), lc.name)
 
     def test_shapes_follow_the_kind(self) -> None:
         text = graph.diagram(SUB_PR)
-        self.assertIn('[["review"]]', text)  # a job
-        self.assertIn('[/"discard"/]', text)  # an action
-        self.assertIn('{{"needs-human"}}', text)
+        self.assertIn('state "resolve" as resolve', text)  # a job
+        self.assertIn("resolve : Job", text)
+        self.assertIn('state "discard" as discard', text)  # an action
+        self.assertIn("discard : Abschluss", text)
+        self.assertIn("needsHuman : Abschluss", text)
+        self.assertIn("class resolve", text)
+
+    def test_the_start_is_a_chain_of_questions(self) -> None:
+        text = graph.diagram(SUB_PR)
+        self.assertIn("[*] --> qParked", text)
+        self.assertIn("qParked --> parked : ja", text)
+        self.assertIn("qParked --> qConflicted : nein", text)
 
     def test_the_core_picture_names_limits_and_strategies(self) -> None:
         text = graph.diagram(SUB_PR)
-        self.assertIn("limit: review_rounds", text)
-        self.assertIn("[merge.sub_pr = supervisor]", text)
+        self.assertIn("review rounds left, limit: review_rounds", text)
+        self.assertIn("mergeable, [merge.sub_pr = supervisor]", text)
 
     def test_a_project_picture_keeps_only_its_strategy_with_its_values(self) -> None:
         supervisor = graph.diagram(SUB_PR, SUPERVISOR)
         self.assertIn("merge-sub-pr", supervisor)
-        self.assertIn(f"max {SUPERVISOR.review_rounds}", supervisor)
-        self.assertNotIn("merge.sub_pr =", supervisor)
+        self.assertIn(f"review rounds left, max {SUPERVISOR.review_rounds}", supervisor)
+        self.assertNotIn("mergeable, [merge.sub_pr", supervisor)
         self.assertNotIn("merge-sub-pr", graph.diagram(SUB_PR, AUTO_MERGE))
 
-    def test_outside_events_are_drawn(self) -> None:
-        self.assertIn("outside the loop", graph.diagram(STANDALONE_PR))
+    def test_the_rest_state_other_is_not_drawn(self) -> None:
+        text = graph.diagram(SUB_PR)
+        self.assertNotIn('state "other"', text)
+
+    def test_outside_events_sit_in_the_state_line(self) -> None:
+        text = graph.diagram(STANDALONE_PR)
+        self.assertIn("von außen", text)
+        self.assertNotIn("outside the loop", text)
+
+    def test_a_jobs_outcome_edges_carry_the_words_from_the_declaration(self) -> None:
+        text = graph.diagram(SUB_PR)
+        self.assertIn("resolve --> unreviewed : fixed", text)
+        self.assertIn("resolve --> conflicted : still dirty", text)
+        self.assertIn("review --> reviewRed : red", text)
 
     def test_labels_cannot_break_the_mermaid_syntax(self) -> None:
         self.assertEqual(graph._text('a "b" <c> | d'), "a #quot;b#quot; #lt;c#gt; #124; d")
+
+
+class OverviewTest(unittest.TestCase):
+    def test_lifecycles_are_nodes_with_the_switches_as_edges(self) -> None:
+        text = graph.overview(LIFECYCLES)
+        self.assertIn("stateDiagram-v2", text)
+        self.assertIn('state "Ticket" as ticket', text)
+        self.assertIn("ticket --> subPr : implement, unreviewed", text)
+        self.assertIn("subPr --> epic : merge-sub-pr, in-progress", text)
+        self.assertIn("class ticket ticket", text)
+
+    def test_lifecycles_without_incoming_edges_say_von_außen(self) -> None:
+        text = graph.overview(LIFECYCLES)
+        self.assertIn("mergedIssue : von außen", text)
+        self.assertIn("flowsPr : von außen", text)
 
 
 class TableTest(unittest.TestCase):
@@ -63,26 +102,28 @@ class TableTest(unittest.TestCase):
 
 
 class FlowPictureTest(unittest.TestCase):
-    def test_a_flow_is_one_mermaid_flowchart_with_its_ends(self) -> None:
+    def test_a_flow_is_one_mermaid_state_diagram_with_its_ends(self) -> None:
         text = graph.flow_diagram(GATE)
-        self.assertTrue(text.startswith("```mermaid\nflowchart TD\n"))
+        self.assertIn("```mermaid\n" + graph.INIT, text)
+        self.assertIn("stateDiagram-v2", text)
         for outcome in GATE.ends():
-            self.assertIn(f'(["{outcome}"])', text)
+            self.assertIn(f'state "{outcome}" as', text)
 
     def test_shapes_follow_what_a_step_does(self) -> None:
-        self.assertIn('gate_fix{{"<b>fix</b>', graph.flow_diagram(GATE))  # an agent
-        self.assertIn('gate_round("<b>round</b>', graph.flow_diagram(GATE))  # the supervisor's own
-        self.assertIn('implement_gate[["<b>gate</b>', graph.flow_diagram(IMPLEMENT))  # a flow as a step
+        self.assertIn("fix : Agent", graph.flow_diagram(GATE))  # an agent
+        self.assertIn("round : rounds left, progress made?", graph.flow_diagram(GATE))  # the supervisor's own
+        self.assertIn("gate : Job", graph.flow_diagram(IMPLEMENT))  # a flow as a step
 
     def test_limits_by_name_in_the_core_by_value_in_a_project(self) -> None:
-        self.assertIn("limit: gate_rounds", graph.flow_diagram(GATE))
-        self.assertIn(f"max {CONFIG.gate_rounds}", graph.flow_diagram(GATE, CONFIG))
+        self.assertIn("fix, limit: gate_rounds", graph.flow_diagram(GATE))
+        self.assertIn(f"fix, max {CONFIG.gate_rounds}", graph.flow_diagram(GATE, CONFIG))
 
     def test_lifecycle_tables_link_jobs_to_their_flow(self) -> None:
-        self.assertIn("[`review`](#flow-review)", graph.table(SUB_PR))
+        self.assertIn("[`review`](#review)", graph.table(SUB_PR))
         text = graph.render()
-        self.assertIn('<a id="flow-review"></a>', text)
-        self.assertIn("| `epic-finish` | [branch-review](#flow-branch-review) |", text)
+        self.assertNotIn("<a id=", text)
+        self.assertIn("### review", text)
+        self.assertIn("| `epic-finish`, `pr-finish` | [branch-review](#branch-review) |", text)
 
     def test_a_project_picture_names_no_core_source_lines(self) -> None:
         self.assertNotIn("jobflows.py:", graph.render(SUPERVISOR))
@@ -96,6 +137,8 @@ class RenderTest(unittest.TestCase):
         self.assertIn("# Agent loop flows: shop", text)
         self.assertIn("(0123456789ab)", text)
         self.assertIn("merged by: `supervisor`", text)
+        self.assertIn("## Legend", text)
+        self.assertIn("## Overview", text)
         for lc in LIFECYCLES:
             self.assertIn(f"## {lc.title}", text)
 

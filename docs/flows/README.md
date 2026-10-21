@@ -2,57 +2,152 @@
 
 # Lifecycles
 
-Every lifecycle with every strategy variant (`[strategy = value]` on an arrow).
+Every lifecycle with every strategy variant (`[strategy = value]` on a question).
 
-Rounded box: a state (its condition below the name). Double-sided box: a job (an agent in a run container, one slot). Parallelogram: an action the tick takes itself. Hexagon: handed to a human. Solid arrow: what the state starts, under which guard and limit. Dotted arrow: where a job's outcome usually leads, or what outside the loop moves an item. The first state whose condition holds is the item's state; within it, the first guard that holds wins.
+## Legend
+
+The same nodes in every lifecycle picture; the line under the name is the kind. `von außen` sits in a state's line and is no arrow: something outside the loop makes the condition true. The black dot is each start of the supervisor; a yellow question's `ja` is the state, its `nein` the next question. A turquoise job is a drawing the loop starts: clicking it jumps to that drawing.
+
+```mermaid
+%%{init: {"theme": "base", "securityLevel": "loose", "themeVariables": {"lineColor": "#3f3f46"}}}%%
+stateDiagram-v2
+  direction LR
+  classDef state fill:#fafafa,stroke:#52525b,color:#18181b
+  classDef ask fill:#fef9c3,stroke:#a16207,color:#713f12
+  classDef job fill:#ccfbf1,stroke:#0f766e,color:#134e4a,stroke-width:2px
+  classDef agent fill:#dbeafe,stroke:#1d4ed8,color:#1e3a8a,stroke-width:2px
+  classDef abschluss fill:#ffedd5,stroke:#9a3412,color:#7c2d12,stroke-width:3px
+  classDef waits fill:#fafafa,stroke:#52525b,color:#18181b,stroke-dasharray: 5 3
+  classDef foreign fill:#f3e8ff,stroke:#7e22ce,color:#581c87
+  classDef ticket fill:#042f2e,color:#f0fdfa,stroke:#042f2e,stroke-width:3px
+  classDef ended stroke-width: 3px,fill:#fafafa,stroke:#18181b,color:#18181b
+  state "Merge dirty?" as askNode
+  askNode : Abfrage
+  state "conflicted" as stateNode
+  stateNode : Zustand. von außen
+  state "resolve" as jobNode
+  jobNode : Job
+  state "reviewer" as agentNode
+  agentNode : Agent
+  state "discard" as abschlussNode
+  abschlussNode : Abschluss
+  state "Ticket" as ticketNode
+  ticketNode : Ticket
+  state "Epic" as foreignNode
+  foreignNode : andere Lifecycle
+  state "parked" as waitsNode
+  waitsNode : wartet
+  state "ok" as endedNode
+  endedNode : Job-Ende
+  click jobNode "#resolve" "resolve"
+  class stateNode state
+  class askNode ask
+  class jobNode job
+  class agentNode agent
+  class abschlussNode abschluss
+  class waitsNode waits
+  class foreignNode foreign
+  class ticketNode ticket
+  class endedNode ended
+```
 
 ## Overview
 
 ```mermaid
-flowchart LR
-    lc_ticket["Ticket"]
-    lc_sub_pr["Sub-PR (task branch into its epic)"]
-    lc_standalone_pr["Standalone PR (a ticket straight into the integration branch)"]
-    lc_epic["Epic"]
-    lc_merged_issue["Issue whose PR was merged"]
-    lc_flows_pr["Flows-PR (the generated .ticketloop/FLOWS.md)"]
-    lc_standalone_pr -->|"discard"| lc_ticket
-    lc_sub_pr -->|"merge-sub-pr"| lc_epic
-    lc_sub_pr -->|"discard"| lc_ticket
-    lc_ticket -->|"implement"| lc_standalone_pr
-    lc_ticket -->|"implement"| lc_sub_pr
+%%{init: {"theme": "base", "securityLevel": "loose", "themeVariables": {"lineColor": "#3f3f46"}}}%%
+stateDiagram-v2
+  direction LR
+  classDef state fill:#fafafa,stroke:#52525b,color:#18181b
+  classDef ask fill:#fef9c3,stroke:#a16207,color:#713f12
+  classDef job fill:#ccfbf1,stroke:#0f766e,color:#134e4a,stroke-width:2px
+  classDef agent fill:#dbeafe,stroke:#1d4ed8,color:#1e3a8a,stroke-width:2px
+  classDef abschluss fill:#ffedd5,stroke:#9a3412,color:#7c2d12,stroke-width:3px
+  classDef waits fill:#fafafa,stroke:#52525b,color:#18181b,stroke-dasharray: 5 3
+  classDef foreign fill:#f3e8ff,stroke:#7e22ce,color:#581c87
+  classDef ticket fill:#042f2e,color:#f0fdfa,stroke:#042f2e,stroke-width:3px
+  classDef ended stroke-width: 3px,fill:#fafafa,stroke:#18181b,color:#18181b
+  state "Ticket" as ticket
+  state "Sub-PR (task branch into its epic)" as subPr
+  state "Standalone PR (a ticket straight into the integration branch)" as standalonePr
+  state "Epic" as epic
+  state "Issue whose PR was merged" as mergedIssue
+  mergedIssue : von außen, a human merged its PR, the issue is still open
+  state "Flows-PR (the generated .ticketloop/FLOWS.md)" as flowsPr
+  flowsPr : von außen, the supervisor proposes only the generated file on its own branch
+  ticket --> subPr : implement, unreviewed
+  ticket --> standalonePr : implement, unreviewed
+  subPr --> ticket : discard, pullable
+  subPr --> epic : merge-sub-pr, in-progress
+  standalonePr --> ticket : discard, pullable
+  class ticket ticket
 ```
 
 ## Ticket
 
 ```mermaid
-flowchart TD
-    ticket_outside(("outside the loop"))
-    ticket_s_crashed("<b>crashed</b><br/><small>agent:running, no live job</small>")
-    ticket_outside -.->|"the run's process died (crash, OOM, reboot)"| ticket_s_crashed
-    ticket_s_contract_invalid("<b>contract-invalid</b><br/><small>agent:ready, contract violated</small>")
-    ticket_s_pullable("<b>pullable</b><br/><small>agent:ready, valid, no open blocker, no open PR, not paused</small>")
-    ticket_s_waiting("<b>waiting</b><br/><small>otherwise</small><br/><small><i>waits</i></small>")
-    ticket_a_crashed_0[/"recover-crashed"/]
-    ticket_s_crashed --> ticket_a_crashed_0
-    ticket_a_crashed_0 -.-> ticket_s_pullable
-    ticket_a_contract_invalid_0[/"reject-contract"/]
-    ticket_s_contract_invalid --> ticket_a_contract_invalid_0
-    ticket_a_contract_invalid_0 -.-> ticket_s_waiting
-    ticket_a_pullable_0[["implement"]]
-    ticket_s_pullable --> ticket_a_pullable_0
-    ticket_x_sub_pr_unreviewed>"Sub-PR (task branch into its epic): unreviewed"]
-    ticket_a_pullable_0 -.-> ticket_x_sub_pr_unreviewed
-    ticket_x_standalone_pr_unreviewed>"Standalone PR (a ticket straight into the integration branch): unreviewed"]
-    ticket_a_pullable_0 -.-> ticket_x_standalone_pr_unreviewed
-    ticket_a_pullable_0 -.-> ticket_s_waiting
+%%{init: {"theme": "base", "securityLevel": "loose", "themeVariables": {"lineColor": "#3f3f46"}}}%%
+stateDiagram-v2
+  direction TB
+  classDef state fill:#fafafa,stroke:#52525b,color:#18181b
+  classDef ask fill:#fef9c3,stroke:#a16207,color:#713f12
+  classDef job fill:#ccfbf1,stroke:#0f766e,color:#134e4a,stroke-width:2px
+  classDef agent fill:#dbeafe,stroke:#1d4ed8,color:#1e3a8a,stroke-width:2px
+  classDef abschluss fill:#ffedd5,stroke:#9a3412,color:#7c2d12,stroke-width:3px
+  classDef waits fill:#fafafa,stroke:#52525b,color:#18181b,stroke-dasharray: 5 3
+  classDef foreign fill:#f3e8ff,stroke:#7e22ce,color:#581c87
+  classDef ticket fill:#042f2e,color:#f0fdfa,stroke:#042f2e,stroke-width:3px
+  classDef ended stroke-width: 3px,fill:#fafafa,stroke:#18181b,color:#18181b
+  state "crashed" as crashed
+  crashed : Zustand. agent:running, no live job. its branch is discarded. von außen, the run's process died (crash, OOM, reboot)
+  state "contract-invalid" as contractInvalid
+  contractInvalid : Zustand. agent:ready, contract violated
+  state "pullable" as pullable
+  pullable : Zustand. agent:ready, valid, no open blocker, no open PR, not paused
+  state "waiting" as waiting
+  waiting : wartet. otherwise. blocked, needs-human, a blocker or a pause
+  state "agent:running, no live job" as qCrashed
+  qCrashed : Abfrage
+  state "agent:ready, contract violated" as qContractInvalid
+  qContractInvalid : Abfrage
+  state "agent:ready, valid, no open blocker, no open PR, not paused" as qPullable
+  qPullable : Abfrage
+  state "recover-crashed" as recoverCrashed
+  recoverCrashed : Abschluss
+  state "reject-contract" as rejectContract
+  rejectContract : Abschluss
+  state "implement" as implement
+  implement : Job
+  state "Sub-PR (task branch into its epic)" as subPr
+  subPr : andere Lifecycle, unreviewed
+  state "Standalone PR (a ticket straight into the integration branch)" as standalonePr
+  standalonePr : andere Lifecycle, unreviewed
+  [*] --> qCrashed
+  qCrashed --> crashed : ja
+  qCrashed --> qContractInvalid : nein
+  qContractInvalid --> contractInvalid : ja
+  qContractInvalid --> qPullable : nein
+  qPullable --> pullable : ja
+  qPullable --> waiting : nein
+  crashed --> recoverCrashed
+  contractInvalid --> rejectContract
+  pullable --> implement
+  implement --> subPr : Sub-PR
+  implement --> standalonePr : Standalone
+  implement --> waiting : stays
+  click implement "#job-implement" "Job implement"
+  class crashed,contractInvalid,pullable state
+  class qCrashed,qContractInvalid,qPullable ask
+  class implement job
+  class recoverCrashed,rejectContract abschluss
+  class waiting waits
+  class subPr,standalonePr foreign
 ```
 
 | State | When | Guard | Then | Limit | Strategy | Source |
 |---|---|---|---|---|---|---|
 | **crashed** | agent:running, no live job |  | `recover-crashed` → `pullable` |  |  | [ticketloop/lifecycles.py:86](../../ticketloop/lifecycles.py#L86) |
 | **contract-invalid** | agent:ready, contract violated |  | `reject-contract` → `waiting` |  |  | [ticketloop/lifecycles.py:93](../../ticketloop/lifecycles.py#L93) |
-| **pullable** | agent:ready, valid, no open blocker, no open PR, not paused |  | [`implement`](#flow-implement) → `sub-pr:unreviewed`, `standalone-pr:unreviewed`, `waiting` |  |  | [ticketloop/lifecycles.py:98](../../ticketloop/lifecycles.py#L98) |
+| **pullable** | agent:ready, valid, no open blocker, no open PR, not paused |  | [`implement`](#job-implement) → `Sub-PR → sub-pr:unreviewed`, `Standalone → standalone-pr:unreviewed`, `stays → waiting` |  |  | [ticketloop/lifecycles.py:98](../../ticketloop/lifecycles.py#L98) |
 | **waiting** | otherwise |  | `wait` |  |  | [ticketloop/lifecycles.py:100](../../ticketloop/lifecycles.py#L100) |
 
 - **crashed**: its branch is discarded
@@ -61,53 +156,104 @@ flowchart TD
 ## Sub-PR (task branch into its epic)
 
 ```mermaid
-flowchart TD
-    sub_pr_outside(("outside the loop"))
-    sub_pr_s_parked("<b>parked</b><br/><small>needs-human, or a job runs on it</small><br/><small><i>waits</i></small>")
-    sub_pr_outside -.->|"a human (or a spent limit) sets needs-human, or a job starts"| sub_pr_s_parked
-    sub_pr_s_conflicted("<b>conflicted</b><br/><small>mergeable state dirty</small>")
-    sub_pr_outside -.->|"the base branch moves and conflicts with the head"| sub_pr_s_conflicted
-    sub_pr_s_unreviewed("<b>unreviewed</b><br/><small>no agent-review on the head</small>")
-    sub_pr_s_review_red("<b>review-red</b><br/><small>agent-review red</small>")
-    sub_pr_s_review_green("<b>review-green</b><br/><small>agent-review green</small>")
-    sub_pr_s_other("<b>other</b><br/><small>otherwise</small><br/><small><i>waits</i></small>")
-    sub_pr_outside -.->|"agent-review in a state the loop does not know"| sub_pr_s_other
-    sub_pr_a_conflicted_0[["resolve"]]
-    sub_pr_s_conflicted -->|"resolver attempts left · limit: resolver_attempts"| sub_pr_a_conflicted_0
-    sub_pr_a_conflicted_0 -.-> sub_pr_s_unreviewed
-    sub_pr_a_conflicted_1[/"discard"/]
-    sub_pr_s_conflicted -->|"restarts left · limit: restarts"| sub_pr_a_conflicted_1
-    sub_pr_x_ticket_pullable>"Ticket: pullable"]
-    sub_pr_a_conflicted_1 -.-> sub_pr_x_ticket_pullable
-    sub_pr_a_conflicted_2{{"needs-human"}}
-    sub_pr_s_conflicted --> sub_pr_a_conflicted_2
-    sub_pr_a_unreviewed_0[["review"]]
-    sub_pr_s_unreviewed --> sub_pr_a_unreviewed_0
-    sub_pr_a_unreviewed_0 -.-> sub_pr_s_review_red
-    sub_pr_a_unreviewed_0 -.-> sub_pr_s_review_green
-    sub_pr_a_review_red_0[["review-fix"]]
-    sub_pr_s_review_red -->|"review rounds left · limit: review_rounds"| sub_pr_a_review_red_0
-    sub_pr_a_review_red_0 -.-> sub_pr_s_unreviewed
-    sub_pr_a_review_red_1{{"needs-human"}}
-    sub_pr_s_review_red --> sub_pr_a_review_red_1
-    sub_pr_a_review_green_0[/"merge-sub-pr"/]
-    sub_pr_s_review_green -->|"mergeable · [merge.sub_pr = supervisor]"| sub_pr_a_review_green_0
-    sub_pr_x_epic_in_progress>"Epic: in-progress"]
-    sub_pr_a_review_green_0 -.-> sub_pr_x_epic_in_progress
+%%{init: {"theme": "base", "securityLevel": "loose", "themeVariables": {"lineColor": "#3f3f46"}}}%%
+stateDiagram-v2
+  direction TB
+  classDef state fill:#fafafa,stroke:#52525b,color:#18181b
+  classDef ask fill:#fef9c3,stroke:#a16207,color:#713f12
+  classDef job fill:#ccfbf1,stroke:#0f766e,color:#134e4a,stroke-width:2px
+  classDef agent fill:#dbeafe,stroke:#1d4ed8,color:#1e3a8a,stroke-width:2px
+  classDef abschluss fill:#ffedd5,stroke:#9a3412,color:#7c2d12,stroke-width:3px
+  classDef waits fill:#fafafa,stroke:#52525b,color:#18181b,stroke-dasharray: 5 3
+  classDef foreign fill:#f3e8ff,stroke:#7e22ce,color:#581c87
+  classDef ticket fill:#042f2e,color:#f0fdfa,stroke:#042f2e,stroke-width:3px
+  classDef ended stroke-width: 3px,fill:#fafafa,stroke:#18181b,color:#18181b
+  state "parked" as parked
+  parked : wartet. needs-human, or a job runs on it. von außen, a human (or a spent limit) sets needs-human, or a job starts
+  state "conflicted" as conflicted
+  conflicted : Zustand. mergeable state dirty. von außen, the base branch moves and conflicts with the head
+  state "unreviewed" as unreviewed
+  unreviewed : Zustand. no agent-review on the head
+  state "review-red" as reviewRed
+  reviewRed : Zustand. agent-review red
+  state "review-green" as reviewGreen
+  reviewGreen : Zustand. agent-review green. with rulesets (merge.sub_pr = auto-merge), GitHub merges it. wartet: otherwise
+  state "needs-human, or a job runs on it" as qParked
+  qParked : Abfrage
+  state "mergeable state dirty" as qConflicted
+  qConflicted : Abfrage
+  state "no agent-review on the head" as qUnreviewed
+  qUnreviewed : Abfrage
+  state "agent-review red" as qReviewRed
+  qReviewRed : Abfrage
+  state "agent-review green" as qReviewGreen
+  qReviewGreen : Abfrage
+  state "resolve" as resolve
+  resolve : Job
+  state "resolver attempts left, limit: resolver_attempts" as qConflictedG1
+  qConflictedG1 : Abfrage
+  state "discard" as discard
+  discard : Abschluss
+  state "restarts left, limit: restarts" as qConflictedG2
+  qConflictedG2 : Abfrage
+  state "needs-human" as needsHuman
+  needsHuman : Abschluss
+  state "review" as review
+  review : Job
+  state "review-fix" as reviewFix
+  reviewFix : Job
+  state "review rounds left, limit: review_rounds" as qReviewRedG1
+  qReviewRedG1 : Abfrage
+  state "merge-sub-pr" as mergeSubPr
+  mergeSubPr : Abschluss
+  [*] --> qParked
+  qParked --> parked : ja
+  qParked --> qConflicted : nein
+  qConflicted --> conflicted : ja
+  qConflicted --> qUnreviewed : nein
+  qUnreviewed --> unreviewed : ja
+  qUnreviewed --> qReviewRed : nein
+  qReviewRed --> reviewRed : ja
+  qReviewRed --> qReviewGreen : nein
+  qReviewGreen --> reviewGreen : ja
+  conflicted --> qConflictedG1
+  qConflictedG1 --> resolve : ja
+  qConflictedG1 --> qConflictedG2 : nein
+  qConflictedG2 --> discard : ja
+  qConflictedG2 --> needsHuman : nein
+  unreviewed --> review
+  reviewRed --> qReviewRedG1
+  qReviewRedG1 --> reviewFix : ja
+  qReviewRedG1 --> needsHuman : nein
+  reviewGreen --> mergeSubPr : mergeable, [merge.sub_pr = supervisor]
+  resolve --> unreviewed : fixed
+  resolve --> conflicted : still dirty
+  review --> reviewRed : red
+  review --> reviewGreen : green
+  reviewFix --> unreviewed : fixed
+  reviewFix --> reviewRed : not fixed
+  click resolve "#resolve" "resolve"
+  click review "#review" "review"
+  click reviewFix "#review-fix" "review-fix"
+  class conflicted,unreviewed,reviewRed,reviewGreen state
+  class qParked,qConflicted,qUnreviewed,qReviewRed,qReviewGreen,qConflictedG1,qConflictedG2,qReviewRedG1 ask
+  class resolve,review,reviewFix job
+  class discard,needsHuman,mergeSubPr abschluss
+  class parked waits
 ```
 
 | State | When | Guard | Then | Limit | Strategy | Source |
 |---|---|---|---|---|---|---|
-| **parked** | needs-human, or a job runs on it |  | `wait` |  |  | [ticketloop/lifecycles.py:157](../../ticketloop/lifecycles.py#L157) |
-| **conflicted** | mergeable state dirty | resolver attempts left | [`resolve`](#flow-resolve) → `unreviewed` | limit: resolver_attempts |  | [ticketloop/lifecycles.py:130](../../ticketloop/lifecycles.py#L130) |
-|  |  | restarts left | `discard` → `ticket:pullable` | limit: restarts |  | [ticketloop/lifecycles.py:135](../../ticketloop/lifecycles.py#L135) |
-|  |  |  | `needs-human` |  |  | [ticketloop/lifecycles.py:140](../../ticketloop/lifecycles.py#L140) |
-| **unreviewed** | no agent-review on the head |  | [`review`](#flow-review) → `review-red`, `review-green` |  |  | [ticketloop/lifecycles.py:162](../../ticketloop/lifecycles.py#L162) |
-| **review-red** | agent-review red | review rounds left | [`review-fix`](#flow-review-fix) → `unreviewed` | limit: review_rounds |  | [ticketloop/lifecycles.py:167](../../ticketloop/lifecycles.py#L167) |
-|  |  |  | `needs-human` |  |  | [ticketloop/lifecycles.py:168](../../ticketloop/lifecycles.py#L168) |
-| **review-green** | agent-review green | mergeable | `merge-sub-pr` → `epic:in-progress` |  | merge.sub_pr = supervisor | [ticketloop/lifecycles.py:173](../../ticketloop/lifecycles.py#L173) |
-|  |  |  | `wait` |  |  | [ticketloop/lifecycles.py:179](../../ticketloop/lifecycles.py#L179) |
-| **other** | otherwise |  | `wait` |  |  | [ticketloop/lifecycles.py:182](../../ticketloop/lifecycles.py#L182) |
+| **parked** | needs-human, or a job runs on it |  | `wait` |  |  | [ticketloop/lifecycles.py:158](../../ticketloop/lifecycles.py#L158) |
+| **conflicted** | mergeable state dirty | resolver attempts left | [`resolve`](#resolve) → `fixed → unreviewed`, `still dirty → conflicted` | limit: resolver_attempts |  | [ticketloop/lifecycles.py:131](../../ticketloop/lifecycles.py#L131) |
+|  |  | restarts left | `discard` → `ticket:pullable` | limit: restarts |  | [ticketloop/lifecycles.py:136](../../ticketloop/lifecycles.py#L136) |
+|  |  |  | `needs-human` |  |  | [ticketloop/lifecycles.py:141](../../ticketloop/lifecycles.py#L141) |
+| **unreviewed** | no agent-review on the head |  | [`review`](#review) → `red → review-red`, `green → review-green` |  |  | [ticketloop/lifecycles.py:163](../../ticketloop/lifecycles.py#L163) |
+| **review-red** | agent-review red | review rounds left | [`review-fix`](#review-fix) → `fixed → unreviewed`, `not fixed → review-red` | limit: review_rounds |  | [ticketloop/lifecycles.py:168](../../ticketloop/lifecycles.py#L168) |
+|  |  |  | `needs-human` |  |  | [ticketloop/lifecycles.py:169](../../ticketloop/lifecycles.py#L169) |
+| **review-green** | agent-review green | mergeable | `merge-sub-pr` → `epic:in-progress` |  | merge.sub_pr = supervisor | [ticketloop/lifecycles.py:174](../../ticketloop/lifecycles.py#L174) |
+|  |  |  | `wait` |  |  | [ticketloop/lifecycles.py:180](../../ticketloop/lifecycles.py#L180) |
+| **other** | otherwise |  | `wait` |  |  | [ticketloop/lifecycles.py:183](../../ticketloop/lifecycles.py#L183) |
 
 - **review-green**: with rulesets (merge.sub_pr = auto-merge), GitHub merges it
 
@@ -116,171 +262,352 @@ flowchart TD
 The supervisor never merges here: a human reads the description and merges.
 
 ```mermaid
-flowchart TD
-    standalone_pr_outside(("outside the loop"))
-    standalone_pr_s_parked("<b>parked</b><br/><small>needs-human, or a job runs on it</small><br/><small><i>waits</i></small>")
-    standalone_pr_outside -.->|"a human (or a spent limit) sets needs-human, or a job starts"| standalone_pr_s_parked
-    standalone_pr_s_conflicted("<b>conflicted</b><br/><small>mergeable state dirty</small>")
-    standalone_pr_outside -.->|"the base branch moves and conflicts with the head"| standalone_pr_s_conflicted
-    standalone_pr_s_unreviewed("<b>unreviewed</b><br/><small>not judged yet, no agent-review on the head</small>")
-    standalone_pr_s_review_red("<b>review-red</b><br/><small>not judged green</small>")
-    standalone_pr_s_unfinished("<b>unfinished</b><br/><small>no branch-review yet</small>")
-    standalone_pr_s_behind("<b>behind</b><br/><small>behind the integration branch</small>")
-    standalone_pr_outside -.->|"the integration branch moves on"| standalone_pr_s_behind
-    standalone_pr_s_ci_pending("<b>ci-pending</b><br/><small>CI not done</small><br/><small><i>waits</i></small>")
-    standalone_pr_s_ci_red("<b>ci-red</b><br/><small>a check failed</small>")
-    standalone_pr_outside -.->|"CI reports a failed check"| standalone_pr_s_ci_red
-    standalone_pr_s_undescribed("<b>undescribed</b><br/><small>CI green, no description yet</small>")
-    standalone_pr_outside -.->|"CI turns green"| standalone_pr_s_undescribed
-    standalone_pr_s_verified_green("<b>verified-green</b><br/><small>live verification passed on the head</small>")
-    standalone_pr_s_verified_red("<b>verified-red</b><br/><small>live verification failed on the head</small>")
-    standalone_pr_s_live_unverifiable("<b>live-unverifiable</b><br/><small>2 live verifications on the head ended without a verdict</small>")
-    standalone_pr_s_unverified("<b>unverified</b><br/><small>otherwise</small>")
-    standalone_pr_a_conflicted_0[["resolve"]]
-    standalone_pr_s_conflicted -->|"resolver attempts left · limit: resolver_attempts"| standalone_pr_a_conflicted_0
-    standalone_pr_a_conflicted_0 -.-> standalone_pr_s_unreviewed
-    standalone_pr_a_conflicted_1[/"discard"/]
-    standalone_pr_s_conflicted -->|"restarts left · limit: restarts"| standalone_pr_a_conflicted_1
-    standalone_pr_x_ticket_pullable>"Ticket: pullable"]
-    standalone_pr_a_conflicted_1 -.-> standalone_pr_x_ticket_pullable
-    standalone_pr_a_conflicted_2{{"needs-human"}}
-    standalone_pr_s_conflicted --> standalone_pr_a_conflicted_2
-    standalone_pr_a_unreviewed_0[["review"]]
-    standalone_pr_s_unreviewed --> standalone_pr_a_unreviewed_0
-    standalone_pr_a_unreviewed_0 -.-> standalone_pr_s_review_red
-    standalone_pr_a_unreviewed_0 -.-> standalone_pr_s_unfinished
-    standalone_pr_a_review_red_0[["review-fix"]]
-    standalone_pr_s_review_red -->|"review rounds left · limit: review_rounds"| standalone_pr_a_review_red_0
-    standalone_pr_a_review_red_0 -.-> standalone_pr_s_unreviewed
-    standalone_pr_a_review_red_1{{"needs-human"}}
-    standalone_pr_s_review_red --> standalone_pr_a_review_red_1
-    standalone_pr_a_unfinished_0{{"needs-human"}}
-    standalone_pr_s_unfinished -->|"2 branch-reviews ended without a result · 2 attempts"| standalone_pr_a_unfinished_0
-    standalone_pr_a_unfinished_1[["pr-finish"]]
-    standalone_pr_s_unfinished --> standalone_pr_a_unfinished_1
-    standalone_pr_a_unfinished_1 -.-> standalone_pr_s_ci_pending
-    standalone_pr_a_behind_0[/"update-branch"/]
-    standalone_pr_s_behind --> standalone_pr_a_behind_0
-    standalone_pr_a_behind_0 -.-> standalone_pr_s_ci_pending
-    standalone_pr_a_ci_red_0{{"needs-human"}}
-    standalone_pr_s_ci_red -->|"fix rounds spent · limit: pr_fix_rounds"| standalone_pr_a_ci_red_0
-    standalone_pr_a_ci_red_1[["pr-fix"]]
-    standalone_pr_s_ci_red --> standalone_pr_a_ci_red_1
-    standalone_pr_a_ci_red_1 -.-> standalone_pr_s_ci_pending
-    standalone_pr_a_undescribed_0[["pr-describe"]]
-    standalone_pr_s_undescribed --> standalone_pr_a_undescribed_0
-    standalone_pr_a_undescribed_0 -.-> standalone_pr_s_unverified
-    standalone_pr_a_verified_green_0{{"needs-human"}}
-    standalone_pr_s_verified_green --> standalone_pr_a_verified_green_0
-    standalone_pr_a_verified_red_0{{"needs-human"}}
-    standalone_pr_s_verified_red --> standalone_pr_a_verified_red_0
-    standalone_pr_a_live_unverifiable_0{{"needs-human"}}
-    standalone_pr_s_live_unverifiable -->|"2 attempts"| standalone_pr_a_live_unverifiable_0
-    standalone_pr_a_unverified_0[["pr-live-verify"]]
-    standalone_pr_s_unverified --> standalone_pr_a_unverified_0
-    standalone_pr_a_unverified_0 -.-> standalone_pr_s_verified_green
-    standalone_pr_a_unverified_0 -.-> standalone_pr_s_verified_red
-    standalone_pr_a_unverified_0 -.-> standalone_pr_s_live_unverifiable
+%%{init: {"theme": "base", "securityLevel": "loose", "themeVariables": {"lineColor": "#3f3f46"}}}%%
+stateDiagram-v2
+  direction TB
+  classDef state fill:#fafafa,stroke:#52525b,color:#18181b
+  classDef ask fill:#fef9c3,stroke:#a16207,color:#713f12
+  classDef job fill:#ccfbf1,stroke:#0f766e,color:#134e4a,stroke-width:2px
+  classDef agent fill:#dbeafe,stroke:#1d4ed8,color:#1e3a8a,stroke-width:2px
+  classDef abschluss fill:#ffedd5,stroke:#9a3412,color:#7c2d12,stroke-width:3px
+  classDef waits fill:#fafafa,stroke:#52525b,color:#18181b,stroke-dasharray: 5 3
+  classDef foreign fill:#f3e8ff,stroke:#7e22ce,color:#581c87
+  classDef ticket fill:#042f2e,color:#f0fdfa,stroke:#042f2e,stroke-width:3px
+  classDef ended stroke-width: 3px,fill:#fafafa,stroke:#18181b,color:#18181b
+  state "parked" as parked
+  parked : wartet. needs-human, or a job runs on it. von außen, a human (or a spent limit) sets needs-human, or a job starts
+  state "conflicted" as conflicted
+  conflicted : Zustand. mergeable state dirty. von außen, the base branch moves and conflicts with the head
+  state "unreviewed" as unreviewed
+  unreviewed : Zustand. not judged yet, no agent-review on the head. the verdict belongs to the ticket (marker `review: pass`), not to a head
+  state "review-red" as reviewRed
+  reviewRed : Zustand. not judged green
+  state "unfinished" as unfinished
+  unfinished : Zustand. no branch-review yet
+  state "behind" as behind
+  behind : Zustand. behind the integration branch. von außen, the integration branch moves on
+  state "ci-pending" as ciPending
+  ciPending : wartet. CI not done
+  state "ci-red" as ciRed
+  ciRed : Zustand. a check failed. von außen, CI reports a failed check
+  state "undescribed" as undescribed
+  undescribed : Zustand. CI green, no description yet. von außen, CI turns green
+  state "verified-green" as verifiedGreen
+  verifiedGreen : Zustand. live verification passed on the head
+  state "verified-red" as verifiedRed
+  verifiedRed : Zustand. live verification failed on the head
+  state "live-unverifiable" as liveUnverifiable
+  liveUnverifiable : Zustand. 2 live verifications on the head ended without a verdict
+  state "unverified" as unverified
+  unverified : Zustand. otherwise
+  state "needs-human, or a job runs on it" as qParked
+  qParked : Abfrage
+  state "mergeable state dirty" as qConflicted
+  qConflicted : Abfrage
+  state "not judged yet, no agent-review on the head" as qUnreviewed
+  qUnreviewed : Abfrage
+  state "not judged green" as qReviewRed
+  qReviewRed : Abfrage
+  state "no branch-review yet" as qUnfinished
+  qUnfinished : Abfrage
+  state "behind the integration branch" as qBehind
+  qBehind : Abfrage
+  state "CI not done" as qCiPending
+  qCiPending : Abfrage
+  state "a check failed" as qCiRed
+  qCiRed : Abfrage
+  state "CI green, no description yet" as qUndescribed
+  qUndescribed : Abfrage
+  state "live verification passed on the head" as qVerifiedGreen
+  qVerifiedGreen : Abfrage
+  state "live verification failed on the head" as qVerifiedRed
+  qVerifiedRed : Abfrage
+  state "2 live verifications on the head ended without a verdict" as qLiveUnverifiable
+  qLiveUnverifiable : Abfrage
+  state "resolve" as resolve
+  resolve : Job
+  state "resolver attempts left, limit: resolver_attempts" as qConflictedG1
+  qConflictedG1 : Abfrage
+  state "discard" as discard
+  discard : Abschluss
+  state "restarts left, limit: restarts" as qConflictedG2
+  qConflictedG2 : Abfrage
+  state "needs-human" as needsHuman
+  needsHuman : Abschluss
+  state "review" as review
+  review : Job
+  state "review-fix" as reviewFix
+  reviewFix : Job
+  state "review rounds left, limit: review_rounds" as qReviewRedG1
+  qReviewRedG1 : Abfrage
+  state "2 branch-reviews ended without a result, 2 attempts" as qUnfinishedG1
+  qUnfinishedG1 : Abfrage
+  state "pr-finish" as prFinish
+  prFinish : Job
+  state "update-branch" as updateBranch
+  updateBranch : Abschluss
+  state "fix rounds spent, limit: pr_fix_rounds" as qCiRedG1
+  qCiRedG1 : Abfrage
+  state "pr-fix" as prFix
+  prFix : Job
+  state "pr-describe" as prDescribe
+  prDescribe : Job
+  state "pr-live-verify" as prLiveVerify
+  prLiveVerify : Job
+  [*] --> qParked
+  qParked --> parked : ja
+  qParked --> qConflicted : nein
+  qConflicted --> conflicted : ja
+  qConflicted --> qUnreviewed : nein
+  qUnreviewed --> unreviewed : ja
+  qUnreviewed --> qReviewRed : nein
+  qReviewRed --> reviewRed : ja
+  qReviewRed --> qUnfinished : nein
+  qUnfinished --> unfinished : ja
+  qUnfinished --> qBehind : nein
+  qBehind --> behind : ja
+  qBehind --> qCiPending : nein
+  qCiPending --> ciPending : ja
+  qCiPending --> qCiRed : nein
+  qCiRed --> ciRed : ja
+  qCiRed --> qUndescribed : nein
+  qUndescribed --> undescribed : ja
+  qUndescribed --> qVerifiedGreen : nein
+  qVerifiedGreen --> verifiedGreen : ja
+  qVerifiedGreen --> qVerifiedRed : nein
+  qVerifiedRed --> verifiedRed : ja
+  qVerifiedRed --> qLiveUnverifiable : nein
+  qLiveUnverifiable --> liveUnverifiable : ja
+  qLiveUnverifiable --> unverified : nein
+  conflicted --> qConflictedG1
+  qConflictedG1 --> resolve : ja
+  qConflictedG1 --> qConflictedG2 : nein
+  qConflictedG2 --> discard : ja
+  qConflictedG2 --> needsHuman : nein
+  unreviewed --> review
+  reviewRed --> qReviewRedG1
+  qReviewRedG1 --> reviewFix : ja
+  qReviewRedG1 --> needsHuman : nein
+  unfinished --> qUnfinishedG1
+  qUnfinishedG1 --> needsHuman : ja
+  qUnfinishedG1 --> prFinish : nein
+  behind --> updateBranch
+  ciRed --> qCiRedG1
+  qCiRedG1 --> needsHuman : ja
+  qCiRedG1 --> prFix : nein
+  undescribed --> prDescribe
+  verifiedGreen --> needsHuman
+  verifiedRed --> needsHuman
+  liveUnverifiable --> needsHuman
+  unverified --> prLiveVerify
+  resolve --> unreviewed : fixed
+  resolve --> conflicted : still dirty
+  review --> reviewRed : red
+  review --> unfinished : passed
+  reviewFix --> unreviewed : fixed
+  reviewFix --> reviewRed : not fixed
+  prFinish --> ciPending : pushed
+  prFix --> ciPending : pushed
+  prDescribe --> unverified
+  prLiveVerify --> verifiedGreen : green
+  prLiveVerify --> verifiedRed : red
+  prLiveVerify --> liveUnverifiable : no verdict
+  click resolve "#resolve" "resolve"
+  click review "#review" "review"
+  click reviewFix "#review-fix" "review-fix"
+  click prFinish "#branch-review" "branch-review"
+  click prFix "#pr-fix" "pr-fix"
+  click prDescribe "#pr-describe" "pr-describe"
+  click prLiveVerify "#live-verify" "live-verify"
+  class conflicted,unreviewed,reviewRed,unfinished,behind,ciRed,undescribed,verifiedGreen,verifiedRed,liveUnverifiable,unverified state
+  class qParked,qConflicted,qUnreviewed,qReviewRed,qUnfinished,qBehind,qCiPending,qCiRed,qUndescribed,qVerifiedGreen,qVerifiedRed,qLiveUnverifiable,qConflictedG1,qConflictedG2,qReviewRedG1,qUnfinishedG1,qCiRedG1 ask
+  class resolve,review,reviewFix,prFinish,prFix,prDescribe,prLiveVerify job
+  class discard,needsHuman,updateBranch abschluss
+  class parked,ciPending waits
 ```
 
 | State | When | Guard | Then | Limit | Strategy | Source |
 |---|---|---|---|---|---|---|
-| **parked** | needs-human, or a job runs on it |  | `wait` |  |  | [ticketloop/lifecycles.py:230](../../ticketloop/lifecycles.py#L230) |
-| **conflicted** | mergeable state dirty | resolver attempts left | [`resolve`](#flow-resolve) → `unreviewed` | limit: resolver_attempts |  | [ticketloop/lifecycles.py:130](../../ticketloop/lifecycles.py#L130) |
-|  |  | restarts left | `discard` → `ticket:pullable` | limit: restarts |  | [ticketloop/lifecycles.py:135](../../ticketloop/lifecycles.py#L135) |
-|  |  |  | `needs-human` |  |  | [ticketloop/lifecycles.py:140](../../ticketloop/lifecycles.py#L140) |
-| **unreviewed** | not judged yet, no agent-review on the head |  | [`review`](#flow-review) → `review-red`, `unfinished` |  |  | [ticketloop/lifecycles.py:238](../../ticketloop/lifecycles.py#L238) |
-| **review-red** | not judged green | review rounds left | [`review-fix`](#flow-review-fix) → `unreviewed` | limit: review_rounds |  | [ticketloop/lifecycles.py:244](../../ticketloop/lifecycles.py#L244) |
-|  |  |  | `needs-human` |  |  | [ticketloop/lifecycles.py:245](../../ticketloop/lifecycles.py#L245) |
-| **unfinished** | no branch-review yet | 2 branch-reviews ended without a result | `needs-human` | 2 attempts |  | [ticketloop/lifecycles.py:250](../../ticketloop/lifecycles.py#L250) |
-|  |  |  | [`pr-finish`](#flow-branch-review) → `ci-pending` |  |  | [ticketloop/lifecycles.py:258](../../ticketloop/lifecycles.py#L258) |
-| **behind** | behind the integration branch |  | `update-branch` → `ci-pending` |  |  | [ticketloop/lifecycles.py:263](../../ticketloop/lifecycles.py#L263) |
-| **ci-pending** | CI not done |  | `wait` |  |  | [ticketloop/lifecycles.py:266](../../ticketloop/lifecycles.py#L266) |
-| **ci-red** | a check failed | fix rounds spent | `needs-human` | limit: pr_fix_rounds |  | [ticketloop/lifecycles.py:270](../../ticketloop/lifecycles.py#L270) |
-|  |  |  | [`pr-fix`](#flow-pr-fix) → `ci-pending` |  |  | [ticketloop/lifecycles.py:275](../../ticketloop/lifecycles.py#L275) |
-| **undescribed** | CI green, no description yet |  | [`pr-describe`](#flow-pr-describe) → `unverified` |  |  | [ticketloop/lifecycles.py:281](../../ticketloop/lifecycles.py#L281) |
-| **verified-green** | live verification passed on the head |  | `needs-human` |  |  | [ticketloop/lifecycles.py:199](../../ticketloop/lifecycles.py#L199) |
-| **verified-red** | live verification failed on the head |  | `needs-human` |  |  | [ticketloop/lifecycles.py:208](../../ticketloop/lifecycles.py#L208) |
-| **live-unverifiable** | 2 live verifications on the head ended without a verdict |  | `needs-human` | 2 attempts |  | [ticketloop/lifecycles.py:216](../../ticketloop/lifecycles.py#L216) |
-| **unverified** | otherwise |  | [`pr-live-verify`](#flow-live-verify) → `verified-green`, `verified-red`, `live-unverifiable` |  |  | [ticketloop/lifecycles.py:221](../../ticketloop/lifecycles.py#L221) |
+| **parked** | needs-human, or a job runs on it |  | `wait` |  |  | [ticketloop/lifecycles.py:231](../../ticketloop/lifecycles.py#L231) |
+| **conflicted** | mergeable state dirty | resolver attempts left | [`resolve`](#resolve) → `fixed → unreviewed`, `still dirty → conflicted` | limit: resolver_attempts |  | [ticketloop/lifecycles.py:131](../../ticketloop/lifecycles.py#L131) |
+|  |  | restarts left | `discard` → `ticket:pullable` | limit: restarts |  | [ticketloop/lifecycles.py:136](../../ticketloop/lifecycles.py#L136) |
+|  |  |  | `needs-human` |  |  | [ticketloop/lifecycles.py:141](../../ticketloop/lifecycles.py#L141) |
+| **unreviewed** | not judged yet, no agent-review on the head |  | [`review`](#review) → `red → review-red`, `passed → unfinished` |  |  | [ticketloop/lifecycles.py:239](../../ticketloop/lifecycles.py#L239) |
+| **review-red** | not judged green | review rounds left | [`review-fix`](#review-fix) → `fixed → unreviewed`, `not fixed → review-red` | limit: review_rounds |  | [ticketloop/lifecycles.py:245](../../ticketloop/lifecycles.py#L245) |
+|  |  |  | `needs-human` |  |  | [ticketloop/lifecycles.py:246](../../ticketloop/lifecycles.py#L246) |
+| **unfinished** | no branch-review yet | 2 branch-reviews ended without a result | `needs-human` | 2 attempts |  | [ticketloop/lifecycles.py:251](../../ticketloop/lifecycles.py#L251) |
+|  |  |  | [`pr-finish`](#branch-review) → `pushed → ci-pending` |  |  | [ticketloop/lifecycles.py:259](../../ticketloop/lifecycles.py#L259) |
+| **behind** | behind the integration branch |  | `update-branch` → `ci-pending` |  |  | [ticketloop/lifecycles.py:264](../../ticketloop/lifecycles.py#L264) |
+| **ci-pending** | CI not done |  | `wait` |  |  | [ticketloop/lifecycles.py:267](../../ticketloop/lifecycles.py#L267) |
+| **ci-red** | a check failed | fix rounds spent | `needs-human` | limit: pr_fix_rounds |  | [ticketloop/lifecycles.py:271](../../ticketloop/lifecycles.py#L271) |
+|  |  |  | [`pr-fix`](#pr-fix) → `pushed → ci-pending` |  |  | [ticketloop/lifecycles.py:276](../../ticketloop/lifecycles.py#L276) |
+| **undescribed** | CI green, no description yet |  | [`pr-describe`](#pr-describe) → `unverified` |  |  | [ticketloop/lifecycles.py:282](../../ticketloop/lifecycles.py#L282) |
+| **verified-green** | live verification passed on the head |  | `needs-human` |  |  | [ticketloop/lifecycles.py:200](../../ticketloop/lifecycles.py#L200) |
+| **verified-red** | live verification failed on the head |  | `needs-human` |  |  | [ticketloop/lifecycles.py:209](../../ticketloop/lifecycles.py#L209) |
+| **live-unverifiable** | 2 live verifications on the head ended without a verdict |  | `needs-human` | 2 attempts |  | [ticketloop/lifecycles.py:217](../../ticketloop/lifecycles.py#L217) |
+| **unverified** | otherwise |  | [`pr-live-verify`](#live-verify) → `green → verified-green`, `red → verified-red`, `no verdict → live-unverifiable` |  |  | [ticketloop/lifecycles.py:222](../../ticketloop/lifecycles.py#L222) |
 
 - **unreviewed**: the verdict belongs to the ticket (marker `review: pass`), not to a head
 
 ## Epic
 
 ```mermaid
-flowchart TD
-    epic_outside(("outside the loop"))
-    epic_s_closed("<b>closed</b><br/><small>its PR was merged</small>")
-    epic_outside -.->|"a human merges the epic PR"| epic_s_closed
-    epic_s_parked("<b>parked</b><br/><small>needs-human, or a job runs on it</small><br/><small><i>waits</i></small>")
-    epic_outside -.->|"a human (or a spent limit) sets needs-human, or a job starts"| epic_s_parked
-    epic_s_contract_invalid("<b>contract-invalid</b><br/><small>no valid epic branch</small>")
-    epic_s_in_progress("<b>in-progress</b><br/><small>sub-issues open (or none yet)</small><br/><small><i>waits</i></small>")
-    epic_s_unfinished("<b>unfinished</b><br/><small>all sub-issues closed, no epic PR</small>")
-    epic_outside -.->|"the last sub-issue closes"| epic_s_unfinished
-    epic_s_behind("<b>behind</b><br/><small>epic PR behind the integration branch</small>")
-    epic_outside -.->|"the integration branch moves on"| epic_s_behind
-    epic_s_ci_pending("<b>ci-pending</b><br/><small>CI not done</small><br/><small><i>waits</i></small>")
-    epic_s_ci_red("<b>ci-red</b><br/><small>a check failed</small>")
-    epic_outside -.->|"CI reports a failed check"| epic_s_ci_red
-    epic_s_undescribed("<b>undescribed</b><br/><small>CI green, no description yet</small>")
-    epic_outside -.->|"CI turns green"| epic_s_undescribed
-    epic_s_verified_green("<b>verified-green</b><br/><small>live verification passed on the head</small>")
-    epic_s_verified_red("<b>verified-red</b><br/><small>live verification failed on the head</small>")
-    epic_s_live_unverifiable("<b>live-unverifiable</b><br/><small>2 live verifications on the head ended without a verdict</small>")
-    epic_s_unverified("<b>unverified</b><br/><small>otherwise</small>")
-    epic_a_closed_0[/"close-epic"/]
-    epic_s_closed --> epic_a_closed_0
-    epic_a_contract_invalid_0{{"needs-human"}}
-    epic_s_contract_invalid --> epic_a_contract_invalid_0
-    epic_a_unfinished_1{{"needs-human"}}
-    epic_s_unfinished -->|"2 epic ends without a PR · 2 attempts"| epic_a_unfinished_1
-    epic_a_unfinished_2[["epic-finish"]]
-    epic_s_unfinished --> epic_a_unfinished_2
-    epic_a_unfinished_2 -.-> epic_s_ci_pending
-    epic_a_behind_0[["epic-sync"]]
-    epic_s_behind --> epic_a_behind_0
-    epic_a_behind_0 -.-> epic_s_ci_pending
-    epic_a_ci_red_0{{"needs-human"}}
-    epic_s_ci_red -->|"fix rounds spent · limit: pr_fix_rounds"| epic_a_ci_red_0
-    epic_a_ci_red_1[["epic-fix"]]
-    epic_s_ci_red --> epic_a_ci_red_1
-    epic_a_ci_red_1 -.-> epic_s_ci_pending
-    epic_a_undescribed_0[["epic-describe"]]
-    epic_s_undescribed --> epic_a_undescribed_0
-    epic_a_undescribed_0 -.-> epic_s_unverified
-    epic_a_verified_green_0{{"needs-human"}}
-    epic_s_verified_green --> epic_a_verified_green_0
-    epic_a_verified_red_0{{"needs-human"}}
-    epic_s_verified_red --> epic_a_verified_red_0
-    epic_a_live_unverifiable_0{{"needs-human"}}
-    epic_s_live_unverifiable -->|"2 attempts"| epic_a_live_unverifiable_0
-    epic_a_unverified_0[["live-verify"]]
-    epic_s_unverified --> epic_a_unverified_0
-    epic_a_unverified_0 -.-> epic_s_verified_green
-    epic_a_unverified_0 -.-> epic_s_verified_red
-    epic_a_unverified_0 -.-> epic_s_live_unverifiable
+%%{init: {"theme": "base", "securityLevel": "loose", "themeVariables": {"lineColor": "#3f3f46"}}}%%
+stateDiagram-v2
+  direction TB
+  classDef state fill:#fafafa,stroke:#52525b,color:#18181b
+  classDef ask fill:#fef9c3,stroke:#a16207,color:#713f12
+  classDef job fill:#ccfbf1,stroke:#0f766e,color:#134e4a,stroke-width:2px
+  classDef agent fill:#dbeafe,stroke:#1d4ed8,color:#1e3a8a,stroke-width:2px
+  classDef abschluss fill:#ffedd5,stroke:#9a3412,color:#7c2d12,stroke-width:3px
+  classDef waits fill:#fafafa,stroke:#52525b,color:#18181b,stroke-dasharray: 5 3
+  classDef foreign fill:#f3e8ff,stroke:#7e22ce,color:#581c87
+  classDef ticket fill:#042f2e,color:#f0fdfa,stroke:#042f2e,stroke-width:3px
+  classDef ended stroke-width: 3px,fill:#fafafa,stroke:#18181b,color:#18181b
+  state "closed" as closed
+  closed : Zustand. its PR was merged. von außen, a human merges the epic PR
+  state "parked" as parked
+  parked : wartet. needs-human, or a job runs on it. von außen, a human (or a spent limit) sets needs-human, or a job starts
+  state "contract-invalid" as contractInvalid
+  contractInvalid : Zustand. no valid epic branch
+  state "in-progress" as inProgress
+  inProgress : wartet. sub-issues open (or none yet). its tickets go through their own lifecycle
+  state "unfinished" as unfinished
+  unfinished : Zustand. all sub-issues closed, no epic PR. the journey ticket, if any, is the last sub-issue. wartet: already merged. von außen, the last sub-issue closes
+  state "behind" as behind
+  behind : Zustand. epic PR behind the integration branch. von außen, the integration branch moves on
+  state "ci-pending" as ciPending
+  ciPending : wartet. CI not done
+  state "ci-red" as ciRed
+  ciRed : Zustand. a check failed. von außen, CI reports a failed check
+  state "undescribed" as undescribed
+  undescribed : Zustand. CI green, no description yet. von außen, CI turns green
+  state "verified-green" as verifiedGreen
+  verifiedGreen : Zustand. live verification passed on the head
+  state "verified-red" as verifiedRed
+  verifiedRed : Zustand. live verification failed on the head
+  state "live-unverifiable" as liveUnverifiable
+  liveUnverifiable : Zustand. 2 live verifications on the head ended without a verdict
+  state "unverified" as unverified
+  unverified : Zustand. otherwise
+  state "its PR was merged" as qClosed
+  qClosed : Abfrage
+  state "needs-human, or a job runs on it" as qParked
+  qParked : Abfrage
+  state "no valid epic branch" as qContractInvalid
+  qContractInvalid : Abfrage
+  state "sub-issues open (or none yet)" as qInProgress
+  qInProgress : Abfrage
+  state "all sub-issues closed, no epic PR" as qUnfinished
+  qUnfinished : Abfrage
+  state "epic PR behind the integration branch" as qBehind
+  qBehind : Abfrage
+  state "CI not done" as qCiPending
+  qCiPending : Abfrage
+  state "a check failed" as qCiRed
+  qCiRed : Abfrage
+  state "CI green, no description yet" as qUndescribed
+  qUndescribed : Abfrage
+  state "live verification passed on the head" as qVerifiedGreen
+  qVerifiedGreen : Abfrage
+  state "live verification failed on the head" as qVerifiedRed
+  qVerifiedRed : Abfrage
+  state "2 live verifications on the head ended without a verdict" as qLiveUnverifiable
+  qLiveUnverifiable : Abfrage
+  state "close-epic" as closeEpic
+  closeEpic : Abschluss
+  state "needs-human" as needsHuman
+  needsHuman : Abschluss
+  state "2 epic ends without a PR, 2 attempts" as qUnfinishedG1
+  qUnfinishedG1 : Abfrage
+  state "epic-finish" as epicFinish
+  epicFinish : Job
+  state "epic-sync" as epicSync
+  epicSync : Job
+  state "fix rounds spent, limit: pr_fix_rounds" as qCiRedG1
+  qCiRedG1 : Abfrage
+  state "epic-fix" as epicFix
+  epicFix : Job
+  state "epic-describe" as epicDescribe
+  epicDescribe : Job
+  state "live-verify" as liveVerify
+  liveVerify : Job
+  [*] --> qClosed
+  qClosed --> closed : ja
+  qClosed --> qParked : nein
+  qParked --> parked : ja
+  qParked --> qContractInvalid : nein
+  qContractInvalid --> contractInvalid : ja
+  qContractInvalid --> qInProgress : nein
+  qInProgress --> inProgress : ja
+  qInProgress --> qUnfinished : nein
+  qUnfinished --> unfinished : ja
+  qUnfinished --> qBehind : nein
+  qBehind --> behind : ja
+  qBehind --> qCiPending : nein
+  qCiPending --> ciPending : ja
+  qCiPending --> qCiRed : nein
+  qCiRed --> ciRed : ja
+  qCiRed --> qUndescribed : nein
+  qUndescribed --> undescribed : ja
+  qUndescribed --> qVerifiedGreen : nein
+  qVerifiedGreen --> verifiedGreen : ja
+  qVerifiedGreen --> qVerifiedRed : nein
+  qVerifiedRed --> verifiedRed : ja
+  qVerifiedRed --> qLiveUnverifiable : nein
+  qLiveUnverifiable --> liveUnverifiable : ja
+  qLiveUnverifiable --> unverified : nein
+  closed --> closeEpic
+  contractInvalid --> needsHuman
+  unfinished --> qUnfinishedG1
+  qUnfinishedG1 --> needsHuman : ja
+  qUnfinishedG1 --> epicFinish : nein
+  behind --> epicSync
+  ciRed --> qCiRedG1
+  qCiRedG1 --> needsHuman : ja
+  qCiRedG1 --> epicFix : nein
+  undescribed --> epicDescribe
+  verifiedGreen --> needsHuman
+  verifiedRed --> needsHuman
+  liveUnverifiable --> needsHuman
+  unverified --> liveVerify
+  epicFinish --> ciPending : pushed
+  epicSync --> ciPending : ok
+  epicFix --> ciPending : pushed
+  epicDescribe --> unverified
+  liveVerify --> verifiedGreen : green
+  liveVerify --> verifiedRed : red
+  liveVerify --> liveUnverifiable : no verdict
+  click epicFinish "#branch-review" "branch-review"
+  click epicSync "#sync" "sync"
+  click epicFix "#pr-fix" "pr-fix"
+  click epicDescribe "#pr-describe" "pr-describe"
+  click liveVerify "#live-verify" "live-verify"
+  class closed,contractInvalid,unfinished,behind,ciRed,undescribed,verifiedGreen,verifiedRed,liveUnverifiable,unverified state
+  class qClosed,qParked,qContractInvalid,qInProgress,qUnfinished,qBehind,qCiPending,qCiRed,qUndescribed,qVerifiedGreen,qVerifiedRed,qLiveUnverifiable,qUnfinishedG1,qCiRedG1 ask
+  class epicFinish,epicSync,epicFix,epicDescribe,liveVerify job
+  class closeEpic,needsHuman abschluss
+  class parked,inProgress,ciPending waits
 ```
 
 | State | When | Guard | Then | Limit | Strategy | Source |
 |---|---|---|---|---|---|---|
-| **closed** | its PR was merged |  | `close-epic` |  |  | [ticketloop/lifecycles.py:307](../../ticketloop/lifecycles.py#L307) |
-| **parked** | needs-human, or a job runs on it |  | `wait` |  |  | [ticketloop/lifecycles.py:315](../../ticketloop/lifecycles.py#L315) |
-| **contract-invalid** | no valid epic branch |  | `needs-human` |  |  | [ticketloop/lifecycles.py:321](../../ticketloop/lifecycles.py#L321) |
-| **in-progress** | sub-issues open (or none yet) |  | `wait` |  |  | [ticketloop/lifecycles.py:326](../../ticketloop/lifecycles.py#L326) |
-| **unfinished** | all sub-issues closed, no epic PR | already merged | `wait` |  |  | [ticketloop/lifecycles.py:332](../../ticketloop/lifecycles.py#L332) |
-|  |  | 2 epic ends without a PR | `needs-human` | 2 attempts |  | [ticketloop/lifecycles.py:333](../../ticketloop/lifecycles.py#L333) |
-|  |  |  | [`epic-finish`](#flow-branch-review) → `ci-pending` |  |  | [ticketloop/lifecycles.py:338](../../ticketloop/lifecycles.py#L338) |
-| **behind** | epic PR behind the integration branch |  | [`epic-sync`](#flow-sync) → `ci-pending` |  |  | [ticketloop/lifecycles.py:346](../../ticketloop/lifecycles.py#L346) |
-| **ci-pending** | CI not done |  | `wait` |  |  | [ticketloop/lifecycles.py:349](../../ticketloop/lifecycles.py#L349) |
-| **ci-red** | a check failed | fix rounds spent | `needs-human` | limit: pr_fix_rounds |  | [ticketloop/lifecycles.py:353](../../ticketloop/lifecycles.py#L353) |
-|  |  |  | [`epic-fix`](#flow-pr-fix) → `ci-pending` |  |  | [ticketloop/lifecycles.py:359](../../ticketloop/lifecycles.py#L359) |
-| **undescribed** | CI green, no description yet |  | [`epic-describe`](#flow-pr-describe) → `unverified` |  |  | [ticketloop/lifecycles.py:365](../../ticketloop/lifecycles.py#L365) |
-| **verified-green** | live verification passed on the head |  | `needs-human` |  |  | [ticketloop/lifecycles.py:199](../../ticketloop/lifecycles.py#L199) |
-| **verified-red** | live verification failed on the head |  | `needs-human` |  |  | [ticketloop/lifecycles.py:208](../../ticketloop/lifecycles.py#L208) |
-| **live-unverifiable** | 2 live verifications on the head ended without a verdict |  | `needs-human` | 2 attempts |  | [ticketloop/lifecycles.py:216](../../ticketloop/lifecycles.py#L216) |
-| **unverified** | otherwise |  | [`live-verify`](#flow-live-verify) → `verified-green`, `verified-red`, `live-unverifiable` |  |  | [ticketloop/lifecycles.py:221](../../ticketloop/lifecycles.py#L221) |
+| **closed** | its PR was merged |  | `close-epic` |  |  | [ticketloop/lifecycles.py:308](../../ticketloop/lifecycles.py#L308) |
+| **parked** | needs-human, or a job runs on it |  | `wait` |  |  | [ticketloop/lifecycles.py:316](../../ticketloop/lifecycles.py#L316) |
+| **contract-invalid** | no valid epic branch |  | `needs-human` |  |  | [ticketloop/lifecycles.py:322](../../ticketloop/lifecycles.py#L322) |
+| **in-progress** | sub-issues open (or none yet) |  | `wait` |  |  | [ticketloop/lifecycles.py:327](../../ticketloop/lifecycles.py#L327) |
+| **unfinished** | all sub-issues closed, no epic PR | already merged | `wait` |  |  | [ticketloop/lifecycles.py:333](../../ticketloop/lifecycles.py#L333) |
+|  |  | 2 epic ends without a PR | `needs-human` | 2 attempts |  | [ticketloop/lifecycles.py:334](../../ticketloop/lifecycles.py#L334) |
+|  |  |  | [`epic-finish`](#branch-review) → `pushed → ci-pending` |  |  | [ticketloop/lifecycles.py:339](../../ticketloop/lifecycles.py#L339) |
+| **behind** | epic PR behind the integration branch |  | [`epic-sync`](#sync) → `ok → ci-pending` |  |  | [ticketloop/lifecycles.py:347](../../ticketloop/lifecycles.py#L347) |
+| **ci-pending** | CI not done |  | `wait` |  |  | [ticketloop/lifecycles.py:350](../../ticketloop/lifecycles.py#L350) |
+| **ci-red** | a check failed | fix rounds spent | `needs-human` | limit: pr_fix_rounds |  | [ticketloop/lifecycles.py:354](../../ticketloop/lifecycles.py#L354) |
+|  |  |  | [`epic-fix`](#pr-fix) → `pushed → ci-pending` |  |  | [ticketloop/lifecycles.py:360](../../ticketloop/lifecycles.py#L360) |
+| **undescribed** | CI green, no description yet |  | [`epic-describe`](#pr-describe) → `unverified` |  |  | [ticketloop/lifecycles.py:366](../../ticketloop/lifecycles.py#L366) |
+| **verified-green** | live verification passed on the head |  | `needs-human` |  |  | [ticketloop/lifecycles.py:200](../../ticketloop/lifecycles.py#L200) |
+| **verified-red** | live verification failed on the head |  | `needs-human` |  |  | [ticketloop/lifecycles.py:209](../../ticketloop/lifecycles.py#L209) |
+| **live-unverifiable** | 2 live verifications on the head ended without a verdict |  | `needs-human` | 2 attempts |  | [ticketloop/lifecycles.py:217](../../ticketloop/lifecycles.py#L217) |
+| **unverified** | otherwise |  | [`live-verify`](#live-verify) → `green → verified-green`, `red → verified-red`, `no verdict → live-unverifiable` |  |  | [ticketloop/lifecycles.py:222](../../ticketloop/lifecycles.py#L222) |
 
 - **in-progress**: its tickets go through their own lifecycle
 - **unfinished**: the journey ticket, if any, is the last sub-issue
@@ -288,10 +615,26 @@ flowchart TD
 ## Issue whose PR was merged
 
 ```mermaid
-flowchart TD
-    merged_issue_s_merged("<b>merged</b><br/><small>its PR merged, the issue still open</small>")
-    merged_issue_a_merged_0[/"close-merged"/]
-    merged_issue_s_merged --> merged_issue_a_merged_0
+%%{init: {"theme": "base", "securityLevel": "loose", "themeVariables": {"lineColor": "#3f3f46"}}}%%
+stateDiagram-v2
+  direction TB
+  classDef state fill:#fafafa,stroke:#52525b,color:#18181b
+  classDef ask fill:#fef9c3,stroke:#a16207,color:#713f12
+  classDef job fill:#ccfbf1,stroke:#0f766e,color:#134e4a,stroke-width:2px
+  classDef agent fill:#dbeafe,stroke:#1d4ed8,color:#1e3a8a,stroke-width:2px
+  classDef abschluss fill:#ffedd5,stroke:#9a3412,color:#7c2d12,stroke-width:3px
+  classDef waits fill:#fafafa,stroke:#52525b,color:#18181b,stroke-dasharray: 5 3
+  classDef foreign fill:#f3e8ff,stroke:#7e22ce,color:#581c87
+  classDef ticket fill:#042f2e,color:#f0fdfa,stroke:#042f2e,stroke-width:3px
+  classDef ended stroke-width: 3px,fill:#fafafa,stroke:#18181b,color:#18181b
+  state "merged" as merged
+  merged : Zustand. its PR merged, the issue still open
+  state "close-merged" as closeMerged
+  closeMerged : Abschluss
+  [*] --> merged
+  merged --> closeMerged
+  class merged state
+  class closeMerged abschluss
 ```
 
 | State | When | Guard | Then | Limit | Strategy | Source |
@@ -303,80 +646,157 @@ flowchart TD
 The supervisor proposes the project's picture on a branch of its own; a human merges it.
 
 ```mermaid
-flowchart TD
-    flows_pr_outside(("outside the loop"))
-    flows_pr_s_parked("<b>parked</b><br/><small>needs-human</small><br/><small><i>waits</i></small>")
-    flows_pr_outside -.->|"a human sets needs-human"| flows_pr_s_parked
-    flows_pr_s_foreign_changes("<b>foreign-changes</b><br/><small>changes more than .ticketloop/FLOWS.md</small>")
-    flows_pr_outside -.->|"someone pushes other files to the branch"| flows_pr_s_foreign_changes
-    flows_pr_s_unmarked("<b>unmarked</b><br/><small>live-verification not set on the head</small>")
-    flows_pr_s_ready("<b>ready</b><br/><small>otherwise</small><br/><small><i>waits</i></small>")
-    flows_pr_a_foreign_changes_0{{"needs-human"}}
-    flows_pr_s_foreign_changes --> flows_pr_a_foreign_changes_0
-    flows_pr_a_foreign_changes_0 -.-> flows_pr_s_parked
-    flows_pr_a_unmarked_0[/"mark-flows-pr"/]
-    flows_pr_s_unmarked --> flows_pr_a_unmarked_0
-    flows_pr_a_unmarked_0 -.-> flows_pr_s_ready
+%%{init: {"theme": "base", "securityLevel": "loose", "themeVariables": {"lineColor": "#3f3f46"}}}%%
+stateDiagram-v2
+  direction TB
+  classDef state fill:#fafafa,stroke:#52525b,color:#18181b
+  classDef ask fill:#fef9c3,stroke:#a16207,color:#713f12
+  classDef job fill:#ccfbf1,stroke:#0f766e,color:#134e4a,stroke-width:2px
+  classDef agent fill:#dbeafe,stroke:#1d4ed8,color:#1e3a8a,stroke-width:2px
+  classDef abschluss fill:#ffedd5,stroke:#9a3412,color:#7c2d12,stroke-width:3px
+  classDef waits fill:#fafafa,stroke:#52525b,color:#18181b,stroke-dasharray: 5 3
+  classDef foreign fill:#f3e8ff,stroke:#7e22ce,color:#581c87
+  classDef ticket fill:#042f2e,color:#f0fdfa,stroke:#042f2e,stroke-width:3px
+  classDef ended stroke-width: 3px,fill:#fafafa,stroke:#18181b,color:#18181b
+  state "parked" as parked
+  parked : wartet. needs-human. von außen, a human sets needs-human
+  state "foreign-changes" as foreignChanges
+  foreignChanges : Zustand. changes more than .ticketloop/FLOWS.md. von außen, someone pushes other files to the branch
+  state "unmarked" as unmarked
+  unmarked : Zustand. live-verification not set on the head. rulesets that require live verification must not block a PR that only changes the picture
+  state "ready" as ready
+  ready : wartet. otherwise. a human merges it
+  state "needs-human" as qParked
+  qParked : Abfrage
+  state "changes more than .ticketloop/FLOWS.md" as qForeignChanges
+  qForeignChanges : Abfrage
+  state "live-verification not set on the head" as qUnmarked
+  qUnmarked : Abfrage
+  state "needs-human" as needsHuman
+  needsHuman : Abschluss
+  state "mark-flows-pr" as markFlowsPr
+  markFlowsPr : Abschluss
+  [*] --> qParked
+  qParked --> parked : ja
+  qParked --> qForeignChanges : nein
+  qForeignChanges --> foreignChanges : ja
+  qForeignChanges --> qUnmarked : nein
+  qUnmarked --> unmarked : ja
+  qUnmarked --> ready : nein
+  foreignChanges --> needsHuman
+  unmarked --> markFlowsPr
+  class foreignChanges,unmarked state
+  class qParked,qForeignChanges,qUnmarked ask
+  class needsHuman,markFlowsPr abschluss
+  class parked,ready waits
 ```
 
 | State | When | Guard | Then | Limit | Strategy | Source |
 |---|---|---|---|---|---|---|
-| **parked** | needs-human |  | `wait` |  |  | [ticketloop/lifecycles.py:388](../../ticketloop/lifecycles.py#L388) |
-| **foreign-changes** | changes more than .ticketloop/FLOWS.md |  | `needs-human` → `parked` |  |  | [ticketloop/lifecycles.py:393](../../ticketloop/lifecycles.py#L393) |
-| **unmarked** | live-verification not set on the head |  | `mark-flows-pr` → `ready` |  |  | [ticketloop/lifecycles.py:405](../../ticketloop/lifecycles.py#L405) |
-| **ready** | otherwise |  | `wait` |  |  | [ticketloop/lifecycles.py:408](../../ticketloop/lifecycles.py#L408) |
+| **parked** | needs-human |  | `wait` |  |  | [ticketloop/lifecycles.py:389](../../ticketloop/lifecycles.py#L389) |
+| **foreign-changes** | changes more than .ticketloop/FLOWS.md |  | `needs-human` → `parked` |  |  | [ticketloop/lifecycles.py:394](../../ticketloop/lifecycles.py#L394) |
+| **unmarked** | live-verification not set on the head |  | `mark-flows-pr` → `ready` |  |  | [ticketloop/lifecycles.py:406](../../ticketloop/lifecycles.py#L406) |
+| **ready** | otherwise |  | `wait` |  |  | [ticketloop/lifecycles.py:409](../../ticketloop/lifecycles.py#L409) |
 
 - **unmarked**: rulesets that require live verification must not block a PR that only changes the picture
 - **ready**: a human merges it
 
 ## Jobs
 
-Inside a job. Rectangle: a runner primitive in the container. Hexagon: an agent in the container. Rounded box: a decision of the supervisor's own. Double-sided box: a flow run as one step. Stadium: how the flow ends (what the job, or the step that ran it, reads).
+Inside a job. The black dot is the start of this one run; the edges are its steps, so they stay. Grey is a step, blue the agent alone, turquoise a flow run as one step (click it), and the thick border an end the caller reads. Orange never appears in a job.
 
-| Job | Runs |
+| Job | Diagram |
 |---|---|
-| `epic-describe` | [pr-describe](#flow-pr-describe) |
-| `epic-finish` | [branch-review](#flow-branch-review) |
-| `epic-fix` | [pr-fix](#flow-pr-fix) |
-| `epic-sync` | [sync](#flow-sync) |
-| `implement` | [sync](#flow-sync) → [implement](#flow-implement) |
-| `live-verify` | [live-verify](#flow-live-verify) |
-| `pr-describe` | [pr-describe](#flow-pr-describe) |
-| `pr-finish` | [branch-review](#flow-branch-review) |
-| `pr-fix` | [pr-fix](#flow-pr-fix) |
-| `pr-live-verify` | [live-verify](#flow-live-verify) |
-| `resolve` | [resolve](#flow-resolve) |
-| `review` | [review](#flow-review) |
-| `review-fix` | [review-fix](#flow-review-fix) |
+| `epic-describe`, `pr-describe` | [pr-describe](#pr-describe) |
+| `epic-finish`, `pr-finish` | [branch-review](#branch-review) |
+| `epic-fix`, `pr-fix` | [pr-fix](#pr-fix) |
+| `epic-sync` | [sync](#sync) |
+| `implement` | [sync](#sync), then [Job implement](#job-implement) |
+| `live-verify`, `pr-live-verify` | [live-verify](#live-verify) |
+| `resolve` | [resolve](#resolve) |
+| `review` | [review](#review) |
+| `review-fix` | [review-fix](#review-fix) |
 
-<a id="flow-implement"></a>
+### Job implement
 
-### Implementation (`implement`)
+One slot, two drawings. A `sync` that ends in `conflict` does not start `implement`.
 
 ```mermaid
-flowchart TD
-    implement_start((" ")) --> implement_prepare
-    implement_prepare["<b>prepare</b><br/><small>clone at the base, install</small>"]
-    implement_implementer{{"<b>implementer</b><br/><small>implementer agent</small>"}}
-    implement_commit["<b>commit</b><br/><small>commit; nothing committed: why</small>"]
-    implement_gate[["<b>gate</b><br/><small>hard gate</small>"]]
-    implement_end_rate_limit(["rate-limit"])
-    implement_end_infra(["infra"])
-    implement_end_empty(["empty"])
-    implement_end_ok(["ok"])
-    implement_end_red(["red"])
-    implement_end_timeout(["timeout"])
-    implement_prepare -->|"done"| implement_implementer
-    implement_implementer -->|"done"| implement_commit
-    implement_commit -->|"commits"| implement_gate
-    implement_commit -->|"rate-limit"| implement_end_rate_limit
-    implement_commit -->|"infra"| implement_end_infra
-    implement_commit -->|"empty"| implement_end_empty
-    implement_gate -->|"green"| implement_end_ok
-    implement_gate -->|"red"| implement_end_red
-    implement_gate -->|"infra"| implement_end_infra
-    implement_gate -->|"timeout"| implement_end_timeout
-    implement_gate -->|"rate-limit"| implement_end_rate_limit
+%%{init: {"theme": "base", "securityLevel": "loose", "themeVariables": {"lineColor": "#3f3f46"}}}%%
+stateDiagram-v2
+  direction TB
+  classDef state fill:#fafafa,stroke:#52525b,color:#18181b
+  classDef ask fill:#fef9c3,stroke:#a16207,color:#713f12
+  classDef job fill:#ccfbf1,stroke:#0f766e,color:#134e4a,stroke-width:2px
+  classDef agent fill:#dbeafe,stroke:#1d4ed8,color:#1e3a8a,stroke-width:2px
+  classDef abschluss fill:#ffedd5,stroke:#9a3412,color:#7c2d12,stroke-width:3px
+  classDef waits fill:#fafafa,stroke:#52525b,color:#18181b,stroke-dasharray: 5 3
+  classDef foreign fill:#f3e8ff,stroke:#7e22ce,color:#581c87
+  classDef ticket fill:#042f2e,color:#f0fdfa,stroke:#042f2e,stroke-width:3px
+  classDef ended stroke-width: 3px,fill:#fafafa,stroke:#18181b,color:#18181b
+  state "sync" as sync
+  sync : Job
+  state "implement" as implement
+  implement : Job
+  [*] --> sync
+  sync --> implement : ok
+  click sync "#sync" "sync"
+  click implement "#job-implement" "Job implement"
+  class sync,implement job
+```
+
+### implement
+
+```mermaid
+%%{init: {"theme": "base", "securityLevel": "loose", "themeVariables": {"lineColor": "#3f3f46"}}}%%
+stateDiagram-v2
+  direction TB
+  classDef state fill:#fafafa,stroke:#52525b,color:#18181b
+  classDef ask fill:#fef9c3,stroke:#a16207,color:#713f12
+  classDef job fill:#ccfbf1,stroke:#0f766e,color:#134e4a,stroke-width:2px
+  classDef agent fill:#dbeafe,stroke:#1d4ed8,color:#1e3a8a,stroke-width:2px
+  classDef abschluss fill:#ffedd5,stroke:#9a3412,color:#7c2d12,stroke-width:3px
+  classDef waits fill:#fafafa,stroke:#52525b,color:#18181b,stroke-dasharray: 5 3
+  classDef foreign fill:#f3e8ff,stroke:#7e22ce,color:#581c87
+  classDef ticket fill:#042f2e,color:#f0fdfa,stroke:#042f2e,stroke-width:3px
+  classDef ended stroke-width: 3px,fill:#fafafa,stroke:#18181b,color:#18181b
+  state "prepare" as prepare
+  prepare : clone at the base, install
+  state "implementer" as implementer
+  implementer : Agent
+  state "commit" as commit
+  commit : commit; nothing committed: why
+  state "gate" as gate
+  gate : Job
+  state "rate-limit" as endRateLimit
+  endRateLimit : Job-Ende
+  state "infra" as endInfra
+  endInfra : Job-Ende
+  state "empty" as endEmpty
+  endEmpty : Job-Ende
+  state "ok" as endOk
+  endOk : Job-Ende
+  state "red" as endRed
+  endRed : Job-Ende
+  state "timeout" as endTimeout
+  endTimeout : Job-Ende
+  [*] --> prepare
+  prepare --> implementer : done
+  implementer --> commit : done
+  commit --> gate : commits
+  commit --> endRateLimit : rate-limit
+  commit --> endInfra : infra
+  commit --> endEmpty : empty
+  gate --> endOk : green
+  gate --> endRed : red
+  gate --> endInfra : infra
+  gate --> endTimeout : timeout
+  gate --> endRateLimit : rate-limit
+  click gate "#gate" "gate"
+  class prepare,commit state
+  class gate job
+  class implementer agent
+  class endRateLimit,endInfra,endEmpty,endOk,endRed,endTimeout ended
 ```
 
 | Step | Does | Outcome → next | Limit | Source |
@@ -384,25 +804,41 @@ flowchart TD
 | **prepare**: clone at the base, install | box | done → `implementer` |  | [ticketloop/jobflows.py:419](../../ticketloop/jobflows.py#L419) |
 | **implementer**: implementer agent | agent | done → `commit` |  | [ticketloop/jobflows.py:420](../../ticketloop/jobflows.py#L420) |
 | **commit**: commit; nothing committed: why | box | commits → `gate`, rate-limit → `end:rate-limit`, infra → `end:infra`, empty → `end:empty` |  | [ticketloop/jobflows.py:421](../../ticketloop/jobflows.py#L421) |
-| **gate**: hard gate | runs [gate](#flow-gate) | green → `end:ok`, red → `end:red`, infra → `end:infra`, timeout → `end:timeout`, rate-limit → `end:rate-limit` |  | [ticketloop/jobflows.py:427](../../ticketloop/jobflows.py#L427) |
+| **gate**: hard gate | runs [gate](#gate) | green → `end:ok`, red → `end:red`, infra → `end:infra`, timeout → `end:timeout`, rate-limit → `end:rate-limit` |  | [ticketloop/jobflows.py:427](../../ticketloop/jobflows.py#L427) |
 
-<a id="flow-review"></a>
-
-### Review (`review`)
+### review
 
 The supervisor turns the verdict into the agent-review status and a PR review.
 
 ```mermaid
-flowchart TD
-    review_start((" ")) --> review_prepare
-    review_prepare["<b>prepare</b><br/><small>checkout of the head, no install</small>"]
-    review_reviewer{{"<b>reviewer</b><br/><small>read-only reviewer, JSON verdict</small><br/><small><i>2 attempts</i></small>"}}
-    review_end_ok(["ok"])
-    review_end_no_verdict(["no-verdict"])
-    review_prepare -->|"done"| review_reviewer
-    review_reviewer -->|"verdict"| review_end_ok
-    review_reviewer -->|"no-verdict"| review_reviewer
-    review_reviewer -->|"gave-up"| review_end_no_verdict
+%%{init: {"theme": "base", "securityLevel": "loose", "themeVariables": {"lineColor": "#3f3f46"}}}%%
+stateDiagram-v2
+  direction TB
+  classDef state fill:#fafafa,stroke:#52525b,color:#18181b
+  classDef ask fill:#fef9c3,stroke:#a16207,color:#713f12
+  classDef job fill:#ccfbf1,stroke:#0f766e,color:#134e4a,stroke-width:2px
+  classDef agent fill:#dbeafe,stroke:#1d4ed8,color:#1e3a8a,stroke-width:2px
+  classDef abschluss fill:#ffedd5,stroke:#9a3412,color:#7c2d12,stroke-width:3px
+  classDef waits fill:#fafafa,stroke:#52525b,color:#18181b,stroke-dasharray: 5 3
+  classDef foreign fill:#f3e8ff,stroke:#7e22ce,color:#581c87
+  classDef ticket fill:#042f2e,color:#f0fdfa,stroke:#042f2e,stroke-width:3px
+  classDef ended stroke-width: 3px,fill:#fafafa,stroke:#18181b,color:#18181b
+  state "prepare" as prepare
+  prepare : checkout of the head, no install
+  state "reviewer" as reviewer
+  reviewer : Agent
+  state "ok" as endOk
+  endOk : Job-Ende
+  state "no-verdict" as endNoVerdict
+  endNoVerdict : Job-Ende
+  [*] --> prepare
+  prepare --> reviewer : done
+  reviewer --> endOk : verdict
+  reviewer --> reviewer : no-verdict, 2 attempts
+  reviewer --> endNoVerdict : gave-up
+  class prepare state
+  class reviewer agent
+  class endOk,endNoVerdict ended
 ```
 
 | Step | Does | Outcome → next | Limit | Source |
@@ -410,65 +846,112 @@ flowchart TD
 | **prepare**: checkout of the head, no install | box | done → `reviewer` |  | [ticketloop/jobflows.py:455](../../ticketloop/jobflows.py#L455) |
 | **reviewer**: read-only reviewer, JSON verdict | agent | verdict → `end:ok`, no-verdict → `reviewer`, gave-up → `end:no-verdict` | 2 attempts | [ticketloop/jobflows.py:456](../../ticketloop/jobflows.py#L456) |
 
-<a id="flow-review-fix"></a>
-
-### Review fix (`review-fix`)
+### review-fix
 
 ```mermaid
-flowchart TD
-    review_fix_start((" ")) --> review_fix_prepare
-    review_fix_prepare["<b>prepare</b><br/><small>clone at the PR head, install</small>"]
-    review_fix_implementer{{"<b>implementer</b><br/><small>implementer on the findings, committed</small>"}}
-    review_fix_gate[["<b>gate</b><br/><small>hard gate</small>"]]
-    review_fix_end_ok(["ok"])
-    review_fix_end_red(["red"])
-    review_fix_end_infra(["infra"])
-    review_fix_end_timeout(["timeout"])
-    review_fix_end_rate_limit(["rate-limit"])
-    review_fix_prepare -->|"done"| review_fix_implementer
-    review_fix_implementer -->|"done"| review_fix_gate
-    review_fix_gate -->|"green"| review_fix_end_ok
-    review_fix_gate -->|"red"| review_fix_end_red
-    review_fix_gate -->|"infra"| review_fix_end_infra
-    review_fix_gate -->|"timeout"| review_fix_end_timeout
-    review_fix_gate -->|"rate-limit"| review_fix_end_rate_limit
+%%{init: {"theme": "base", "securityLevel": "loose", "themeVariables": {"lineColor": "#3f3f46"}}}%%
+stateDiagram-v2
+  direction TB
+  classDef state fill:#fafafa,stroke:#52525b,color:#18181b
+  classDef ask fill:#fef9c3,stroke:#a16207,color:#713f12
+  classDef job fill:#ccfbf1,stroke:#0f766e,color:#134e4a,stroke-width:2px
+  classDef agent fill:#dbeafe,stroke:#1d4ed8,color:#1e3a8a,stroke-width:2px
+  classDef abschluss fill:#ffedd5,stroke:#9a3412,color:#7c2d12,stroke-width:3px
+  classDef waits fill:#fafafa,stroke:#52525b,color:#18181b,stroke-dasharray: 5 3
+  classDef foreign fill:#f3e8ff,stroke:#7e22ce,color:#581c87
+  classDef ticket fill:#042f2e,color:#f0fdfa,stroke:#042f2e,stroke-width:3px
+  classDef ended stroke-width: 3px,fill:#fafafa,stroke:#18181b,color:#18181b
+  state "prepare" as prepare
+  prepare : clone at the PR head, install
+  state "implementer" as implementer
+  implementer : Agent
+  state "gate" as gate
+  gate : Job
+  state "ok" as endOk
+  endOk : Job-Ende
+  state "red" as endRed
+  endRed : Job-Ende
+  state "infra" as endInfra
+  endInfra : Job-Ende
+  state "timeout" as endTimeout
+  endTimeout : Job-Ende
+  state "rate-limit" as endRateLimit
+  endRateLimit : Job-Ende
+  [*] --> prepare
+  prepare --> implementer : done
+  implementer --> gate : done
+  gate --> endOk : green
+  gate --> endRed : red
+  gate --> endInfra : infra
+  gate --> endTimeout : timeout
+  gate --> endRateLimit : rate-limit
+  click gate "#gate" "gate"
+  class prepare state
+  class gate job
+  class implementer agent
+  class endOk,endRed,endInfra,endTimeout,endRateLimit ended
 ```
 
 | Step | Does | Outcome → next | Limit | Source |
 |---|---|---|---|---|
 | **prepare**: clone at the PR head, install | box | done → `implementer` |  | [ticketloop/jobflows.py:494](../../ticketloop/jobflows.py#L494) |
 | **implementer**: implementer on the findings, committed | agent | done → `gate` |  | [ticketloop/jobflows.py:495](../../ticketloop/jobflows.py#L495) |
-| **gate**: hard gate | runs [gate](#flow-gate) | green → `end:ok`, red → `end:red`, infra → `end:infra`, timeout → `end:timeout`, rate-limit → `end:rate-limit` |  | [ticketloop/jobflows.py:496](../../ticketloop/jobflows.py#L496) |
+| **gate**: hard gate | runs [gate](#gate) | green → `end:ok`, red → `end:red`, infra → `end:infra`, timeout → `end:timeout`, rate-limit → `end:rate-limit` |  | [ticketloop/jobflows.py:496](../../ticketloop/jobflows.py#L496) |
 
-<a id="flow-resolve"></a>
-
-### Conflict resolution (`resolve`)
+### resolve
 
 ```mermaid
-flowchart TD
-    resolve_start((" ")) --> resolve_prepare
-    resolve_prepare["<b>prepare</b><br/><small>clone at the PR head, install</small>"]
-    resolve_merge["<b>merge</b><br/><small>merge the base</small>"]
-    resolve_resolver{{"<b>resolver</b><br/><small>resolver agent on the conflicts</small>"}}
-    resolve_check["<b>check</b><br/><small>merge concluded, no markers, no commits of the base lost</small>"]
-    resolve_gate[["<b>gate</b><br/><small>hard gate</small>"]]
-    resolve_end_unresolved(["unresolved"])
-    resolve_end_ok(["ok"])
-    resolve_end_red(["red"])
-    resolve_end_infra(["infra"])
-    resolve_end_timeout(["timeout"])
-    resolve_end_rate_limit(["rate-limit"])
-    resolve_prepare -->|"done"| resolve_merge
-    resolve_merge -->|"clean"| resolve_gate
-    resolve_merge -->|"conflict"| resolve_resolver
-    resolve_resolver -->|"done"| resolve_check
-    resolve_check -->|"ok"| resolve_gate
-    resolve_check -->|"problem"| resolve_end_unresolved
-    resolve_gate -->|"green"| resolve_end_ok
-    resolve_gate -->|"red"| resolve_end_red
-    resolve_gate -->|"infra"| resolve_end_infra
-    resolve_gate -->|"timeout"| resolve_end_timeout
-    resolve_gate -->|"rate-limit"| resolve_end_rate_limit
+%%{init: {"theme": "base", "securityLevel": "loose", "themeVariables": {"lineColor": "#3f3f46"}}}%%
+stateDiagram-v2
+  direction TB
+  classDef state fill:#fafafa,stroke:#52525b,color:#18181b
+  classDef ask fill:#fef9c3,stroke:#a16207,color:#713f12
+  classDef job fill:#ccfbf1,stroke:#0f766e,color:#134e4a,stroke-width:2px
+  classDef agent fill:#dbeafe,stroke:#1d4ed8,color:#1e3a8a,stroke-width:2px
+  classDef abschluss fill:#ffedd5,stroke:#9a3412,color:#7c2d12,stroke-width:3px
+  classDef waits fill:#fafafa,stroke:#52525b,color:#18181b,stroke-dasharray: 5 3
+  classDef foreign fill:#f3e8ff,stroke:#7e22ce,color:#581c87
+  classDef ticket fill:#042f2e,color:#f0fdfa,stroke:#042f2e,stroke-width:3px
+  classDef ended stroke-width: 3px,fill:#fafafa,stroke:#18181b,color:#18181b
+  state "prepare" as prepare
+  prepare : clone at the PR head, install
+  state "merge" as merge
+  merge : merge the base
+  state "resolver" as resolver
+  resolver : Agent
+  state "check" as check
+  check : merge concluded, no markers, no commits of the base lost
+  state "gate" as gate
+  gate : Job
+  state "unresolved" as endUnresolved
+  endUnresolved : Job-Ende
+  state "ok" as endOk
+  endOk : Job-Ende
+  state "red" as endRed
+  endRed : Job-Ende
+  state "infra" as endInfra
+  endInfra : Job-Ende
+  state "timeout" as endTimeout
+  endTimeout : Job-Ende
+  state "rate-limit" as endRateLimit
+  endRateLimit : Job-Ende
+  [*] --> prepare
+  prepare --> merge : done
+  merge --> gate : clean
+  merge --> resolver : conflict
+  resolver --> check : done
+  check --> gate : ok
+  check --> endUnresolved : problem
+  gate --> endOk : green
+  gate --> endRed : red
+  gate --> endInfra : infra
+  gate --> endTimeout : timeout
+  gate --> endRateLimit : rate-limit
+  click gate "#gate" "gate"
+  class prepare,merge,check state
+  class gate job
+  class resolver agent
+  class endUnresolved,endOk,endRed,endInfra,endTimeout,endRateLimit ended
 ```
 
 | Step | Does | Outcome → next | Limit | Source |
@@ -477,24 +960,39 @@ flowchart TD
 | **merge**: merge the base | box | clean → `gate`, conflict → `resolver` |  | [ticketloop/jobflows.py:535](../../ticketloop/jobflows.py#L535) |
 | **resolver**: resolver agent on the conflicts | agent | done → `check` |  | [ticketloop/jobflows.py:536](../../ticketloop/jobflows.py#L536) |
 | **check**: merge concluded, no markers, no commits of the base lost | box | ok → `gate`, problem → `end:unresolved` |  | [ticketloop/jobflows.py:537](../../ticketloop/jobflows.py#L537) |
-| **gate**: hard gate | runs [gate](#flow-gate) | green → `end:ok`, red → `end:red`, infra → `end:infra`, timeout → `end:timeout`, rate-limit → `end:rate-limit` |  | [ticketloop/jobflows.py:543](../../ticketloop/jobflows.py#L543) |
+| **gate**: hard gate | runs [gate](#gate) | green → `end:ok`, red → `end:red`, infra → `end:infra`, timeout → `end:timeout`, rate-limit → `end:rate-limit` |  | [ticketloop/jobflows.py:543](../../ticketloop/jobflows.py#L543) |
 
-<a id="flow-sync"></a>
-
-### Sync with the integration branch (`sync`)
+### sync
 
 A git merge, no agent; conflicts are left to the epic end.
 
 ```mermaid
-flowchart TD
-    sync_start((" ")) --> sync_prepare
-    sync_prepare["<b>prepare</b><br/><small>clone at the epic branch, no install</small>"]
-    sync_merge["<b>merge</b><br/><small>merge the integration branch</small>"]
-    sync_end_ok(["ok"])
-    sync_end_conflict(["conflict"])
-    sync_prepare -->|"done"| sync_merge
-    sync_merge -->|"merged"| sync_end_ok
-    sync_merge -->|"conflict"| sync_end_conflict
+%%{init: {"theme": "base", "securityLevel": "loose", "themeVariables": {"lineColor": "#3f3f46"}}}%%
+stateDiagram-v2
+  direction TB
+  classDef state fill:#fafafa,stroke:#52525b,color:#18181b
+  classDef ask fill:#fef9c3,stroke:#a16207,color:#713f12
+  classDef job fill:#ccfbf1,stroke:#0f766e,color:#134e4a,stroke-width:2px
+  classDef agent fill:#dbeafe,stroke:#1d4ed8,color:#1e3a8a,stroke-width:2px
+  classDef abschluss fill:#ffedd5,stroke:#9a3412,color:#7c2d12,stroke-width:3px
+  classDef waits fill:#fafafa,stroke:#52525b,color:#18181b,stroke-dasharray: 5 3
+  classDef foreign fill:#f3e8ff,stroke:#7e22ce,color:#581c87
+  classDef ticket fill:#042f2e,color:#f0fdfa,stroke:#042f2e,stroke-width:3px
+  classDef ended stroke-width: 3px,fill:#fafafa,stroke:#18181b,color:#18181b
+  state "prepare" as prepare
+  prepare : clone at the epic branch, no install
+  state "merge" as merge
+  merge : merge the integration branch
+  state "ok" as endOk
+  endOk : Job-Ende
+  state "conflict" as endConflict
+  endConflict : Job-Ende
+  [*] --> prepare
+  prepare --> merge : done
+  merge --> endOk : merged
+  merge --> endConflict : conflict
+  class prepare,merge state
+  class endOk,endConflict ended
 ```
 
 | Step | Does | Outcome → next | Limit | Source |
@@ -502,28 +1000,48 @@ flowchart TD
 | **prepare**: clone at the epic branch, no install | box | done → `merge` |  | [ticketloop/jobflows.py:567](../../ticketloop/jobflows.py#L567) |
 | **merge**: merge the integration branch | box | merged → `end:ok`, conflict → `end:conflict` |  | [ticketloop/jobflows.py:568](../../ticketloop/jobflows.py#L568) |
 
-<a id="flow-branch-review"></a>
-
-### branch-review (`branch-review`)
+### branch-review
 
 ```mermaid
-flowchart TD
-    branch_review_start((" ")) --> branch_review_prepare
-    branch_review_prepare["<b>prepare</b><br/><small>clone at the branch, install</small>"]
-    branch_review_merge["<b>merge</b><br/><small>merge the integration branch</small>"]
-    branch_review_reviewer{{"<b>reviewer</b><br/><small>Claude Code: the refactoring pass over the branch's diff</small>"}}
-    branch_review_commit["<b>commit</b><br/><small>commit</small>"]
-    branch_review_end_conflict(["conflict"])
-    branch_review_end_rate_limit(["rate-limit"])
-    branch_review_end_infra(["infra"])
-    branch_review_end_ok(["ok"])
-    branch_review_prepare -->|"done"| branch_review_merge
-    branch_review_merge -->|"merged"| branch_review_reviewer
-    branch_review_merge -->|"conflict"| branch_review_end_conflict
-    branch_review_reviewer -->|"done"| branch_review_commit
-    branch_review_reviewer -->|"rate-limit"| branch_review_end_rate_limit
-    branch_review_reviewer -->|"infra"| branch_review_end_infra
-    branch_review_commit -->|"done"| branch_review_end_ok
+%%{init: {"theme": "base", "securityLevel": "loose", "themeVariables": {"lineColor": "#3f3f46"}}}%%
+stateDiagram-v2
+  direction TB
+  classDef state fill:#fafafa,stroke:#52525b,color:#18181b
+  classDef ask fill:#fef9c3,stroke:#a16207,color:#713f12
+  classDef job fill:#ccfbf1,stroke:#0f766e,color:#134e4a,stroke-width:2px
+  classDef agent fill:#dbeafe,stroke:#1d4ed8,color:#1e3a8a,stroke-width:2px
+  classDef abschluss fill:#ffedd5,stroke:#9a3412,color:#7c2d12,stroke-width:3px
+  classDef waits fill:#fafafa,stroke:#52525b,color:#18181b,stroke-dasharray: 5 3
+  classDef foreign fill:#f3e8ff,stroke:#7e22ce,color:#581c87
+  classDef ticket fill:#042f2e,color:#f0fdfa,stroke:#042f2e,stroke-width:3px
+  classDef ended stroke-width: 3px,fill:#fafafa,stroke:#18181b,color:#18181b
+  state "prepare" as prepare
+  prepare : clone at the branch, install
+  state "merge" as merge
+  merge : merge the integration branch
+  state "reviewer" as reviewer
+  reviewer : Agent
+  state "commit" as commit
+  commit : commit
+  state "conflict" as endConflict
+  endConflict : Job-Ende
+  state "rate-limit" as endRateLimit
+  endRateLimit : Job-Ende
+  state "infra" as endInfra
+  endInfra : Job-Ende
+  state "ok" as endOk
+  endOk : Job-Ende
+  [*] --> prepare
+  prepare --> merge : done
+  merge --> reviewer : merged
+  merge --> endConflict : conflict
+  reviewer --> commit : done
+  reviewer --> endRateLimit : rate-limit
+  reviewer --> endInfra : infra
+  commit --> endOk : done
+  class prepare,merge,commit state
+  class reviewer agent
+  class endConflict,endRateLimit,endInfra,endOk ended
 ```
 
 | Step | Does | Outcome → next | Limit | Source |
@@ -533,45 +1051,73 @@ flowchart TD
 | **reviewer**: Claude Code: the refactoring pass over the branch's diff | agent | done → `commit`, rate-limit → `end:rate-limit`, infra → `end:infra` |  | [ticketloop/jobflows.py:613](../../ticketloop/jobflows.py#L613) |
 | **commit**: commit | box | done → `end:ok` |  | [ticketloop/jobflows.py:620](../../ticketloop/jobflows.py#L620) |
 
-<a id="flow-pr-fix"></a>
-
-### CI fix round (`pr-fix`)
+### pr-fix
 
 One round per job; the round counter and its limit are the lifecycle's.
 
 ```mermaid
-flowchart TD
-    pr_fix_start((" ")) --> pr_fix_ci_findings
-    pr_fix_ci_findings["<b>ci-findings</b><br/><small>red checks' logs and reports as findings; same as the two rounds before?</small><br/><small><i>limit: pr_fix_rounds</i></small>"]
-    pr_fix_prepare["<b>prepare</b><br/><small>clone at the PR head, install</small>"]
-    pr_fix_preflight["<b>preflight</b><br/><small>services and tools up</small>"]
-    pr_fix_preexisting["<b>preexisting</b><br/><small>the same failures on the integration branch?</small>"]
-    pr_fix_fixer{{"<b>fixer</b><br/><small>implementer on the red checks</small>"}}
-    pr_fix_commit["<b>commit</b><br/><small>commit; nothing committed: why</small>"]
-    pr_fix_recheck[["<b>recheck</b><br/><small>local re-check (pushed whatever it says)</small>"]]
-    pr_fix_end_no_progress(["no-progress"])
-    pr_fix_end_infra(["infra"])
-    pr_fix_end_preexisting(["preexisting"])
-    pr_fix_end_timeout(["timeout"])
-    pr_fix_end_rate_limit(["rate-limit"])
-    pr_fix_end_empty(["empty"])
-    pr_fix_end_ok(["ok"])
-    pr_fix_ci_findings -->|"new"| pr_fix_prepare
-    pr_fix_ci_findings -->|"stuck"| pr_fix_end_no_progress
-    pr_fix_prepare -->|"done"| pr_fix_preflight
-    pr_fix_preflight -->|"ok"| pr_fix_preexisting
-    pr_fix_preflight -->|"broken"| pr_fix_end_infra
-    pr_fix_preexisting -->|"none"| pr_fix_fixer
-    pr_fix_preexisting -->|"found"| pr_fix_end_preexisting
-    pr_fix_preexisting -->|"timeout"| pr_fix_end_timeout
-    pr_fix_fixer -->|"done"| pr_fix_commit
-    pr_fix_commit -->|"commits"| pr_fix_recheck
-    pr_fix_commit -->|"rate-limit"| pr_fix_end_rate_limit
-    pr_fix_commit -->|"empty"| pr_fix_end_empty
-    pr_fix_recheck -->|"green"| pr_fix_end_ok
-    pr_fix_recheck -->|"red"| pr_fix_end_ok
-    pr_fix_recheck -->|"timeout"| pr_fix_end_ok
-    pr_fix_recheck -->|"rate-limit"| pr_fix_end_ok
+%%{init: {"theme": "base", "securityLevel": "loose", "themeVariables": {"lineColor": "#3f3f46"}}}%%
+stateDiagram-v2
+  direction TB
+  classDef state fill:#fafafa,stroke:#52525b,color:#18181b
+  classDef ask fill:#fef9c3,stroke:#a16207,color:#713f12
+  classDef job fill:#ccfbf1,stroke:#0f766e,color:#134e4a,stroke-width:2px
+  classDef agent fill:#dbeafe,stroke:#1d4ed8,color:#1e3a8a,stroke-width:2px
+  classDef abschluss fill:#ffedd5,stroke:#9a3412,color:#7c2d12,stroke-width:3px
+  classDef waits fill:#fafafa,stroke:#52525b,color:#18181b,stroke-dasharray: 5 3
+  classDef foreign fill:#f3e8ff,stroke:#7e22ce,color:#581c87
+  classDef ticket fill:#042f2e,color:#f0fdfa,stroke:#042f2e,stroke-width:3px
+  classDef ended stroke-width: 3px,fill:#fafafa,stroke:#18181b,color:#18181b
+  state "ci-findings" as ciFindings
+  ciFindings : red checks' logs and reports as findings; same as the two rounds before?
+  state "prepare" as prepare
+  prepare : clone at the PR head, install
+  state "preflight" as preflight
+  preflight : services and tools up
+  state "preexisting" as preexisting
+  preexisting : the same failures on the integration branch?
+  state "fixer" as fixer
+  fixer : Agent
+  state "commit" as commit
+  commit : commit; nothing committed: why
+  state "recheck" as recheck
+  recheck : Job
+  state "no-progress" as endNoProgress
+  endNoProgress : Job-Ende
+  state "infra" as endInfra
+  endInfra : Job-Ende
+  state "preexisting" as endPreexisting
+  endPreexisting : Job-Ende
+  state "timeout" as endTimeout
+  endTimeout : Job-Ende
+  state "rate-limit" as endRateLimit
+  endRateLimit : Job-Ende
+  state "empty" as endEmpty
+  endEmpty : Job-Ende
+  state "ok" as endOk
+  endOk : Job-Ende
+  [*] --> ciFindings
+  ciFindings --> prepare : new
+  ciFindings --> endNoProgress : stuck
+  prepare --> preflight : done
+  preflight --> preexisting : ok
+  preflight --> endInfra : broken
+  preexisting --> fixer : none
+  preexisting --> endPreexisting : found
+  preexisting --> endTimeout : timeout
+  fixer --> commit : done
+  commit --> recheck : commits
+  commit --> endRateLimit : rate-limit
+  commit --> endEmpty : empty
+  recheck --> endOk : green
+  recheck --> endOk : red
+  recheck --> endOk : timeout
+  recheck --> endOk : rate-limit
+  click recheck "#pr-fix-recheck" "pr-fix-recheck"
+  class ciFindings,prepare,preflight,preexisting,commit state
+  class recheck job
+  class fixer agent
+  class endNoProgress,endInfra,endPreexisting,endTimeout,endRateLimit,endEmpty,endOk ended
 ```
 
 | Step | Does | Outcome → next | Limit | Source |
@@ -582,22 +1128,37 @@ flowchart TD
 | **preexisting**: the same failures on the integration branch? | box | none → `fixer`, found → `end:preexisting`, timeout → `end:timeout` |  | [ticketloop/jobflows.py:729](../../ticketloop/jobflows.py#L729) |
 | **fixer**: implementer on the red checks | agent | done → `commit` |  | [ticketloop/jobflows.py:735](../../ticketloop/jobflows.py#L735) |
 | **commit**: commit; nothing committed: why | box | commits → `recheck`, rate-limit → `end:rate-limit`, empty → `end:empty` |  | [ticketloop/jobflows.py:736](../../ticketloop/jobflows.py#L736) |
-| **recheck**: local re-check (pushed whatever it says) | runs [pr-fix-recheck](#flow-pr-fix-recheck) | green → `end:ok`, red → `end:ok`, timeout → `end:ok`, rate-limit → `end:ok` |  | [ticketloop/jobflows.py:742](../../ticketloop/jobflows.py#L742) |
+| **recheck**: local re-check (pushed whatever it says) | runs [pr-fix-recheck](#pr-fix-recheck) | green → `end:ok`, red → `end:ok`, timeout → `end:ok`, rate-limit → `end:ok` |  | [ticketloop/jobflows.py:742](../../ticketloop/jobflows.py#L742) |
 
-<a id="flow-live-verify"></a>
-
-### Live verification (`live-verify`)
+### live-verify
 
 The supervisor posts the verdict table, uploads the screenshots and sets live-verification.
 
 ```mermaid
-flowchart TD
-    live_verify_start((" ")) --> live_verify_prepare
-    live_verify_prepare["<b>prepare</b><br/><small>checkout of the head, install</small>"]
-    live_verify_verifier{{"<b>verifier</b><br/><small>Claude Code with Playwright and the project's verify skill</small>"}}
-    live_verify_end_ok(["ok"])
-    live_verify_prepare -->|"done"| live_verify_verifier
-    live_verify_verifier -->|"done"| live_verify_end_ok
+%%{init: {"theme": "base", "securityLevel": "loose", "themeVariables": {"lineColor": "#3f3f46"}}}%%
+stateDiagram-v2
+  direction TB
+  classDef state fill:#fafafa,stroke:#52525b,color:#18181b
+  classDef ask fill:#fef9c3,stroke:#a16207,color:#713f12
+  classDef job fill:#ccfbf1,stroke:#0f766e,color:#134e4a,stroke-width:2px
+  classDef agent fill:#dbeafe,stroke:#1d4ed8,color:#1e3a8a,stroke-width:2px
+  classDef abschluss fill:#ffedd5,stroke:#9a3412,color:#7c2d12,stroke-width:3px
+  classDef waits fill:#fafafa,stroke:#52525b,color:#18181b,stroke-dasharray: 5 3
+  classDef foreign fill:#f3e8ff,stroke:#7e22ce,color:#581c87
+  classDef ticket fill:#042f2e,color:#f0fdfa,stroke:#042f2e,stroke-width:3px
+  classDef ended stroke-width: 3px,fill:#fafafa,stroke:#18181b,color:#18181b
+  state "prepare" as prepare
+  prepare : checkout of the head, install
+  state "verifier" as verifier
+  verifier : Agent
+  state "ok" as endOk
+  endOk : Job-Ende
+  [*] --> prepare
+  prepare --> verifier : done
+  verifier --> endOk : done
+  class prepare state
+  class verifier agent
+  class endOk ended
 ```
 
 | Step | Does | Outcome → next | Limit | Source |
@@ -605,22 +1166,39 @@ flowchart TD
 | **prepare**: checkout of the head, install | box | done → `verifier` |  | [ticketloop/jobflows.py:776](../../ticketloop/jobflows.py#L776) |
 | **verifier**: Claude Code with Playwright and the project's verify skill | agent | done → `end:ok` |  | [ticketloop/jobflows.py:777](../../ticketloop/jobflows.py#L777) |
 
-<a id="flow-pr-describe"></a>
-
-### PR description (`pr-describe`)
+### pr-describe
 
 ```mermaid
-flowchart TD
-    pr_describe_start((" ")) --> pr_describe_prepare
-    pr_describe_prepare["<b>prepare</b><br/><small>checkout of the head, no install</small>"]
-    pr_describe_describer{{"<b>describer</b><br/><small>Claude Code with the project's pr skill writes the PR text</small>"}}
-    pr_describe_end_ok(["ok"])
-    pr_describe_end_rate_limit(["rate-limit"])
-    pr_describe_end_empty(["empty"])
-    pr_describe_prepare -->|"done"| pr_describe_describer
-    pr_describe_describer -->|"written"| pr_describe_end_ok
-    pr_describe_describer -->|"rate-limit"| pr_describe_end_rate_limit
-    pr_describe_describer -->|"empty"| pr_describe_end_empty
+%%{init: {"theme": "base", "securityLevel": "loose", "themeVariables": {"lineColor": "#3f3f46"}}}%%
+stateDiagram-v2
+  direction TB
+  classDef state fill:#fafafa,stroke:#52525b,color:#18181b
+  classDef ask fill:#fef9c3,stroke:#a16207,color:#713f12
+  classDef job fill:#ccfbf1,stroke:#0f766e,color:#134e4a,stroke-width:2px
+  classDef agent fill:#dbeafe,stroke:#1d4ed8,color:#1e3a8a,stroke-width:2px
+  classDef abschluss fill:#ffedd5,stroke:#9a3412,color:#7c2d12,stroke-width:3px
+  classDef waits fill:#fafafa,stroke:#52525b,color:#18181b,stroke-dasharray: 5 3
+  classDef foreign fill:#f3e8ff,stroke:#7e22ce,color:#581c87
+  classDef ticket fill:#042f2e,color:#f0fdfa,stroke:#042f2e,stroke-width:3px
+  classDef ended stroke-width: 3px,fill:#fafafa,stroke:#18181b,color:#18181b
+  state "prepare" as prepare
+  prepare : checkout of the head, no install
+  state "describer" as describer
+  describer : Agent
+  state "ok" as endOk
+  endOk : Job-Ende
+  state "rate-limit" as endRateLimit
+  endRateLimit : Job-Ende
+  state "empty" as endEmpty
+  endEmpty : Job-Ende
+  [*] --> prepare
+  prepare --> describer : done
+  describer --> endOk : written
+  describer --> endRateLimit : rate-limit
+  describer --> endEmpty : empty
+  class prepare state
+  class describer agent
+  class endOk,endRateLimit,endEmpty ended
 ```
 
 | Step | Does | Outcome → next | Limit | Source |
@@ -628,51 +1206,78 @@ flowchart TD
 | **prepare**: checkout of the head, no install | box | done → `describer` |  | [ticketloop/jobflows.py:806](../../ticketloop/jobflows.py#L806) |
 | **describer**: Claude Code with the project's pr skill writes the PR text | agent | written → `end:ok`, rate-limit → `end:rate-limit`, empty → `end:empty` |  | [ticketloop/jobflows.py:807](../../ticketloop/jobflows.py#L807) |
 
-<a id="flow-gate"></a>
-
-### Hard gate (`gate`)
+### gate
 
 The loop every code-changing job runs before its commits leave the container.
 
 ```mermaid
-flowchart TD
-    gate_start((" ")) --> gate_preflight
-    gate_preflight["<b>preflight</b><br/><small>services and tools up</small>"]
-    gate_autofix["<b>autofix</b><br/><small>prettier and eslint --fix, committed</small>"]
-    gate_verify["<b>verify</b><br/><small>static checks, related tests, coverage; failed files once more (flaky)</small>"]
-    gate_round("<b>round</b><br/><small>rounds left, progress made?</small>")
-    gate_fix{{"<b>fix</b><br/><small>fixer with every finding, committed</small><br/><small><i>limit: gate_rounds</i></small>"}}
-    gate_recheck["<b>recheck</b><br/><small>autofix, then what was red and what the fixer touched</small>"]
-    gate_verdict["<b>verdict</b><br/><small>only flaky left: green</small>"]
-    gate_postflight["<b>postflight</b><br/><small>red because the stack died?</small>"]
-    gate_clean("<b>clean</b><br/><small>nothing red</small>")
-    gate_timed_out["<b>timed-out</b><br/><small>gate_timeout_sec spent</small>"]
-    gate_end_infra(["infra"])
-    gate_end_rate_limit(["rate-limit"])
-    gate_end_green(["green"])
-    gate_end_red(["red"])
-    gate_end_timeout(["timeout"])
-    gate_preflight -->|"ok"| gate_autofix
-    gate_preflight -->|"broken"| gate_end_infra
-    gate_autofix -->|"done"| gate_verify
-    gate_autofix -->|"timeout"| gate_timed_out
-    gate_verify -->|"green"| gate_clean
-    gate_verify -->|"red"| gate_round
-    gate_verify -->|"timeout"| gate_timed_out
-    gate_round -->|"fix"| gate_fix
-    gate_round -->|"stop"| gate_verdict
-    gate_fix -->|"changed"| gate_recheck
-    gate_fix -->|"unchanged"| gate_round
-    gate_fix -->|"rate-limit"| gate_end_rate_limit
-    gate_recheck -->|"green"| gate_clean
-    gate_recheck -->|"red"| gate_round
-    gate_recheck -->|"timeout"| gate_timed_out
-    gate_verdict -->|"green"| gate_end_green
-    gate_verdict -->|"red"| gate_postflight
-    gate_postflight -->|"ok"| gate_end_red
-    gate_postflight -->|"broken"| gate_end_infra
-    gate_clean -->|"done"| gate_end_green
-    gate_timed_out -->|"done"| gate_end_timeout
+%%{init: {"theme": "base", "securityLevel": "loose", "themeVariables": {"lineColor": "#3f3f46"}}}%%
+stateDiagram-v2
+  direction TB
+  classDef state fill:#fafafa,stroke:#52525b,color:#18181b
+  classDef ask fill:#fef9c3,stroke:#a16207,color:#713f12
+  classDef job fill:#ccfbf1,stroke:#0f766e,color:#134e4a,stroke-width:2px
+  classDef agent fill:#dbeafe,stroke:#1d4ed8,color:#1e3a8a,stroke-width:2px
+  classDef abschluss fill:#ffedd5,stroke:#9a3412,color:#7c2d12,stroke-width:3px
+  classDef waits fill:#fafafa,stroke:#52525b,color:#18181b,stroke-dasharray: 5 3
+  classDef foreign fill:#f3e8ff,stroke:#7e22ce,color:#581c87
+  classDef ticket fill:#042f2e,color:#f0fdfa,stroke:#042f2e,stroke-width:3px
+  classDef ended stroke-width: 3px,fill:#fafafa,stroke:#18181b,color:#18181b
+  state "preflight" as preflight
+  preflight : services and tools up
+  state "autofix" as autofix
+  autofix : prettier and eslint --fix, committed
+  state "verify" as verify
+  verify : static checks, related tests, coverage; failed files once more (flaky)
+  state "round" as round
+  round : rounds left, progress made?
+  state "fix" as fix
+  fix : Agent
+  state "recheck" as recheck
+  recheck : autofix, then what was red and what the fixer touched
+  state "verdict" as verdict
+  verdict : only flaky left: green
+  state "postflight" as postflight
+  postflight : red because the stack died?
+  state "clean" as clean
+  clean : nothing red
+  state "timed-out" as timedOut
+  timedOut : gate_timeout_sec spent
+  state "infra" as endInfra
+  endInfra : Job-Ende
+  state "rate-limit" as endRateLimit
+  endRateLimit : Job-Ende
+  state "green" as endGreen
+  endGreen : Job-Ende
+  state "red" as endRed
+  endRed : Job-Ende
+  state "timeout" as endTimeout
+  endTimeout : Job-Ende
+  [*] --> preflight
+  preflight --> autofix : ok
+  preflight --> endInfra : broken
+  autofix --> verify : done
+  autofix --> timedOut : timeout
+  verify --> clean : green
+  verify --> round : red
+  verify --> timedOut : timeout
+  round --> fix : fix, limit: gate_rounds
+  round --> verdict : stop
+  fix --> recheck : changed
+  fix --> round : unchanged
+  fix --> endRateLimit : rate-limit
+  recheck --> clean : green
+  recheck --> round : red
+  recheck --> timedOut : timeout
+  verdict --> endGreen : green
+  verdict --> postflight : red
+  postflight --> endRed : ok
+  postflight --> endInfra : broken
+  clean --> endGreen : done
+  timedOut --> endTimeout : done
+  class preflight,autofix,verify,round,recheck,verdict,postflight,clean,timedOut state
+  class fix agent
+  class endInfra,endRateLimit,endGreen,endRed,endTimeout ended
 ```
 
 | Step | Does | Outcome → next | Limit | Source |
@@ -688,44 +1293,68 @@ flowchart TD
 | **clean**: nothing red | host | done → `end:green` |  | [ticketloop/jobflows.py:318](../../ticketloop/jobflows.py#L318) |
 | **timed-out**: gate_timeout_sec spent | box | done → `end:timeout` |  | [ticketloop/jobflows.py:319](../../ticketloop/jobflows.py#L319) |
 
-<a id="flow-pr-fix-recheck"></a>
-
-### Local re-check after a CI fix (`pr-fix-recheck`)
+### pr-fix-recheck
 
 CI judges the pushed state; this only catches what can be seen before the push.
 
 ```mermaid
-flowchart TD
-    pr_fix_recheck_start((" ")) --> pr_fix_recheck_autofix
-    pr_fix_recheck_autofix["<b>autofix</b><br/><small>autofix what the CI fix changed</small>"]
-    pr_fix_recheck_recheck_ci["<b>recheck-ci</b><br/><small>re-check what CI found red, where it can run locally</small>"]
-    pr_fix_recheck_round("<b>round</b><br/><small>rounds left, progress made?</small>")
-    pr_fix_recheck_fix{{"<b>fix</b><br/><small>fixer with every finding, committed</small><br/><small><i>limit: pr_fix_local_rounds</i></small>"}}
-    pr_fix_recheck_recheck["<b>recheck</b><br/><small>autofix, then what was red and what the fixer touched</small>"]
-    pr_fix_recheck_verdict["<b>verdict</b><br/><small>only flaky left: green</small>"]
-    pr_fix_recheck_clean("<b>clean</b><br/><small>nothing red</small>")
-    pr_fix_recheck_timed_out["<b>timed-out</b><br/><small>gate_timeout_sec spent</small>"]
-    pr_fix_recheck_end_rate_limit(["rate-limit"])
-    pr_fix_recheck_end_green(["green"])
-    pr_fix_recheck_end_red(["red"])
-    pr_fix_recheck_end_timeout(["timeout"])
-    pr_fix_recheck_autofix -->|"done"| pr_fix_recheck_recheck_ci
-    pr_fix_recheck_autofix -->|"timeout"| pr_fix_recheck_timed_out
-    pr_fix_recheck_recheck_ci -->|"green"| pr_fix_recheck_clean
-    pr_fix_recheck_recheck_ci -->|"red"| pr_fix_recheck_round
-    pr_fix_recheck_recheck_ci -->|"timeout"| pr_fix_recheck_timed_out
-    pr_fix_recheck_round -->|"fix"| pr_fix_recheck_fix
-    pr_fix_recheck_round -->|"stop"| pr_fix_recheck_verdict
-    pr_fix_recheck_fix -->|"changed"| pr_fix_recheck_recheck
-    pr_fix_recheck_fix -->|"unchanged"| pr_fix_recheck_round
-    pr_fix_recheck_fix -->|"rate-limit"| pr_fix_recheck_end_rate_limit
-    pr_fix_recheck_recheck -->|"green"| pr_fix_recheck_clean
-    pr_fix_recheck_recheck -->|"red"| pr_fix_recheck_round
-    pr_fix_recheck_recheck -->|"timeout"| pr_fix_recheck_timed_out
-    pr_fix_recheck_verdict -->|"green"| pr_fix_recheck_end_green
-    pr_fix_recheck_verdict -->|"red"| pr_fix_recheck_end_red
-    pr_fix_recheck_clean -->|"done"| pr_fix_recheck_end_green
-    pr_fix_recheck_timed_out -->|"done"| pr_fix_recheck_end_timeout
+%%{init: {"theme": "base", "securityLevel": "loose", "themeVariables": {"lineColor": "#3f3f46"}}}%%
+stateDiagram-v2
+  direction TB
+  classDef state fill:#fafafa,stroke:#52525b,color:#18181b
+  classDef ask fill:#fef9c3,stroke:#a16207,color:#713f12
+  classDef job fill:#ccfbf1,stroke:#0f766e,color:#134e4a,stroke-width:2px
+  classDef agent fill:#dbeafe,stroke:#1d4ed8,color:#1e3a8a,stroke-width:2px
+  classDef abschluss fill:#ffedd5,stroke:#9a3412,color:#7c2d12,stroke-width:3px
+  classDef waits fill:#fafafa,stroke:#52525b,color:#18181b,stroke-dasharray: 5 3
+  classDef foreign fill:#f3e8ff,stroke:#7e22ce,color:#581c87
+  classDef ticket fill:#042f2e,color:#f0fdfa,stroke:#042f2e,stroke-width:3px
+  classDef ended stroke-width: 3px,fill:#fafafa,stroke:#18181b,color:#18181b
+  state "autofix" as autofix
+  autofix : autofix what the CI fix changed
+  state "recheck-ci" as recheckCi
+  recheckCi : re-check what CI found red, where it can run locally
+  state "round" as round
+  round : rounds left, progress made?
+  state "fix" as fix
+  fix : Agent
+  state "recheck" as recheck
+  recheck : autofix, then what was red and what the fixer touched
+  state "verdict" as verdict
+  verdict : only flaky left: green
+  state "clean" as clean
+  clean : nothing red
+  state "timed-out" as timedOut
+  timedOut : gate_timeout_sec spent
+  state "rate-limit" as endRateLimit
+  endRateLimit : Job-Ende
+  state "green" as endGreen
+  endGreen : Job-Ende
+  state "red" as endRed
+  endRed : Job-Ende
+  state "timeout" as endTimeout
+  endTimeout : Job-Ende
+  [*] --> autofix
+  autofix --> recheckCi : done
+  autofix --> timedOut : timeout
+  recheckCi --> clean : green
+  recheckCi --> round : red
+  recheckCi --> timedOut : timeout
+  round --> fix : fix, limit: pr_fix_local_rounds
+  round --> verdict : stop
+  fix --> recheck : changed
+  fix --> round : unchanged
+  fix --> endRateLimit : rate-limit
+  recheck --> clean : green
+  recheck --> round : red
+  recheck --> timedOut : timeout
+  verdict --> endGreen : green
+  verdict --> endRed : red
+  clean --> endGreen : done
+  timedOut --> endTimeout : done
+  class autofix,recheckCi,round,recheck,verdict,clean,timedOut state
+  class fix agent
+  class endRateLimit,endGreen,endRed,endTimeout ended
 ```
 
 | Step | Does | Outcome → next | Limit | Source |

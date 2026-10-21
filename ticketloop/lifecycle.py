@@ -36,6 +36,20 @@ class Guard:
 
 ALWAYS = Guard("otherwise", lambda item, env: True)
 
+# A target of `leads_to`: the state's name, or `(outcome, state)` when the picture needs the
+# word the run puts on the edge. A target may also be `lifecycle:state`.
+Lead = str | tuple[str, str]
+
+
+def lead_ref(lead: Lead) -> str:
+    """The state a lead points at (`state` or `lifecycle:state`)."""
+    return lead[1] if isinstance(lead, tuple) else lead
+
+
+def lead_label(lead: Lead) -> str:
+    """The word on the edge, empty when the declaration leaves it out."""
+    return lead[0] if isinstance(lead, tuple) else ""
+
 
 @dataclass(frozen=True)
 class Then:
@@ -45,7 +59,7 @@ class Then:
     detail: str | Callable[[Any, Env], str] = field(default="", compare=False)
     extra: Callable[[Any, Env], dict[str, Any]] | None = field(default=None, compare=False)
     # Documentation only: the states this usually leads to, `state` or `lifecycle:state`.
-    leads_to: tuple[str, ...] = ()
+    leads_to: tuple[Lead, ...] = ()
 
 
 WAIT = Then()
@@ -93,6 +107,8 @@ class Lifecycle:
     # Its jobs are new work: pulled only after every in-flight job has a slot.
     new_work: bool = False
     note: str = ""
+    # What outside the loop starts items of this kind (only the overview draws it, at the node).
+    entered_by: str = ""
 
     def state(self, name: str) -> State:
         return next(state for state in self.states if state.name == name)
@@ -139,5 +155,14 @@ def always(then: Then, *, limit: str = "") -> Transition:
 
 
 def lifecycle(name: str, title: str, states: Iterable[State], *, target: Callable[[Any], int], entry: Iterable[str] = (),
-              new_work: bool = False, note: str = "") -> Lifecycle:  # fmt: skip
-    return Lifecycle(name=name, title=title, states=tuple(states), target=target, entry=tuple(entry), new_work=new_work, note=note)
+              new_work: bool = False, note: str = "", entered_by: str = "") -> Lifecycle:  # fmt: skip
+    return Lifecycle(
+        name=name,
+        title=title,
+        states=tuple(states),
+        target=target,
+        entry=tuple(entry),
+        new_work=new_work,
+        note=note,
+        entered_by=entered_by,
+    )
