@@ -24,6 +24,8 @@ from typing import Any
 import yaml
 
 SOURCE = "https://models.dev/api.json"
+# models.dev refuses Python's default user agent (403).
+USER_AGENT = "ticketloop (+https://github.com/Dix206/ticketloop)"
 TOKEN_TYPES = ("input", "output", "reasoning", "cache_read", "cache_write")
 FILE_NAME = "prices.yaml"
 
@@ -76,7 +78,8 @@ def from_catalogue(catalogue: Mapping[str, Any], opencode_models: Iterable[str])
 
 
 def fetch(url: str = SOURCE, timeout: int = 30) -> dict[str, Any]:
-    with urllib.request.urlopen(url, timeout=timeout) as response:  # noqa: S310 - a fixed https URL
+    request = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
+    with urllib.request.urlopen(request, timeout=timeout) as response:  # noqa: S310 - a fixed https URL
         data = json.load(response)
     if not isinstance(data, dict):
         raise ValueError(f"{url}: not a catalogue")
