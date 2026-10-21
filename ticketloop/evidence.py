@@ -166,10 +166,42 @@ def gallery(urls: dict[str, str]) -> str:
     return f"<details><summary>🖼️ Screenshots ({len(urls)})</summary>\n\n{shots}\n\n</details>"
 
 
-def body_section(entries: list[dict[str, Any]] | None, urls: dict[str, str], *, sha: str, comment_url: str) -> str:
-    """The description's part: coverage line and each UI screenshot with the files it shows."""
+def _step_row(step: dict[str, Any], urls: dict[str, str]) -> str:
+    """One row of the failed-step table: contract key, step, expected, observed, evidence."""
+    proves = f"`{_cell(step['req'])}`" if step.get("req") else _cell(step.get("criterion"))
+    return (
+        f"| ❌ | {proves} | {_cell(step.get('step'))} | {_cell(step.get('expected'))} | {_cell(step.get('observed'))} "
+        f"| {links(step.get('evidence'), urls)} |"
+    )
+
+
+def failed_steps(verdict: dict[str, Any] | None, urls: dict[str, str]) -> str:
+    """The ❌ rows of the verdict's step table, so the reason sits next to the screenshots."""
+    steps = [step for step in (verdict or {}).get("steps") or [] if isinstance(step, dict) and step.get("ok") is False]
+    if not steps:
+        return ""
+    proves = "REQ" if any(step.get("req") for step in steps) else "Criterion"
+    rows = "\n".join(_step_row(step, urls) for step in steps)
+    return f"| | {proves} | Step | Expected | Observed | Evidence |\n|---|---|---|---|---|---|\n{rows}"
+
+
+def body_section(
+    entries: list[dict[str, Any]] | None,
+    urls: dict[str, str],
+    *,
+    sha: str,
+    comment_url: str,
+    verdict: dict[str, Any] | None = None,
+) -> str:
+    """The description's part: verdict reason, failed steps, coverage line and each UI screenshot."""
     source = f"[live verification]({comment_url})" if comment_url else "live verification"
     parts = [SECTION_START, "## UI screenshots", f"{summary_line(entries)} · from the {source} of `{sha[:8]}`"]
+    summary = str((verdict or {}).get("summary") or "").strip()
+    if summary:
+        parts.append(f"**Verdict:** {summary}")
+    failed = failed_steps(verdict, urls)
+    if failed:
+        parts.append(failed)
     files_of: dict[str, list[str]] = {}
     for entry in entries or []:
         for name in entry["shown"]:

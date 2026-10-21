@@ -123,11 +123,27 @@ class BodySection(unittest.TestCase):
             {"file": "apps/web-app/src/shared/Button.tsx", "shown": ["ui-d.png"], "reason": ""},
             {"file": "apps/web-app/src/app/Dashboard.tsx", "shown": ["ui-d.png"], "reason": ""},
         ]
-        section = evidence.body_section(entries, {"ui-d.png": "U"}, sha="abcdef1234", comment_url="C")
+        verdict = {
+            "summary": "Artikel-Bild löschen: Datei bleibt in MinIO",
+            "steps": [
+                {"ok": True, "req": "REQ-A-1-S1", "step": "open", "expected": "a", "observed": "b"},
+                {"ok": False, "req": "REQ-A-2-S1", "step": "delete", "expected": "gone", "observed": "still there"},
+            ],
+        }
+        section = evidence.body_section(entries, {"ui-d.png": "U"}, sha="abcdef1234", comment_url="C", verdict=verdict)
         self.assertIn("**ui-d.png** — `Button.tsx`, `Dashboard.tsx`", section)
         self.assertIn('<img src="U"', section)
         self.assertIn("[live verification](C) of `abcdef12`", section)
         self.assertEqual(section.count("<img"), 1)
+        self.assertIn("**Verdict:** Artikel-Bild löschen: Datei bleibt in MinIO", section)
+        self.assertIn("| ❌ | `REQ-A-2-S1` | delete | gone | still there |", section)
+        self.assertNotIn("REQ-A-1-S1", section.split("## UI screenshots", 1)[1].split("**ui-d.png**", 1)[0])
+
+    def test_failed_criterion_without_req_uses_its_own_column(self):
+        verdict = {"steps": [{"ok": False, "criterion": "Artikel löschen", "observed": "Datei bleibt"}]}
+        section = evidence.body_section([], {}, sha="a" * 8, comment_url="", verdict=verdict)
+        self.assertIn("| | Criterion | Step | Expected | Observed | Evidence |", section)
+        self.assertIn("| ❌ | Artikel löschen |", section)
 
     def test_replaced_in_place_not_appended_twice(self):
         first = evidence.with_section("## Zusammenfassung\n\nText", evidence.body_section([], {}, sha="a" * 8, comment_url=""))

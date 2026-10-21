@@ -301,7 +301,9 @@ def live_verify(job: Job, payload: dict[str, Any]) -> Ran:
         workspace=job.work,
         evidence_dir=evidence_dir,
     )
-    return Ran(result, {"verdict": last_json_block(result.output) or {}})
+    verdict = last_json_block(result.output)
+    detail = "" if verdict else result.output[-2000:]
+    return Ran(result, {"verdict": verdict or {}, "detail": detail})
 
 
 def _ui_coverage(job: Job) -> str:
