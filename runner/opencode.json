@@ -9,7 +9,8 @@
       "**/.env.*": "deny",
       "**/*.env.example": "allow",
       "**/.env.example": "allow",
-      "**/.env.*.example": "allow"
+      "**/.env.*.example": "allow",
+      "**/opencode/auth.json": "deny"
     },
     "edit": {
       "*": "allow",
@@ -19,7 +20,8 @@
       "**/.env.*": "deny",
       "**/*.env.example": "allow",
       "**/.env.example": "allow",
-      "**/.env.*.example": "allow"
+      "**/.env.*.example": "allow",
+      "**/opencode/auth.json": "deny"
     },
     "grep": {
       "*": "allow",
@@ -27,38 +29,28 @@
       ".env*": "deny",
       "**/.env.example": "allow",
       "**/.env.*.example": "allow",
-      "**/*.env.example": "allow"
+      "**/*.env.example": "allow",
+      "**/opencode/auth.json": "deny"
     },
     "glob": {
       "*": "allow",
       "**/.env*": "deny",
       "**/.env.example": "allow",
       "**/.env.*.example": "allow",
-      "**/*.env.example": "allow"
+      "**/*.env.example": "allow",
+      "**/opencode/auth.json": "deny"
     },
     "bash": {
       "*": "allow",
-      "cat *.env*": "deny",
-      "cat .env*": "deny",
-      "cat **/.env*": "deny",
-      "grep *.env*": "deny",
-      "grep .env*": "deny",
-      "grep **/.env*": "deny",
-      "rg *.env*": "deny",
-      "rg .env*": "deny",
-      "rg **/.env*": "deny",
-      "python3 *env*": "deny",
-      "python *env*": "deny",
-      "node *env*": "deny",
-      "cat **/.env.example": "allow",
-      "cat **/.env.*.example": "allow",
-      "cat **/*.env.example": "allow",
-      "grep **/.env.example": "allow",
-      "grep **/.env.*.example": "allow",
-      "grep **/*.env.example": "allow",
-      "rg **/.env.example": "allow",
-      "rg **/.env.*.example": "allow",
-      "rg **/*.env.example": "allow"
+      "*.env*": "deny",
+      "*printenv*": "deny",
+      "env": "deny",
+      "env -*": "deny",
+      "*/environ*": "deny",
+      "*os.environ*": "deny",
+      "*CLAUDE_CODE_*": "deny",
+      "*ANTHROPIC_*": "deny",
+      "*auth.json*": "deny"
     }
   }
 }

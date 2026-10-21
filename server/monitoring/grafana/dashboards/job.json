@@ -99,7 +99,7 @@
           },
           "refId": "A",
           "queryType": "traceql",
-          "query": "{ trace:id = \"${trace_id}\" && span.ticketloop.span = \"agent\" } | select(span.ticketloop.step, span.ticketloop.role, span.gen_ai.request.model, span.gen_ai.usage.input_tokens, span.gen_ai.usage.output_tokens, span.ticketloop.tokens.cache_read, span.ticketloop.tokens.cache_write, span.ticketloop.cost_usd, span.ticketloop.turns, span.ticketloop.tool_calls, span.ticketloop.denied)",
+          "query": "{ trace:id = \"${trace_id}\" && span.ticketloop.span = \"agent\" } | select(span.ticketloop.step, span.ticketloop.role, span.gen_ai.request.model, span.gen_ai.usage.input_tokens, span.gen_ai.usage.output_tokens, span.ticketloop.tokens.cache_read, span.ticketloop.tokens.cache_write, span.ticketloop.cost_usd, span.ticketloop.turns, span.ticketloop.tool_calls, span.ticketloop.denied, span.ticketloop.flagged)",
           "tableType": "spans",
           "limit": 20,
           "spss": 50
@@ -125,7 +125,7 @@
       "id": 3,
       "type": "logs",
       "title": "Transcripts",
-      "description": "What the agents said and did, in order: text, tool calls (→), results, refusals (DENIED), errors. Redacted on the server before it was stored.",
+      "description": "What the agents said and did, in order: text, tool calls (→), results, refusals (DENIED), calls that went for credentials (FLAGGED), errors. Redacted on the server before it was stored.",
       "gridPos": {
         "x": 0,
         "y": 21,
@@ -144,7 +144,7 @@
           },
           "refId": "A",
           "queryType": "range",
-          "expr": "{source=\"transcript\"} | trace_id=\"${trace_id}\" | json | line_format \"{{.role}}  {{if eq .entry \\\"tool\\\"}}→ {{.tool}} {{.text}}{{else if eq .entry \\\"denied\\\"}}DENIED {{.tool}} {{.text}}{{else if eq .entry \\\"error\\\"}}ERROR {{.text}}{{else if eq .entry \\\"result\\\"}}   {{.text}}{{else}}{{.text}}{{end}}\""
+          "expr": "{source=\"transcript\"} | trace_id=\"${trace_id}\" | json | line_format \"{{.role}}  {{if eq .entry \\\"tool\\\"}}→ {{.tool}} {{.text}}{{else if eq .entry \\\"denied\\\"}}DENIED {{.tool}} {{.text}}{{else if eq .entry \\\"flagged\\\"}}FLAGGED {{.tool}} {{.text}}{{else if eq .entry \\\"error\\\"}}ERROR {{.text}}{{else if eq .entry \\\"result\\\"}}   {{.text}}{{else}}{{.text}}{{end}}\""
         }
       ],
       "options": {

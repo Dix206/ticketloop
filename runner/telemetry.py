@@ -20,12 +20,30 @@ A line that is not JSON (a CLI's own warning) is kept as text. Nothing here may 
 from __future__ import annotations
 
 import json
+import re
 from collections import Counter
 from dataclasses import dataclass, field
 from typing import Any
 
 # What opencode says when a permission rule refuses a tool call.
 OPENCODE_DENIED = "prevents you from using this specific tool call"
+# A tool call that goes for credentials: an env file (not an example), the process environment,
+# the model credentials or opencode's login. Checked on the whole input with quotes and backslashes
+# taken out, so `cat .e''nv` counts too. A permission rule may or may not have refused the call:
+# the rules are a tripwire, this is the record (runner/opencode.json, ADR-0009).
+CREDENTIAL_HINT = re.compile(
+    r"(?:^|[\s/=<>|;&(:,\[{])\.env(?![\w.-]*\.example\b)(?:[\w.-]*)(?=$|[\s\"',;)|&\]}])"
+    r"|\bprintenv\b|/proc/[^\s/]+/environ\b|\bos\.environ\b"
+    r"|\bCLAUDE_CODE_\w+|\bANTHROPIC_\w+|opencode/auth\.json"
+    r"|(?:^|[;&|]\s*)env\s*(?:$|[;&|])"
+)
+
+
+def credential_hint(value: Any) -> bool:
+    text = value if isinstance(value, str) else json.dumps(value, ensure_ascii=False)
+    return bool(CREDENTIAL_HINT.search(re.sub(r"[\\'\"]", "", text)))
+
+
 TEXT_MAX = 4_000
 LOG_MAX = 300
 
@@ -57,6 +75,8 @@ class Reader:
     turns: int = 0
     tool_calls: Counter[str] = field(default_factory=Counter)
     denied: list[dict[str, str]] = field(default_factory=list)
+    # Tool calls that went for credentials (CREDENTIAL_HINT), refused or not.
+    flagged: list[dict[str, str]] = field(default_factory=list)
     errors: list[str] = field(default_factory=list)
     # Claude's final event carries the totals; without it (killed run) the per-message usage counts.
     _final: bool = False
@@ -106,9 +126,7 @@ class Reader:
                     lines.append(block["text"])
                 elif block.get("type") == "tool_use":
                     name = str(block.get("name") or "?")
-                    self.tool_calls[name] += 1
-                    self._entry("tool", _tool_input(block.get("input")), name)
-                    lines.append(f"→ {name} {_tool_input(block.get('input'))}")
+                    lines.append(f"→ {name} {self._tool(name, block.get('input'))}")
             return "\n".join(lines) or None
         if kind == "user":
             for block in (event.get("message") or {}).get("content") or []:
@@ -148,9 +166,7 @@ class Reader:
         if kind == "tool_use":
             name = str(part.get("tool") or "?")
             state = part.get("state") or {}
-            self.tool_calls[name] += 1
-            target = _tool_input(state.get("input"))
-            self._entry("tool", target, name)
+            target = self._tool(name, state.get("input"))
             if state.get("status") == "error":
                 error = str(state.get("error") or "")
                 if OPENCODE_DENIED in error:
@@ -178,6 +194,16 @@ class Reader:
             self._error(f"{failure.get('name') or 'error'}{f' {status}' if status else ''}: {data.get('message') or ''}")
             return f"[opencode] {self.errors[-1]}"
         return None
+
+    def _tool(self, name: str, value: Any) -> str:
+        """A tool call: counted, in the transcript, and flagged if it goes for credentials; its log form."""
+        self.tool_calls[name] += 1
+        target = _tool_input(value)
+        self._entry("tool", target, name)
+        if credential_hint(value):
+            self.flagged.append({"tool": name, "target": target})
+            self._entry("flagged", target, name)
+        return target
 
     def _deny(self, tool: str, target: str) -> None:
         self.denied.append({"tool": tool, "target": target})
@@ -212,5 +238,6 @@ class Reader:
             "turns": self.turns,
             "tool_calls": dict(self.tool_calls),
             "denied": self.denied,
+            "flagged": self.flagged,
             "errors": len(self.errors),
         }

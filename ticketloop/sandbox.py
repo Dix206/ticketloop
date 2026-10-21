@@ -106,6 +106,27 @@ def env_file_problems(path: Path) -> list[str]:
     return [f"{path} sets {', '.join(leaked)}; GitHub credentials never go into a run container"] if leaked else []
 
 
+def env_files_with_credentials(config: Config) -> list[str]:
+    """The trusted clone's env files every run copies into its workspace (runner/work.copy_env_files)
+    must hold test values only: every agent can read them, and a run has internet access. A value
+    shaped like a real credential (a provider key, a GitHub token, a private key) is a problem."""
+    from ticketloop.transcripts import PATTERNS
+
+    problems = []
+    for app in config.spec.apps:
+        for path in sorted((config.repo_dir / app.dir).glob(".env*")):
+            if not path.is_file() or path.name == ".env.example":
+                continue
+            for number, line in enumerate(path.read_text(encoding="utf-8", errors="replace").splitlines(), 1):
+                if "=" in line and not line.lstrip().startswith("#") and any(p.search(line.split("=", 1)[1]) for p in PATTERNS):
+                    name = line.split("=", 1)[0].strip()
+                    problems.append(
+                        f"{path.relative_to(config.repo_dir)}:{number} ({name}) looks like a real credential; "
+                        "env files in the trusted clone are readable by every agent: test values only"
+                    )
+    return problems
+
+
 def run_args(config: Config, *, name: str, job_id: str, slot: int) -> list[str]:
     """`docker run` for one job. Pure, so the isolation flags are covered by tests."""
     args = [
@@ -416,7 +437,7 @@ def export_bundle(box: Box, out: Path) -> None:
 
 def isolation_problems(config: Config) -> list[str]:
     """What is missing for the run containers to be isolated as provision.sh sets them up."""
-    problems = env_file_problems(config.run_env_file)
+    problems = env_file_problems(config.run_env_file) + env_files_with_credentials(config)
     info = run(["docker", "info", "--format", "{{json .Runtimes}}"], check=False)
     if info.returncode != 0:
         return [*problems, f"docker is not reachable: {(info.stderr or info.stdout).strip()[-300:]}"]

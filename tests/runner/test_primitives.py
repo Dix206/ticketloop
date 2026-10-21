@@ -7,6 +7,7 @@ from pathlib import Path
 from unittest import mock
 
 from runner import __main__ as entry
+from runner import agents as agents_module
 from runner import context, primitives, tasks, work
 from runner.agents import AgentResult, hit_rate_limit, last_json_block
 from runner.shell import CommandError
@@ -110,6 +111,19 @@ class Agents(unittest.TestCase):
         self.assertEqual(
             (out["exit_code"], out["rate_limited"], out["verdict"], len(out["output"])), (1, True, None, primitives.OUTPUT_TAIL)
         )
+
+    def test_opencode_agents_never_see_the_other_clis_credentials(self):
+        seen = {}
+
+        def fake_run(cmd, **kw):
+            seen.update(kw)
+            return 0
+
+        agents_ = agents_module.Agents(job_dir=Path(tempfile.mkdtemp()), claude_model="opus", timeout_sec=60)
+        env = {"CLAUDE_CODE_OAUTH_TOKEN": "t", "ANTHROPIC_API_KEY": "k", "PATH": "/bin"}
+        with mock.patch.dict("os.environ", env, clear=True), mock.patch.object(agents_module, "run_streamed", side_effect=fake_run):
+            agents_.opencode(agent="ticketloop-fixer", prompt="p", workspace=Path("/tmp"))
+        self.assertEqual(sorted(seen["unset"]), ["ANTHROPIC_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN"])
 
     def test_section_reads_one_markdown_section(self):
         body = "## Agent\ntype: impl\n\n## Journeys\n- a.spec.ts\n\n## Other\nx"

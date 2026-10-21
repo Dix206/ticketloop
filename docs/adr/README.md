@@ -14,3 +14,4 @@ Consequences. A superseded record stays and names its successor.
 | [0007](0007-a-human-merges-into-the-integration-branch.md)           | A human merges into the integration branch                               |
 | [0008](0008-live-verification-evidence-in-a-private-repo.md)         | Live verification screenshots inline in the PR, via a private evidence repo |
 | [0009](0009-monitoring-as-a-side-channel.md)                         | Monitoring as a side channel: OpenTelemetry into a self-hosted Grafana stack |
+| [0010](0010-agent-credentials-withheld-tripwire-and-record.md)       | Agent credentials: withheld where not needed, a tripwire, and a record   |

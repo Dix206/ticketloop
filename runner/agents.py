@@ -14,9 +14,10 @@ read-only reviewer included, and never committed) and the agent is told to read 
 from __future__ import annotations
 
 import json
+import os
 import re
 import time
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -27,6 +28,9 @@ from runner.telemetry import Reader
 RUNNER_DIR = Path(__file__).resolve().parent
 PLAYWRIGHT_MCP_CONFIG = RUNNER_DIR / "mcp" / "playwright.json"
 PROMPT_INLINE_MAX = 100_000
+# Model credentials of the other CLIs (run.env, in every container process's environment).
+# opencode logs in with its own auth file and must not hand them to the commands its agents run.
+FOREIGN_CREDENTIALS = ("CLAUDE_CODE_", "ANTHROPIC_")
 
 
 def scratch_dir(workspace: Path) -> Path:
@@ -65,7 +69,8 @@ class Agents:
             cmd.append("--dangerously-skip-permissions")
         cmd.append(self._deliverable(prompt, workspace, name=agent))
         reader = Reader("opencode", model=model or str(self.models.get(role) or ""), role=role)
-        return self._headless(cmd, workspace, name=agent, reader=reader)
+        unset = [name for name in os.environ if name.startswith(FOREIGN_CREDENTIALS)]
+        return self._headless(cmd, workspace, name=agent, reader=reader, unset=unset)
 
     def claude(self, *, prompt: str, workspace: Path, evidence_dir: Path | None = None) -> AgentResult:
         """Claude Code headless. With evidence_dir, also the Playwright MCP browser writing there."""
@@ -95,11 +100,13 @@ class Agents:
         path.write_text(prompt, encoding="utf-8")
         return f"Your full task is too large to pass inline. Read the file `{path}` completely and follow it exactly."
 
-    def _headless(self, cmd: list[str], workspace: Path, *, name: str, reader: Reader, env: dict[str, str] | None = None) -> AgentResult:
+    def _headless(
+        self, cmd: list[str], workspace: Path, *, name: str, reader: Reader, env: dict[str, str] | None = None, unset: Sequence[str] = ()
+    ) -> AgentResult:
         stem = f"agent-{name}.{time.time_ns()}"
         started = time.monotonic()
         code = run_streamed(
-            cmd, cwd=workspace, out_path=self.job_dir / f"{stem}.jsonl", env=env, timeout=self.timeout_sec, render=reader.line
+            cmd, cwd=workspace, out_path=self.job_dir / f"{stem}.jsonl", env=env, timeout=self.timeout_sec, render=reader.line, unset=unset
         )
         transcript = self.job_dir / f"{stem}.transcript.jsonl"
         transcript.write_text("".join(json.dumps(entry, ensure_ascii=False) + "\n" for entry in reader.transcript), encoding="utf-8")

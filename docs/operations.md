@@ -77,6 +77,11 @@ systemctl --user daemon-reload
 (`opencode auth login`); its auth file is copied into each run. A GitHub variable in `run.env`
 makes `bootstrap` fail on purpose.
 
+Every run copies the trusted clone's untracked env files of each app (`projects/<name>/repo/<app
+dir>/.env*`, except `.env.example`) into its workspace. Every agent can read them, and a run has
+internet access: **test values only**. `bootstrap` fails on a value shaped like a real credential
+(ADR-0010).
+
 ## 3. Register a project
 
 **In the project repo** (merged into its integration branch): a `.ticketloop/` directory with
@@ -234,6 +239,7 @@ kept. After a change on `main` the deploy updates the checkout; apply it with
 | Model paused for its quota          | a model hit its quota                          | nothing, unless it repeats: the plan's limits      |
 | Runs firewall inactive              | `ticketloop-runs-firewall.service` not active  | stop the timer, `sudo systemctl status ticketloop-runs-firewall` |
 | Isolation check failed / not run for two days | a probe failed / the timer did not run | `bash server/check-isolation.sh`, stop the loop until every line says ok |
+| Agent went for credentials          | a tool call went for an env file, the process environment or a credential (ADR-0010) | the job's transcript: History › Recent jobs › Job |
 | Disk above 80 %                     | root filesystem, for 10 minutes                | `docker system df`, `projects/*/runs` and `logs`   |
 
 **Retention:** metrics 13 months (Prometheus), logs and traces 90 days (Loki, Tempo). The data lives in the
