@@ -23,7 +23,7 @@ services:
     mem_limit: 512m
 
   loki:
-    image: grafana/loki:3.5.1
+    image: grafana/loki:3.7.8
     restart: unless-stopped
     command: [-config.file=/etc/loki/loki.yaml]
     volumes:
@@ -32,7 +32,7 @@ services:
     mem_limit: 512m
 
   tempo:
-    image: grafana/tempo:2.8.1
+    image: grafana/tempo:3.1.0
     restart: unless-stopped
     command: [-config.file=/etc/tempo/tempo.yaml]
     # The image runs as uid 10001; the volume must be writable for it.
@@ -55,7 +55,7 @@ services:
     mem_limit: 256m
 
   alloy:
-    image: grafana/alloy:v1.9.1
+    image: grafana/alloy:v1.20.1
     restart: unless-stopped
     command: [run, /etc/alloy/config.alloy, --storage.path=/var/lib/alloy]
     # Reads the host: its metrics, the loop's text files and logs, the journal. Read-only.
@@ -74,7 +74,7 @@ services:
     mem_limit: 256m
 
   grafana:
-    image: grafana/grafana:12.0.2
+    image: grafana/grafana:13.2.3
     restart: unless-stopped
     ports:
       - ${GRAFANA_BIND:-127.0.0.1}:3000:3000
