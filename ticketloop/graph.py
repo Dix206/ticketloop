@@ -326,6 +326,7 @@ def diagram(lifecycle: Lifecycle, config: Config | None = None) -> str:
 
 # ── overview ─────────────────────────────────────────────────────────────────
 
+
 def overview(lifecycles: Iterable[Lifecycle], config: Config | None = None) -> str:
     """How the lifecycles hand items to each other (from the cross-lifecycle `leads_to`)."""
     lifecycles = tuple(lifecycles)
@@ -361,7 +362,7 @@ def overview(lifecycles: Iterable[Lifecycle], config: Config | None = None) -> s
         if key in seen:
             continue
         seen.add(key)
-        lines.append(f'  {_camel(source)} --> {_camel(target)} : {_text(f"{kind}, {state_name}")}')
+        lines.append(f"  {_camel(source)} --> {_camel(target)} : {_text(f'{kind}, {state_name}')}")
     lines += _class_lines(classes)
     lines.append("```")
     return "\n".join(lines)

@@ -148,7 +148,7 @@ stateDiagram-v2
 | **crashed** | agent:running, no live job |  | `recover-crashed` → `pullable` |  |  | [ticketloop/lifecycles.py:86](../../ticketloop/lifecycles.py#L86) |
 | **contract-invalid** | agent:ready, contract violated |  | `reject-contract` → `waiting` |  |  | [ticketloop/lifecycles.py:93](../../ticketloop/lifecycles.py#L93) |
 | **pullable** | agent:ready, valid, no open blocker, no open PR, not paused |  | [`implement`](#job-implement) → `Sub-PR → sub-pr:unreviewed`, `Standalone → standalone-pr:unreviewed`, `stays → waiting` |  |  | [ticketloop/lifecycles.py:98](../../ticketloop/lifecycles.py#L98) |
-| **waiting** | otherwise |  | `wait` |  |  | [ticketloop/lifecycles.py:100](../../ticketloop/lifecycles.py#L100) |
+| **waiting** | otherwise |  | `wait` |  |  | [ticketloop/lifecycles.py:105](../../ticketloop/lifecycles.py#L105) |
 
 - **crashed**: its branch is discarded
 - **waiting**: blocked, needs-human, a blocker or a pause
@@ -244,16 +244,16 @@ stateDiagram-v2
 
 | State | When | Guard | Then | Limit | Strategy | Source |
 |---|---|---|---|---|---|---|
-| **parked** | needs-human, or a job runs on it |  | `wait` |  |  | [ticketloop/lifecycles.py:158](../../ticketloop/lifecycles.py#L158) |
-| **conflicted** | mergeable state dirty | resolver attempts left | [`resolve`](#resolve) → `fixed → unreviewed`, `still dirty → conflicted` | limit: resolver_attempts |  | [ticketloop/lifecycles.py:131](../../ticketloop/lifecycles.py#L131) |
-|  |  | restarts left | `discard` → `ticket:pullable` | limit: restarts |  | [ticketloop/lifecycles.py:136](../../ticketloop/lifecycles.py#L136) |
-|  |  |  | `needs-human` |  |  | [ticketloop/lifecycles.py:141](../../ticketloop/lifecycles.py#L141) |
-| **unreviewed** | no agent-review on the head |  | [`review`](#review) → `red → review-red`, `green → review-green` |  |  | [ticketloop/lifecycles.py:163](../../ticketloop/lifecycles.py#L163) |
-| **review-red** | agent-review red | review rounds left | [`review-fix`](#review-fix) → `fixed → unreviewed`, `not fixed → review-red` | limit: review_rounds |  | [ticketloop/lifecycles.py:168](../../ticketloop/lifecycles.py#L168) |
-|  |  |  | `needs-human` |  |  | [ticketloop/lifecycles.py:169](../../ticketloop/lifecycles.py#L169) |
-| **review-green** | agent-review green | mergeable | `merge-sub-pr` → `epic:in-progress` |  | merge.sub_pr = supervisor | [ticketloop/lifecycles.py:174](../../ticketloop/lifecycles.py#L174) |
-|  |  |  | `wait` |  |  | [ticketloop/lifecycles.py:180](../../ticketloop/lifecycles.py#L180) |
-| **other** | otherwise |  | `wait` |  |  | [ticketloop/lifecycles.py:183](../../ticketloop/lifecycles.py#L183) |
+| **parked** | needs-human, or a job runs on it |  | `wait` |  |  | [ticketloop/lifecycles.py:163](../../ticketloop/lifecycles.py#L163) |
+| **conflicted** | mergeable state dirty | resolver attempts left | [`resolve`](#resolve) → `fixed → unreviewed`, `still dirty → conflicted` | limit: resolver_attempts |  | [ticketloop/lifecycles.py:136](../../ticketloop/lifecycles.py#L136) |
+|  |  | restarts left | `discard` → `ticket:pullable` | limit: restarts |  | [ticketloop/lifecycles.py:141](../../ticketloop/lifecycles.py#L141) |
+|  |  |  | `needs-human` |  |  | [ticketloop/lifecycles.py:146](../../ticketloop/lifecycles.py#L146) |
+| **unreviewed** | no agent-review on the head |  | [`review`](#review) → `red → review-red`, `green → review-green` |  |  | [ticketloop/lifecycles.py:168](../../ticketloop/lifecycles.py#L168) |
+| **review-red** | agent-review red | review rounds left | [`review-fix`](#review-fix) → `fixed → unreviewed`, `not fixed → review-red` | limit: review_rounds |  | [ticketloop/lifecycles.py:173](../../ticketloop/lifecycles.py#L173) |
+|  |  |  | `needs-human` |  |  | [ticketloop/lifecycles.py:178](../../ticketloop/lifecycles.py#L178) |
+| **review-green** | agent-review green | mergeable | `merge-sub-pr` → `epic:in-progress` |  | merge.sub_pr = supervisor | [ticketloop/lifecycles.py:183](../../ticketloop/lifecycles.py#L183) |
+|  |  |  | `wait` |  |  | [ticketloop/lifecycles.py:189](../../ticketloop/lifecycles.py#L189) |
+| **other** | otherwise |  | `wait` |  |  | [ticketloop/lifecycles.py:192](../../ticketloop/lifecycles.py#L192) |
 
 - **review-green**: with rulesets (merge.sub_pr = auto-merge), GitHub merges it
 
@@ -428,24 +428,24 @@ stateDiagram-v2
 
 | State | When | Guard | Then | Limit | Strategy | Source |
 |---|---|---|---|---|---|---|
-| **parked** | needs-human, or a job runs on it |  | `wait` |  |  | [ticketloop/lifecycles.py:231](../../ticketloop/lifecycles.py#L231) |
-| **conflicted** | mergeable state dirty | resolver attempts left | [`resolve`](#resolve) → `fixed → unreviewed`, `still dirty → conflicted` | limit: resolver_attempts |  | [ticketloop/lifecycles.py:131](../../ticketloop/lifecycles.py#L131) |
-|  |  | restarts left | `discard` → `ticket:pullable` | limit: restarts |  | [ticketloop/lifecycles.py:136](../../ticketloop/lifecycles.py#L136) |
-|  |  |  | `needs-human` |  |  | [ticketloop/lifecycles.py:141](../../ticketloop/lifecycles.py#L141) |
-| **unreviewed** | not judged yet, no agent-review on the head |  | [`review`](#review) → `red → review-red`, `passed → unfinished` |  |  | [ticketloop/lifecycles.py:239](../../ticketloop/lifecycles.py#L239) |
-| **review-red** | not judged green | review rounds left | [`review-fix`](#review-fix) → `fixed → unreviewed`, `not fixed → review-red` | limit: review_rounds |  | [ticketloop/lifecycles.py:245](../../ticketloop/lifecycles.py#L245) |
-|  |  |  | `needs-human` |  |  | [ticketloop/lifecycles.py:246](../../ticketloop/lifecycles.py#L246) |
-| **unfinished** | no branch-review yet | 2 branch-reviews ended without a result | `needs-human` | 2 attempts |  | [ticketloop/lifecycles.py:251](../../ticketloop/lifecycles.py#L251) |
-|  |  |  | [`pr-finish`](#branch-review) → `pushed → ci-pending` |  |  | [ticketloop/lifecycles.py:259](../../ticketloop/lifecycles.py#L259) |
-| **behind** | behind the integration branch |  | `update-branch` → `ci-pending` |  |  | [ticketloop/lifecycles.py:264](../../ticketloop/lifecycles.py#L264) |
-| **ci-pending** | CI not done |  | `wait` |  |  | [ticketloop/lifecycles.py:267](../../ticketloop/lifecycles.py#L267) |
-| **ci-red** | a check failed | fix rounds spent | `needs-human` | limit: pr_fix_rounds |  | [ticketloop/lifecycles.py:271](../../ticketloop/lifecycles.py#L271) |
-|  |  |  | [`pr-fix`](#pr-fix) → `pushed → ci-pending` |  |  | [ticketloop/lifecycles.py:276](../../ticketloop/lifecycles.py#L276) |
-| **undescribed** | CI green, no description yet |  | [`pr-describe`](#pr-describe) → `unverified` |  |  | [ticketloop/lifecycles.py:282](../../ticketloop/lifecycles.py#L282) |
-| **verified-green** | live verification passed on the head |  | `needs-human` |  |  | [ticketloop/lifecycles.py:200](../../ticketloop/lifecycles.py#L200) |
-| **verified-red** | live verification failed on the head |  | `needs-human` |  |  | [ticketloop/lifecycles.py:209](../../ticketloop/lifecycles.py#L209) |
-| **live-unverifiable** | 2 live verifications on the head ended without a verdict |  | `needs-human` | 2 attempts |  | [ticketloop/lifecycles.py:217](../../ticketloop/lifecycles.py#L217) |
-| **unverified** | otherwise |  | [`pr-live-verify`](#live-verify) → `green → verified-green`, `red → verified-red`, `no verdict → live-unverifiable` |  |  | [ticketloop/lifecycles.py:222](../../ticketloop/lifecycles.py#L222) |
+| **parked** | needs-human, or a job runs on it |  | `wait` |  |  | [ticketloop/lifecycles.py:240](../../ticketloop/lifecycles.py#L240) |
+| **conflicted** | mergeable state dirty | resolver attempts left | [`resolve`](#resolve) → `fixed → unreviewed`, `still dirty → conflicted` | limit: resolver_attempts |  | [ticketloop/lifecycles.py:136](../../ticketloop/lifecycles.py#L136) |
+|  |  | restarts left | `discard` → `ticket:pullable` | limit: restarts |  | [ticketloop/lifecycles.py:141](../../ticketloop/lifecycles.py#L141) |
+|  |  |  | `needs-human` |  |  | [ticketloop/lifecycles.py:146](../../ticketloop/lifecycles.py#L146) |
+| **unreviewed** | not judged yet, no agent-review on the head |  | [`review`](#review) → `red → review-red`, `passed → unfinished` |  |  | [ticketloop/lifecycles.py:248](../../ticketloop/lifecycles.py#L248) |
+| **review-red** | not judged green | review rounds left | [`review-fix`](#review-fix) → `fixed → unreviewed`, `not fixed → review-red` | limit: review_rounds |  | [ticketloop/lifecycles.py:254](../../ticketloop/lifecycles.py#L254) |
+|  |  |  | `needs-human` |  |  | [ticketloop/lifecycles.py:259](../../ticketloop/lifecycles.py#L259) |
+| **unfinished** | no branch-review yet | 2 branch-reviews ended without a result | `needs-human` | 2 attempts |  | [ticketloop/lifecycles.py:264](../../ticketloop/lifecycles.py#L264) |
+|  |  |  | [`pr-finish`](#branch-review) → `pushed → ci-pending` |  |  | [ticketloop/lifecycles.py:272](../../ticketloop/lifecycles.py#L272) |
+| **behind** | behind the integration branch |  | `update-branch` → `ci-pending` |  |  | [ticketloop/lifecycles.py:277](../../ticketloop/lifecycles.py#L277) |
+| **ci-pending** | CI not done |  | `wait` |  |  | [ticketloop/lifecycles.py:280](../../ticketloop/lifecycles.py#L280) |
+| **ci-red** | a check failed | fix rounds spent | `needs-human` | limit: pr_fix_rounds |  | [ticketloop/lifecycles.py:284](../../ticketloop/lifecycles.py#L284) |
+|  |  |  | [`pr-fix`](#pr-fix) → `pushed → ci-pending` |  |  | [ticketloop/lifecycles.py:289](../../ticketloop/lifecycles.py#L289) |
+| **undescribed** | CI green, no description yet |  | [`pr-describe`](#pr-describe) → `unverified` |  |  | [ticketloop/lifecycles.py:295](../../ticketloop/lifecycles.py#L295) |
+| **verified-green** | live verification passed on the head |  | `needs-human` |  |  | [ticketloop/lifecycles.py:209](../../ticketloop/lifecycles.py#L209) |
+| **verified-red** | live verification failed on the head |  | `needs-human` |  |  | [ticketloop/lifecycles.py:218](../../ticketloop/lifecycles.py#L218) |
+| **live-unverifiable** | 2 live verifications on the head ended without a verdict |  | `needs-human` | 2 attempts |  | [ticketloop/lifecycles.py:226](../../ticketloop/lifecycles.py#L226) |
+| **unverified** | otherwise |  | [`pr-live-verify`](#live-verify) → `green → verified-green`, `red → verified-red`, `no verdict → live-unverifiable` |  |  | [ticketloop/lifecycles.py:231](../../ticketloop/lifecycles.py#L231) |
 
 - **unreviewed**: the verdict belongs to the ticket (marker `review: pass`), not to a head
 
@@ -592,22 +592,22 @@ stateDiagram-v2
 
 | State | When | Guard | Then | Limit | Strategy | Source |
 |---|---|---|---|---|---|---|
-| **closed** | its PR was merged |  | `close-epic` |  |  | [ticketloop/lifecycles.py:308](../../ticketloop/lifecycles.py#L308) |
-| **parked** | needs-human, or a job runs on it |  | `wait` |  |  | [ticketloop/lifecycles.py:316](../../ticketloop/lifecycles.py#L316) |
-| **contract-invalid** | no valid epic branch |  | `needs-human` |  |  | [ticketloop/lifecycles.py:322](../../ticketloop/lifecycles.py#L322) |
-| **in-progress** | sub-issues open (or none yet) |  | `wait` |  |  | [ticketloop/lifecycles.py:327](../../ticketloop/lifecycles.py#L327) |
-| **unfinished** | all sub-issues closed, no epic PR | already merged | `wait` |  |  | [ticketloop/lifecycles.py:333](../../ticketloop/lifecycles.py#L333) |
-|  |  | 2 epic ends without a PR | `needs-human` | 2 attempts |  | [ticketloop/lifecycles.py:334](../../ticketloop/lifecycles.py#L334) |
-|  |  |  | [`epic-finish`](#branch-review) → `pushed → ci-pending` |  |  | [ticketloop/lifecycles.py:339](../../ticketloop/lifecycles.py#L339) |
-| **behind** | epic PR behind the integration branch |  | [`epic-sync`](#sync) → `ok → ci-pending` |  |  | [ticketloop/lifecycles.py:347](../../ticketloop/lifecycles.py#L347) |
-| **ci-pending** | CI not done |  | `wait` |  |  | [ticketloop/lifecycles.py:350](../../ticketloop/lifecycles.py#L350) |
-| **ci-red** | a check failed | fix rounds spent | `needs-human` | limit: pr_fix_rounds |  | [ticketloop/lifecycles.py:354](../../ticketloop/lifecycles.py#L354) |
-|  |  |  | [`epic-fix`](#pr-fix) → `pushed → ci-pending` |  |  | [ticketloop/lifecycles.py:360](../../ticketloop/lifecycles.py#L360) |
-| **undescribed** | CI green, no description yet |  | [`epic-describe`](#pr-describe) → `unverified` |  |  | [ticketloop/lifecycles.py:366](../../ticketloop/lifecycles.py#L366) |
-| **verified-green** | live verification passed on the head |  | `needs-human` |  |  | [ticketloop/lifecycles.py:200](../../ticketloop/lifecycles.py#L200) |
-| **verified-red** | live verification failed on the head |  | `needs-human` |  |  | [ticketloop/lifecycles.py:209](../../ticketloop/lifecycles.py#L209) |
-| **live-unverifiable** | 2 live verifications on the head ended without a verdict |  | `needs-human` | 2 attempts |  | [ticketloop/lifecycles.py:217](../../ticketloop/lifecycles.py#L217) |
-| **unverified** | otherwise |  | [`live-verify`](#live-verify) → `green → verified-green`, `red → verified-red`, `no verdict → live-unverifiable` |  |  | [ticketloop/lifecycles.py:222](../../ticketloop/lifecycles.py#L222) |
+| **closed** | its PR was merged |  | `close-epic` |  |  | [ticketloop/lifecycles.py:321](../../ticketloop/lifecycles.py#L321) |
+| **parked** | needs-human, or a job runs on it |  | `wait` |  |  | [ticketloop/lifecycles.py:329](../../ticketloop/lifecycles.py#L329) |
+| **contract-invalid** | no valid epic branch |  | `needs-human` |  |  | [ticketloop/lifecycles.py:335](../../ticketloop/lifecycles.py#L335) |
+| **in-progress** | sub-issues open (or none yet) |  | `wait` |  |  | [ticketloop/lifecycles.py:340](../../ticketloop/lifecycles.py#L340) |
+| **unfinished** | all sub-issues closed, no epic PR | already merged | `wait` |  |  | [ticketloop/lifecycles.py:346](../../ticketloop/lifecycles.py#L346) |
+|  |  | 2 epic ends without a PR | `needs-human` | 2 attempts |  | [ticketloop/lifecycles.py:347](../../ticketloop/lifecycles.py#L347) |
+|  |  |  | [`epic-finish`](#branch-review) → `pushed → ci-pending` |  |  | [ticketloop/lifecycles.py:352](../../ticketloop/lifecycles.py#L352) |
+| **behind** | epic PR behind the integration branch |  | [`epic-sync`](#sync) → `ok → ci-pending` |  |  | [ticketloop/lifecycles.py:360](../../ticketloop/lifecycles.py#L360) |
+| **ci-pending** | CI not done |  | `wait` |  |  | [ticketloop/lifecycles.py:363](../../ticketloop/lifecycles.py#L363) |
+| **ci-red** | a check failed | fix rounds spent | `needs-human` | limit: pr_fix_rounds |  | [ticketloop/lifecycles.py:367](../../ticketloop/lifecycles.py#L367) |
+|  |  |  | [`epic-fix`](#pr-fix) → `pushed → ci-pending` |  |  | [ticketloop/lifecycles.py:373](../../ticketloop/lifecycles.py#L373) |
+| **undescribed** | CI green, no description yet |  | [`epic-describe`](#pr-describe) → `unverified` |  |  | [ticketloop/lifecycles.py:379](../../ticketloop/lifecycles.py#L379) |
+| **verified-green** | live verification passed on the head |  | `needs-human` |  |  | [ticketloop/lifecycles.py:209](../../ticketloop/lifecycles.py#L209) |
+| **verified-red** | live verification failed on the head |  | `needs-human` |  |  | [ticketloop/lifecycles.py:218](../../ticketloop/lifecycles.py#L218) |
+| **live-unverifiable** | 2 live verifications on the head ended without a verdict |  | `needs-human` | 2 attempts |  | [ticketloop/lifecycles.py:226](../../ticketloop/lifecycles.py#L226) |
+| **unverified** | otherwise |  | [`live-verify`](#live-verify) → `green → verified-green`, `red → verified-red`, `no verdict → live-unverifiable` |  |  | [ticketloop/lifecycles.py:231](../../ticketloop/lifecycles.py#L231) |
 
 - **in-progress**: its tickets go through their own lifecycle
 - **unfinished**: the journey ticket, if any, is the last sub-issue
@@ -639,7 +639,7 @@ stateDiagram-v2
 
 | State | When | Guard | Then | Limit | Strategy | Source |
 |---|---|---|---|---|---|---|
-| **merged** | its PR merged, the issue still open |  | `close-merged` |  |  | [ticketloop/lifecycles.py:113](../../ticketloop/lifecycles.py#L113) |
+| **merged** | its PR merged, the issue still open |  | `close-merged` |  |  | [ticketloop/lifecycles.py:118](../../ticketloop/lifecycles.py#L118) |
 
 ## Flows-PR (the generated .ticketloop/FLOWS.md)
 
@@ -693,10 +693,10 @@ stateDiagram-v2
 
 | State | When | Guard | Then | Limit | Strategy | Source |
 |---|---|---|---|---|---|---|
-| **parked** | needs-human |  | `wait` |  |  | [ticketloop/lifecycles.py:389](../../ticketloop/lifecycles.py#L389) |
-| **foreign-changes** | changes more than .ticketloop/FLOWS.md |  | `needs-human` → `parked` |  |  | [ticketloop/lifecycles.py:394](../../ticketloop/lifecycles.py#L394) |
-| **unmarked** | live-verification not set on the head |  | `mark-flows-pr` → `ready` |  |  | [ticketloop/lifecycles.py:406](../../ticketloop/lifecycles.py#L406) |
-| **ready** | otherwise |  | `wait` |  |  | [ticketloop/lifecycles.py:409](../../ticketloop/lifecycles.py#L409) |
+| **parked** | needs-human |  | `wait` |  |  | [ticketloop/lifecycles.py:402](../../ticketloop/lifecycles.py#L402) |
+| **foreign-changes** | changes more than .ticketloop/FLOWS.md |  | `needs-human` → `parked` |  |  | [ticketloop/lifecycles.py:407](../../ticketloop/lifecycles.py#L407) |
+| **unmarked** | live-verification not set on the head |  | `mark-flows-pr` → `ready` |  |  | [ticketloop/lifecycles.py:419](../../ticketloop/lifecycles.py#L419) |
+| **ready** | otherwise |  | `wait` |  |  | [ticketloop/lifecycles.py:422](../../ticketloop/lifecycles.py#L422) |
 
 - **unmarked**: rulesets that require live verification must not block a PR that only changes the picture
 - **ready**: a human merges it

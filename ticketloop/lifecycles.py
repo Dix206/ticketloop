@@ -95,7 +95,12 @@ TICKET = lifecycle(
         state(
             "pullable",
             Guard("agent:ready, valid, no open blocker, no open PR, not paused", _pullable),
-            always(Then("implement", leads_to=(("Sub-PR", "sub-pr:unreviewed"), ("Standalone", "standalone-pr:unreviewed"), ("stays", "waiting")))),
+            always(
+                Then(
+                    "implement",
+                    leads_to=(("Sub-PR", "sub-pr:unreviewed"), ("Standalone", "standalone-pr:unreviewed"), ("stays", "waiting")),
+                )
+            ),
         ),
         state("waiting", Guard("otherwise", lambda t, env: True), always(WAIT), note="blocked, needs-human, a blocker or a pause"),
     ],
@@ -165,7 +170,11 @@ SUB_PR = lifecycle(
         state(
             "review-red",
             Guard("agent-review red", lambda pr, env: pr.review_state in ("failure", "error")),
-            on(Guard("review rounds left", _review_rounds_left), Then("review-fix", leads_to=(("fixed", "unreviewed"), ("not fixed", "review-red"))), limit="review_rounds"),
+            on(
+                Guard("review rounds left", _review_rounds_left),
+                Then("review-fix", leads_to=(("fixed", "unreviewed"), ("not fixed", "review-red"))),
+                limit="review_rounds",
+            ),
             always(Then("needs-human", detail=_review_exhausted)),
         ),
         state(
@@ -242,7 +251,11 @@ STANDALONE_PR = lifecycle(
         state(
             "review-red",
             Guard("not judged green", lambda pr, env: pr.marker.get("review") != "pass" and pr.review_state != "success"),
-            on(Guard("review rounds left", _review_rounds_left), Then("review-fix", leads_to=(("fixed", "unreviewed"), ("not fixed", "review-red"))), limit="review_rounds"),
+            on(
+                Guard("review rounds left", _review_rounds_left),
+                Then("review-fix", leads_to=(("fixed", "unreviewed"), ("not fixed", "review-red"))),
+                limit="review_rounds",
+            ),
             always(Then("needs-human", detail=_review_exhausted)),
         ),
         state(
