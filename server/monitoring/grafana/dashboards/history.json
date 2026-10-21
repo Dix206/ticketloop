@@ -400,7 +400,7 @@
       "id": 6,
       "type": "bargauge",
       "title": "Results",
-      "description": "What the jobs came to, as the job reports it (the same text the timeline shows).",
+      "description": "What the jobs came to, as the job reports it (the same text the PR's provenance block shows).",
       "gridPos": {
         "x": 16,
         "y": 4,

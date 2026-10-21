@@ -9,7 +9,7 @@ from pathlib import Path
 from unittest import mock
 
 from tests.ticketloop.test_decide import CONFIG
-from ticketloop import evidence, flows, jobs, mirror, sandbox
+from ticketloop import evidence, flows, jobs, sandbox
 from ticketloop.shell import CommandError
 
 
@@ -24,7 +24,6 @@ class RunStep(unittest.TestCase):
         box = sandbox.Box(name="ticketloop-shop-run-review.pr12", job_id="review.pr12", slot=1, warm=True, ready_sec=4.0)
         calls = []
         with (
-            mock.patch.object(flows.mirror, "show") as show,
             mock.patch.object(flows.jobs, "live_jobs", return_value=frozenset()),
             mock.patch.object(flows.sandbox, "exec_", side_effect=lambda b, cmd, **k: calls.append(cmd)),
             mock.patch.object(flows.sandbox, "put_file"),
@@ -33,19 +32,16 @@ class RunStep(unittest.TestCase):
         ):
             for step in steps:
                 flows.run_step(ctx, box, inputs={}, log_path=tmp / "x.log", take_commits=False, **step)
-        return ctx, calls, show
+        return ctx, calls
 
-    def test_a_second_step_inherits_the_container_and_starts_with_an_empty_job_dir(self):
+    def test_a_second_step_runs_in_the_same_container_and_starts_with_an_empty_job_dir(self):
         with tempfile.TemporaryDirectory() as tmp:
-            ctx, calls, show = self.run_steps(
+            ctx, calls = self.run_steps(
                 Path(tmp), {"kind": "review", "key": "review-pr12"}, {"kind": "review-fix", "key": "review-fix-pr12", "step": "review-fix"}
             )
         clear = [["find", sandbox.CONTAINER_JOB_DIR, "-mindepth", "1", "-delete"], ["mkdir", "-p", f"{sandbox.CONTAINER_JOB_DIR}/steps"]]
         self.assertEqual(calls, [*clear, "review", *clear, "review-fix"])
-        self.assertEqual([(r["step"], r["container"]) for r in ctx.runs], [("review", "warm"), ("review-fix", "inherited")])
-        self.assertEqual(ctx.runs[0]["ready_sec"], 4)
-        self.assertNotIn("ready_sec", ctx.runs[1])
-        self.assertEqual([c.kwargs["step"] for c in show.call_args_list], ["", "review-fix"])
+        self.assertEqual([(r["step"], r["ok"]) for r in ctx.runs], [("review", True), ("review-fix", True)])
 
 
 class ImplementChain(unittest.TestCase):
@@ -268,31 +264,6 @@ class Deadline(unittest.TestCase):
         self.assertEqual(jobs.runtime_max_sec("review", CONFIG), 2 * step)
         self.assertEqual(jobs.runtime_max_sec("pr-describe", CONFIG), 2 * step)
         self.assertEqual(jobs.runtime_max_sec("implement", CONFIG), step)
-
-
-class MirrorSteps(unittest.TestCase):
-    def test_a_step_gets_its_own_workspace_and_closes_nothing(self):
-        config = dataclasses.replace(CONFIG, herdr_mirror=True)
-        with (
-            tempfile.TemporaryDirectory() as tmp,
-            mock.patch.object(mirror, "_herdr", return_value={"root_pane": {"pane_id": "p"}}) as herdr,
-            mock.patch.object(mirror, "_close_finished") as close,
-        ):
-            mirror.show(config, "review.pr12", Path(tmp) / "x.log", frozenset(), step="review-fix")
-        close.assert_not_called()
-        self.assertIn("shop · review.pr12 → review-fix", herdr.call_args_list[0].args[0])
-
-    def test_step_workspaces_live_and_close_with_their_job(self):
-        listing = {
-            "workspaces": [
-                {"label": "shop · review.pr12 → review-fix", "workspace_id": "w1"},
-                {"label": "shop · review.pr9 → review-fix", "workspace_id": "w2"},
-                {"label": "news · review.pr9 → review-fix", "workspace_id": "w3"},
-            ]
-        }
-        with mock.patch.object(mirror, "_herdr", return_value=listing), mock.patch.object(mirror, "run") as run:
-            mirror._close_finished(CONFIG, frozenset({"review.pr12"}))
-        self.assertEqual([c.args[0][-1] for c in run.call_args_list], ["w2"])
 
 
 class CollectCi(unittest.TestCase):

@@ -72,7 +72,7 @@ class Box:
     name: str
     job_id: str
     slot: int
-    # Adopted from prewarm, and how long until its dockerd was ready (for the timeline).
+    # Adopted from prewarm, and how long until its dockerd was ready.
     warm: bool = False
     ready_sec: float = 0.0
 

@@ -1,7 +1,7 @@
 """Subprocess helpers and logging inside the run container.
 
 Everything the runner and its agents print goes to stdout. The supervisor streams that into
-the job log on the host, which is also what the herdr mirror shows live.
+the job log on the host, which is also what Grafana's live log shows.
 """
 
 from __future__ import annotations

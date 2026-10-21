@@ -285,5 +285,15 @@ def _unit_active() -> bool:
     return run(["systemctl", "--user", "is-active", "--quiet", f"{UNIT}.service"], check=False).returncode == 0
 
 
+def core_version() -> str:
+    """The core commit this process runs (the checkout's HEAD); empty where it cannot be read."""
+    try:
+        result = _git("rev-parse", "HEAD", check=False)
+    except OSError:
+        return ""
+    sha = result.stdout.strip()
+    return sha if result.returncode == 0 and len(sha) == 40 else ""
+
+
 def _git(*args: str, check: bool = True):
     return run(["git", "-C", str(CHECKOUT_DIR), *args], check=check)

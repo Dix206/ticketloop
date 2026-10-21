@@ -18,7 +18,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from ticketloop import contract, decide, evidence, jobflows, jobs, mirror, observe, pool, sandbox, segment, snapshot, timeline, workspace
+from ticketloop import contract, decide, evidence, jobflows, jobs, observe, pool, provenance, sandbox, segment, snapshot, workspace
 from ticketloop.config import FIXER_AGENT, Config
 from ticketloop.github import GitHub
 from ticketloop.model import (
@@ -43,13 +43,16 @@ class Context:
     config: Config
     github: GitHub
     run_id: str
-    # For the timeline: every container run of this job, and what the job came to.
+    # Every container run of this job (its step and outcome), and what the job came to.
     runs: list[dict[str, Any]] = field(default_factory=list)
     result: str = ""
+    # Every agent call of this job as it reported itself (segment.Segment.agents): for its provenance.
+    agents: list[dict[str, Any]] = field(default_factory=list)
     # time.monotonic() at which systemd stops the job's unit (RuntimeMaxSec); None: no limit.
     deadline: float | None = None
-    # Containers a step already ran in: the next step there inherits it (timeline).
-    used: set[str] = field(default_factory=set)
+    # The job's kind and the core commit it runs: for the commits' trailers.
+    kind: str = ""
+    core: str = ""
 
     def has_time_for_step(self) -> bool:
         """A chained step starts only if the unit's limit leaves it its full timeout."""
@@ -167,7 +170,7 @@ def run_step(
     """One container run of `kind` in `box`: its flow (jobflows.py), step by step; with take_commits, import its HEAD.
 
     `step` names a step besides the job's own (`sync` before `implement`): its own job
-    directory and herdr workspace, next to the job's.
+    directory, next to the job's.
 
     A box may run several steps of one job, one after the other (a chain, see
     docs/design.md §6.1): each step clones /vol/work afresh and
@@ -196,9 +199,6 @@ def run_step(
         ),
         encoding="utf-8",
     )
-    mirror.show(config, box.job_id, log_path, jobs.live_jobs(config.project), step=step)
-    inherited = box.name in ctx.used
-    ctx.used.add(box.name)
     started = time.monotonic()
     # Leftovers of the step before: /job is per step, /vol/work is cloned afresh by `prepare`.
     # A stale output under /job/steps would pass for this step's, should a primitive end without one.
@@ -220,20 +220,10 @@ def run_step(
     sandbox.collect(box, job_dir)
     outcome = normalise(raw, exit_code=0, log_path=log_path, job_dir=job_dir)
     if take_commits and outcome.commits > 0:
-        sha = workspace.import_head(config, box)
+        sha = workspace.import_head(config, box, trailers=provenance_trailers(ctx, kind, container_run.agents))
         outcome = Outcome(**{**outcome.__dict__, "sha": sha})
-    ctx.runs.append(
-        timeline.run_record(
-            step=step or kind,
-            # The first step's time includes getting the container ready.
-            seconds=time.monotonic() - started + (0 if inherited else box.ready_sec),
-            ok=outcome.ok,
-            kind=outcome.kind,
-            extra=outcome.extra,
-            ready_sec=None if inherited else box.ready_sec,
-            container="inherited" if inherited else "warm" if box.warm else "cold",
-        )
-    )
+    ctx.runs.append({"step": step or kind, "ok": outcome.ok, "kind": outcome.kind})
+    ctx.agents.extend(container_run.agents)
     observe.emit(
         "segment.ended",
         config.project,
@@ -245,6 +235,20 @@ def run_step(
         seconds=time.monotonic() - started,
     )
     return outcome
+
+
+def provenance_trailers(ctx: Context, kind: str, agents: list[dict[str, Any]]) -> list[tuple[str, str]]:
+    """What every commit of a container run says about where it came from (workspace.add_trailers)."""
+    trailers = [(workspace.TRAILER_RUN, ctx.run_id), ("Ticketloop-Job", ctx.kind or kind)]
+    seen = []
+    for usage in agents:
+        role, model = str(usage.get("role") or "?"), str(usage.get("model") or "?")
+        if (role, model) not in seen:
+            seen.append((role, model))
+    trailers += [("Ticketloop-Agent", f"{role} {model}") for role, model in seen]
+    if ctx.core:
+        trailers.append(("Ticketloop-Core", ctx.core[:12]))
+    return trailers
 
 
 def _run(ctx: Context, box: sandbox.Box | None, *, job_id: str, step: str, **kw: Any) -> Outcome:
@@ -487,7 +491,7 @@ def _block(ctx: Context, number: int, *, outcome: Outcome, log_path: Path, branc
     github.comment(
         number,
         f"🛑 **Postmortem** run `{ctx.run_id}`: self-repair exhausted (`{outcome.kind}`).{pushed} "
-        "Gate times per round are in the timeline comment.\n\n"
+        "Every step with its time and the agents' transcripts: the run's trace (Grafana › ticketloop · History › Recent jobs).\n\n"
         f"Log on the agent server: `{log_path}` (output: `{outcome.job_dir}`)\n\n{_fence(outcome.detail)}\n\n"
         f"It continues once a human removes `{BLOCKED}` and sets `{READY}`.",
     )
@@ -981,7 +985,8 @@ def _describe(
     subject: str,
     key: str,
     deliverables: list[str],
-    timeline_owner: int,
+    owner: int,
+    epic: bool = False,
 ) -> None:
     """Have the `pr` skill write the PR text once CI is green; the issue link line stays on top."""
     config, github = ctx.config, ctx.github
@@ -1010,10 +1015,9 @@ def _describe(
     text = (outcome.job_dir / "pr-body.md").read_text(encoding="utf-8").strip()
     lines = (pr.get("body") or "").splitlines()
     head = lines[0] if lines and re.match(r"(Closes|Epic) #\d+", lines[0]) else ""
-    link = github.tagged_comment(timeline_owner, timeline.TAG)
-    if link is not None:
-        text += f"\n\n⏱️ [Timeline and duration of every step]({link['html_url']})"
-    github.set_pull_request_body(pr_number, f"{head}\n\n{text}\n".lstrip())
+    # The provenance block survives the new description (provenance.py).
+    block = provenance.block_for(github, owner, grafana_url=config.grafana_url, epic=epic)
+    github.set_pull_request_body(pr_number, provenance.with_block(f"{head}\n\n{text}\n".lstrip(), block))
     github.update_marker(marker_number, described=True)
     recommendation = str((outcome.verdict or {}).get("recommendation", ""))
     ctx.result = f"📝 written, recommendation `{recommendation or 'unknown'}`"
@@ -1041,10 +1045,11 @@ def _epic_describe(ctx: Context, box: sandbox.Box, number: int, pr_number: int) 
         box,
         marker_number=number,
         pr_number=pr_number,
+        epic=True,
         subject=f"epic #{number}",
         key=epic_key(number),
         deliverables=_deliverables_of_subs(ctx.config, github, number),
-        timeline_owner=number,
+        owner=number,
     )
 
 
@@ -1083,7 +1088,7 @@ def _pr_describe(ctx: Context, box: sandbox.Box, number: int) -> None:
         subject=f"ticket #{issue}" if issue is not None else f"PR #{number}",
         key=pr_key(number),
         deliverables=deliverables,
-        timeline_owner=issue if issue is not None else number,
+        owner=issue if issue is not None else number,
     )
 
 

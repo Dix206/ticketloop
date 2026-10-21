@@ -68,7 +68,7 @@ def systemd_run(unit: str, args: list[str], *properties: str) -> list[str]:
         f"--working-directory={TOOLS_DIR}",
         f"--setenv=PYTHONPATH={TOOLS_DIR}",
         # Units start with the user manager's environment, not ours: without PATH the job
-        # finds neither Node 24/pnpm nor opencode, claude or herdr under ~/.local.
+        # finds neither Node 24/pnpm nor opencode or claude under ~/.local.
         f"--setenv=PATH={os.environ.get('PATH', '')}",
         *(f"--property={value}" for value in properties),
     ]

@@ -35,9 +35,10 @@ def render(state: dict[str, Any], summary: str) -> str:
 def summarize(state: dict[str, Any]) -> str:
     lines = ["**Supervisor state** (kept by the supervisor, please do not edit)", ""]
     for key in sorted(state):
-        if key == "timeline":
-            # Rendered in its own comment (timeline.py); here it would only double the size.
-            lines.append(f"- `timeline`: {len(state[key])} entries")
+        if key in ("provenance", "timeline"):
+            # Rendered in the PR description (provenance.py); here it would only double the size.
+            # `timeline`: the entries jobs left before the provenance block replaced the timeline comment.
+            lines.append(f"- `{key}`: {len(state[key])} entries")
             continue
         lines.append(f"- `{key}`: `{json.dumps(state[key], ensure_ascii=False)}`")
     return "\n".join(lines)

@@ -32,7 +32,7 @@ CLI processes (opencode, Claude Code).
 ## 2. Principles
 
 1. **GitHub is the only state.** Labels, a marker comment per issue/PR, commit statuses and
-   the timeline comment hold everything. Each tick derives the state of every item from a
+   the provenance block in the PR description hold everything. Each tick derives the state of every item from a
    fresh snapshot. A supervisor restart loses nothing; a crashed job is cleaned up and redone.
 2. **Trusted host, untrusted container.** The supervisor alone talks to GitHub and pushes.
    Everything that executes repository code runs in a Sysbox run container without a GitHub
@@ -213,9 +213,8 @@ steps, prompt texts or parsers. Initial set (from the inventory of the two curre
 The tick, the jobs and the executor report events to observers (`ticketloop/observe.py`):
 `tick.decided` (project, kind, target), `job.started`/`job.ended`, `segment.started`/`segment.ended`
 (one container run), `step.started`/`step.ended` (path such as `implement › gate › fix`, outcome,
-duration). One observer writes the log: steps into the job's log (what the herdr mirror
-shows), jobs and container runs into the supervisor log. The timeline comment is fed from the
-container runs' records, as before. An observer never fails the loop.
+duration). One observer writes the log: steps into the job's log, jobs and container runs into
+the supervisor log. An observer never fails the loop.
 
 Monitoring ([ADR-0009](adr/0009-monitoring-as-a-side-channel.md)) is a side channel the loop
 never reads. Two observers feed it: `ticketloop/metrics.py` writes what each job runs and its
@@ -225,9 +224,12 @@ step › nested step; off without `OTEL_EXPORTER_OTLP_ENDPOINT`). A self-hosted 
 `server/monitoring/` reads both and the job logs. The agent CLIs run with JSON output; the runner
 reads it (`runner/telemetry.py`) into the job log, the verdict text, and a summary and transcript
 per call. Each agent call becomes a span with model and tokens, each refused tool call one below
-it, and `ticketloop/transcripts.py` writes the transcripts, redacted, for Loki. The herdr mirror and
-the timeline comment are replaced next, and provenance moves into commit trailers and the PR
-description.
+it, and `ticketloop/transcripts.py` writes the transcripts, redacted, for Loki. Grafana's "Now"
+replaced the herdr job mirror. Provenance lives with the change: the host writes `Ticketloop-Run`,
+`-Job`, `-Agent` and `-Core` trailers into every commit it imports from a run
+(`workspace.add_trailers`), and each job's entry (run, agents and models, tokens, duration, result,
+trace) goes into a block of the PR description (`ticketloop/provenance.py`), which replaced the
+timeline comment.
 
 ### 4.5 Structural tests and pictures
 
@@ -331,7 +333,7 @@ dropped in step 2 (nothing was in flight at the cutover).
 | `pr-fix`/`epic-fix` | PR / epic  | collect red checks' logs and `*-test-report` artifacts → findings → pre-existing check on a develop worktree → implementer → local recheck (≤ `pr_fix_local_rounds`) → push |
 | `epic-finish`    | epic          | merge integration branch → branch-review → push → open epic PR                                               |
 | `epic-sync`      | epic          | merge integration branch → staged push                                                                       |
-| `pr-describe`/`epic-describe` | PR / epic | Claude with the project's `pr` skill → PR body (link line kept, timeline link appended)                |
+| `pr-describe`/`epic-describe` | PR / epic | Claude with the project's `pr` skill → PR body (link line and provenance block kept)                |
 | `pr-live-verify`/`live-verify` | PR / epic | Claude + Playwright MCP with the project's verify skill → verdict table, UI coverage, screenshots to the evidence repo, status `live-verification` |
 
 Chains (same container, only if the lifecycle would start exactly that step next):
@@ -384,7 +386,7 @@ gate primitives (`runner/checks.py`); the projects need no gate scripts of their
 `/opt/ticketloop/projects.d/<name>.yaml`, written by the operator, never in a repo:
 
 ```yaml
-name: shop                      # used in unit, container, label and herdr names
+name: shop                      # used in unit, container and label names
 repo: example-org/shop
 token_file: /opt/ticketloop/secrets/shop.token   # the project's bot PAT (GH_TOKEN)
 git_identity: { name: shop-bot, email: shop-bot@users.noreply.github.com }
@@ -488,7 +490,6 @@ its feature map, `journey`), `AGENTS.md`, project scripts referenced by name
 - **Credentials:** one set of model credentials on the server (`run.env`, opencode
   `auth.json`); never a GitHub token in a container. Each GitHub call runs with the project's
   token (`GH_TOKEN`).
-- **herdr:** one workspace per job, `<project> · <job>`.
 - **Language:** every text the bot writes to GitHub is English.
 
 ## 9. Images and deploy
@@ -517,7 +518,7 @@ its feature map, `journey`), `AGENTS.md`, project scripts referenced by name
 ```
 /opt/ticketloop/
   core/                 checkout of this repo (deployed from main)
-  config.env            core settings (slots, prewarm, herdr, auto-deploy)
+  config.env            core settings (slots, prewarm, auto-deploy, monitoring)
   projects.d/*.yaml     registry
   secrets/              bot tokens (0600)
   run.env               model credentials for containers
@@ -533,7 +534,7 @@ its feature map, `journey`), `AGENTS.md`, project scripts referenced by name
 | containers           | `ticketloop-<project>-run-<job>`, `ticketloop-<project>-run-warm` |
 | Docker labels        | `ticketloop.project`, `ticketloop.job`, `ticketloop.slot`, `ticketloop.warm` |
 | network              | `ticketloop-runs` (no inter-container traffic; private ranges, VPN overlays, link-local and host blocked) |
-| marker / tags        | `<!-- ticketloop {…} -->`, `<!-- ticketloop-timeline -->`, `<!-- ticketloop-ui-screenshots -->` |
+| marker / tags        | `<!-- ticketloop {…} -->`, `<!-- ticketloop-provenance -->` (PR description), `<!-- ticketloop-ui-screenshots -->` |
 | CLI                  | `ticketloop tick \| status \| snapshot \| validate \| graph \| bootstrap \| build-image \| job` |
 
 Server provisioning (`server/provision.sh`, firewall, isolation check, systemd units) lives in
@@ -589,7 +590,7 @@ Tests run the flows against the primitives in-process (`tests/runner/test_execut
 acceptance below needs the server: until then the old runner interface is gone from the code, so
 roll out base image, project images and supervisor together (the deploy does).
 *Accepted when:* job tests pass; one ticket, one review round, one CI fix round, one epic end
-with live verification run on a real project; the timeline comment shows the same rows as before.
+with live verification run on a real project; the timeline comment showed the same rows as before (it was replaced by the provenance block, ADR-0009).
 
 ## 13. Extension points
 

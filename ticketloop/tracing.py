@@ -70,6 +70,13 @@ class _Trace:
 _current: _Trace | None = None
 
 
+def current_trace_id() -> str:
+    """The running job's trace id in hex, for its provenance entry; empty without a trace."""
+    if _current is None:
+        return ""
+    return f"{_current.root.get_span_context().trace_id:032x}"
+
+
 def last_agent_ids() -> tuple[str, str]:
     """(trace id, span id) of the agent call just reported, or empty strings without a trace."""
     return _current.last_agent if _current is not None else ("", "")

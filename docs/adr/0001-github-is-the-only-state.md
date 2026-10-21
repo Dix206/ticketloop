@@ -16,7 +16,7 @@ merge.
 
 GitHub holds all state: labels, one marker comment per issue/PR (counters such as review
 rounds, fix rounds, attempts, verdicts per head SHA), commit statuses (`agent-review`,
-`live-verification`) and the timeline comment. The supervisor stores nothing that decides
+`live-verification`) and the provenance block in the PR description (ADR-0009). The supervisor stores nothing that decides
 what happens next.
 
 Every tick builds a snapshot of each project from GitHub, **derives** each item's state from
