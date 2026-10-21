@@ -41,6 +41,21 @@ class Prices(unittest.TestCase):
         self.assertEqual(loaded["own/model"]["reasoning"], 9.0)
         self.assertEqual(loaded["opencode-go/deepseek-v4.1-flash"]["input"], 0.15)
 
+    def test_the_catalogue_is_fetched_with_our_own_user_agent(self):
+        class Response:
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *exc):
+                return False
+
+            def read(self, *args):
+                return b'{"anthropic": {"models": {}}}'
+
+        with mock.patch.object(prices.urllib.request, "urlopen", return_value=Response()) as urlopen:
+            self.assertEqual(prices.fetch(), {"anthropic": {"models": {}}})
+        self.assertEqual(urlopen.call_args.args[0].get_header("User-agent"), prices.USER_AGENT)
+
     def test_a_broken_file_means_no_prices(self):
         with tempfile.TemporaryDirectory() as tmp:
             (Path(tmp) / prices.FILE_NAME).write_text("models: [")
