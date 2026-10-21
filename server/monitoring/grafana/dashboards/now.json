@@ -9,6 +9,20 @@
   "editable": false,
   "graphTooltip": 1,
   "refresh": "10s",
+  "links": [
+    {
+      "title": "History",
+      "type": "link",
+      "url": "/d/ticketloop-history",
+      "icon": "dashboard"
+    },
+    {
+      "title": "Job",
+      "type": "link",
+      "url": "/d/ticketloop-job",
+      "icon": "dashboard"
+    }
+  ],
   "time": {
     "from": "now-6h",
     "to": "now"
@@ -1100,14 +1114,147 @@
         },
         "showThresholdMarkers": true
       }
-    }
-  ],
-  "links": [
+    },
     {
-      "title": "History",
-      "type": "link",
-      "url": "/d/ticketloop-history",
-      "icon": "dashboard"
+      "id": 14,
+      "type": "stat",
+      "title": "Raw run data",
+      "description": "Run directories, job logs and transcripts kept on the server (projects/*/runs and logs). Deleted after TICKETLOOP_RAW_RETENTION_DAYS (14).",
+      "gridPos": {
+        "x": 0,
+        "y": 39,
+        "w": 6,
+        "h": 4
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "refId": "A",
+          "expr": "sum(ticketloop_raw_bytes)",
+          "instant": true,
+          "range": false,
+          "format": "time_series"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "bytes",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "text",
+                "value": null
+              }
+            ]
+          },
+          "mappings": [],
+          "color": {
+            "mode": "thresholds"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "value",
+        "graphMode": "none",
+        "textMode": "value",
+        "justifyMode": "auto",
+        "orientation": "horizontal"
+      }
+    },
+    {
+      "id": 15,
+      "type": "stat",
+      "title": "Last sweep",
+      "description": "Since the tick last removed old raw data; it sweeps at most once an hour.",
+      "gridPos": {
+        "x": 6,
+        "y": 39,
+        "w": 6,
+        "h": 4
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "refId": "A",
+          "expr": "time() - max(ticketloop_housekeeping_last_run_timestamp_seconds)",
+          "instant": true,
+          "range": false,
+          "format": "time_series"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "orange",
+                "value": 7200
+              }
+            ]
+          },
+          "mappings": [
+            {
+              "type": "special",
+              "options": {
+                "match": "null",
+                "result": {
+                  "text": "never run",
+                  "color": "orange",
+                  "index": 9
+                }
+              }
+            }
+          ],
+          "color": {
+            "mode": "thresholds"
+          },
+          "decimals": 0
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "value",
+        "graphMode": "none",
+        "textMode": "value",
+        "justifyMode": "auto",
+        "orientation": "horizontal"
+      }
     }
   ]
 }

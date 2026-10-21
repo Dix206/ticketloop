@@ -192,6 +192,7 @@ def tick_text(
     pauses: Mapping[str, float],
     firewall_active: bool | None,
     now: float,
+    model_prices: Mapping[str, Mapping[str, float]] | None = None,
 ) -> str:
     project_info = [sample("ticketloop_project_info", {"project": p.name, "repo": p.repo, "paused": int(p.paused)}, 1) for p in projects]
     used = [sample("ticketloop_project_jobs_running", {"project": p.name}, len(live.get(p.name, ()))) for p in projects]
@@ -221,6 +222,15 @@ def tick_text(
         ("ticketloop_needs_human", "An open item labelled needs-human.", human),
         ("ticketloop_model_paused_until_timestamp_seconds", "A model paused for every project after it hit its quota, until then.", paused),
     ]
+    # Labels as on the token counters (tracing.py), so a dashboard can join the two.
+    price_samples = [
+        sample("ticketloop_model_price_usd_per_mtoken", {"gen_ai_request_model": model, "ticketloop_token_type": kind}, value)
+        for model, entry in sorted((model_prices or {}).items())
+        for kind, value in sorted(entry.items())
+    ]
+    families.append(
+        ("ticketloop_model_price_usd_per_mtoken", "Price per million tokens for the shadow price (prices.yaml).", price_samples)
+    )
     if firewall_active is not None:
         families.append(
             (
@@ -249,7 +259,13 @@ def remove_stale_jobs(directory: Path, live: Mapping[str, frozenset[str]]) -> No
 
 
 def write_tick(
-    *, projects: Sequence[ProjectState], slots: int, live: Mapping[str, frozenset[str]], pauses: Mapping[str, float], now: float
+    *,
+    projects: Sequence[ProjectState],
+    slots: int,
+    live: Mapping[str, frozenset[str]],
+    pauses: Mapping[str, float],
+    now: float,
+    model_prices: Mapping[str, Mapping[str, float]] | None = None,
 ) -> None:
     """`live` must be read after the tick launched its jobs, or a just-started job's file would go."""
     directory = metrics_dir()
@@ -259,5 +275,7 @@ def write_tick(
     write(
         directory,
         "tick.prom",
-        tick_text(projects=projects, slots=slots, live=live, pauses=pauses, firewall_active=firewall_active(), now=now),
+        tick_text(
+            projects=projects, slots=slots, live=live, pauses=pauses, firewall_active=firewall_active(), now=now, model_prices=model_prices
+        ),
     )

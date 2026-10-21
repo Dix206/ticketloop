@@ -958,7 +958,7 @@
       "id": 11,
       "type": "table",
       "title": "Tokens by model",
-      "description": "Per model: agent calls and their tokens. Stated cost is what the CLI reports at list price (Claude Code); opencode subscriptions report 0. A price table for all models follows.",
+      "description": "Per model: agent calls and their tokens. Stated cost: what the CLI reports (Claude Code at list price; opencode subscriptions report 0). Shadow price: the tokens at today's API prices from prices.yaml (python -m ticketloop prices).",
       "gridPos": {
         "x": 12,
         "y": 30,
@@ -1035,6 +1035,17 @@
           "instant": true,
           "range": false,
           "format": "table"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "refId": "G",
+          "expr": "((sum by (gen_ai_request_model) (increase(ticketloop_agent_tokens_total{ticketloop_project=~\"$project\", ticketloop_kind=~\"$kind\"}[$__range] anchored) * on(gen_ai_request_model, ticketloop_token_type) group_left() max by (gen_ai_request_model, ticketloop_token_type) (ticketloop_model_price_usd_per_mtoken)) / 1e6) or (sum by (gen_ai_request_model) (increase(ticketloop_agent_cost_usd_total{ticketloop_project=~\"$project\", ticketloop_kind=~\"$kind\"}[$__range] anchored))))",
+          "instant": true,
+          "range": false,
+          "format": "table"
         }
       ],
       "fieldConfig": {
@@ -1080,6 +1091,22 @@
                 "value": 2
               }
             ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Shadow price"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "currencyUSD"
+              },
+              {
+                "id": "decimals",
+                "value": 2
+              }
+            ]
           }
         ]
       },
@@ -1111,7 +1138,8 @@
               "Value #B": 3,
               "Value #C": 4,
               "Value #D": 5,
-              "Value #F": 6
+              "Value #F": 6,
+              "Value #G": 7
             },
             "renameByName": {
               "gen_ai_request_model": "Model",
@@ -1120,7 +1148,8 @@
               "Value #B": "Output",
               "Value #C": "Cache read",
               "Value #D": "Cache write",
-              "Value #F": "Stated cost"
+              "Value #F": "Stated cost",
+              "Value #G": "Shadow price"
             }
           }
         }
@@ -1258,12 +1287,567 @@
     },
     {
       "id": 14,
+      "type": "row",
+      "title": "Usage at API prices",
+      "collapsed": false,
+      "gridPos": {
+        "x": 0,
+        "y": 47,
+        "w": 24,
+        "h": 1
+      },
+      "panels": []
+    },
+    {
+      "id": 15,
+      "type": "stat",
+      "title": "Shadow price",
+      "description": "What the agents' tokens in the range would cost at today's API list prices (prices.yaml from models.dev). The loop pays subscriptions; this makes job kinds, roles and projects comparable.",
+      "gridPos": {
+        "x": 0,
+        "y": 48,
+        "w": 6,
+        "h": 4
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "refId": "A",
+          "expr": "sum(((sum by (gen_ai_request_model) (increase(ticketloop_agent_tokens_total{ticketloop_project=~\"$project\", ticketloop_kind=~\"$kind\"}[$__range] anchored) * on(gen_ai_request_model, ticketloop_token_type) group_left() max by (gen_ai_request_model, ticketloop_token_type) (ticketloop_model_price_usd_per_mtoken)) / 1e6) or (sum by (gen_ai_request_model) (increase(ticketloop_agent_cost_usd_total{ticketloop_project=~\"$project\", ticketloop_kind=~\"$kind\"}[$__range] anchored)))))",
+          "instant": true,
+          "range": false,
+          "format": "time_series"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "currencyUSD",
+          "color": {
+            "mode": "thresholds"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "text",
+                "value": null
+              }
+            ]
+          },
+          "decimals": 2
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "value",
+        "graphMode": "none",
+        "textMode": "value",
+        "justifyMode": "auto"
+      }
+    },
+    {
+      "id": 16,
+      "type": "stat",
+      "title": "Per job",
+      "description": "Shadow price per finished job in the range.",
+      "gridPos": {
+        "x": 6,
+        "y": 48,
+        "w": 6,
+        "h": 4
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "refId": "A",
+          "expr": "sum(((sum by (gen_ai_request_model) (increase(ticketloop_agent_tokens_total{ticketloop_project=~\"$project\", ticketloop_kind=~\"$kind\"}[$__range] anchored) * on(gen_ai_request_model, ticketloop_token_type) group_left() max by (gen_ai_request_model, ticketloop_token_type) (ticketloop_model_price_usd_per_mtoken)) / 1e6) or (sum by (gen_ai_request_model) (increase(ticketloop_agent_cost_usd_total{ticketloop_project=~\"$project\", ticketloop_kind=~\"$kind\"}[$__range] anchored))))) / sum(increase(traces_span_metrics_calls_total{ticketloop_span=\"job\", ticketloop_project=~\"$project\", ticketloop_kind=~\"$kind\"}[$__range] anchored))",
+          "instant": true,
+          "range": false,
+          "format": "time_series"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "currencyUSD",
+          "color": {
+            "mode": "thresholds"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "text",
+                "value": null
+              }
+            ]
+          },
+          "decimals": 2
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "value",
+        "graphMode": "none",
+        "textMode": "value",
+        "justifyMode": "auto"
+      }
+    },
+    {
+      "id": 17,
+      "type": "stat",
+      "title": "Models without a price",
+      "description": "Models that used tokens but have no price: they count with what their CLI stated (often 0). Run `python -m ticketloop prices` on the server, or add them to prices.yaml by hand.",
+      "gridPos": {
+        "x": 12,
+        "y": 48,
+        "w": 6,
+        "h": 4
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "refId": "A",
+          "expr": "count(count by (gen_ai_request_model) (increase(ticketloop_agent_tokens_total{ticketloop_project=~\"$project\", ticketloop_kind=~\"$kind\"}[$__range] anchored) > 0) unless on(gen_ai_request_model) count by (gen_ai_request_model) (ticketloop_model_price_usd_per_mtoken)) or vector(0)",
+          "instant": true,
+          "range": false,
+          "format": "time_series"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none",
+          "color": {
+            "mode": "thresholds"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "orange",
+                "value": 1
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "value",
+        "graphMode": "none",
+        "textMode": "value",
+        "justifyMode": "auto"
+      }
+    },
+    {
+      "id": 18,
+      "type": "stat",
+      "title": "Rate-limit pause",
+      "description": "Minutes in the range in which a model was paused for every project after it hit its quota.",
+      "gridPos": {
+        "x": 18,
+        "y": 48,
+        "w": 6,
+        "h": 4
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "refId": "A",
+          "expr": "sum(count_over_time(((max by (model) (ticketloop_model_paused_until_timestamp_seconds) - time()) > 0)[$__range:1m])) or vector(0)",
+          "instant": true,
+          "range": false,
+          "format": "time_series"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "m",
+          "color": {
+            "mode": "thresholds"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "orange",
+                "value": 1
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "value",
+        "graphMode": "none",
+        "textMode": "value",
+        "justifyMode": "auto"
+      }
+    },
+    {
+      "id": 19,
+      "type": "timeseries",
+      "title": "Shadow price over time",
+      "description": "Shadow price per bar, by project. The current bar appears once its interval has ended.",
+      "gridPos": {
+        "x": 0,
+        "y": 52,
+        "w": 12,
+        "h": 8
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "refId": "A",
+          "expr": "sum by (ticketloop_project) (((sum by (gen_ai_request_model, ticketloop_project) (increase(ticketloop_agent_tokens_total{ticketloop_project=~\"$project\", ticketloop_kind=~\"$kind\"}[$__interval] anchored) * on(gen_ai_request_model, ticketloop_token_type) group_left() max by (gen_ai_request_model, ticketloop_token_type) (ticketloop_model_price_usd_per_mtoken)) / 1e6) or (sum by (gen_ai_request_model, ticketloop_project) (increase(ticketloop_agent_cost_usd_total{ticketloop_project=~\"$project\", ticketloop_kind=~\"$kind\"}[$__interval] anchored)))))",
+          "instant": false,
+          "range": true,
+          "format": "time_series",
+          "legendFormat": "{{ticketloop_project}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "currencyUSD",
+          "decimals": 2,
+          "custom": {
+            "drawStyle": "bars",
+            "fillOpacity": 80,
+            "lineWidth": 0,
+            "stacking": {
+              "mode": "normal",
+              "group": "A"
+            }
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "interval": "1h"
+    },
+    {
+      "id": 20,
+      "type": "bargauge",
+      "title": "Shadow price by project and role",
+      "description": "Which role in which project the tokens go to, at today's API prices.",
+      "gridPos": {
+        "x": 12,
+        "y": 52,
+        "w": 12,
+        "h": 8
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "refId": "A",
+          "expr": "sort_desc(sum by (ticketloop_project, ticketloop_role) (((sum by (gen_ai_request_model, ticketloop_project, ticketloop_role) (increase(ticketloop_agent_tokens_total{ticketloop_project=~\"$project\", ticketloop_kind=~\"$kind\"}[$__range] anchored) * on(gen_ai_request_model, ticketloop_token_type) group_left() max by (gen_ai_request_model, ticketloop_token_type) (ticketloop_model_price_usd_per_mtoken)) / 1e6) or (sum by (gen_ai_request_model, ticketloop_project, ticketloop_role) (increase(ticketloop_agent_cost_usd_total{ticketloop_project=~\"$project\", ticketloop_kind=~\"$kind\"}[$__range] anchored))))))",
+          "instant": true,
+          "range": false,
+          "format": "time_series",
+          "legendFormat": "{{ticketloop_project}} · {{ticketloop_role}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "currencyUSD",
+          "decimals": 2,
+          "min": 0,
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "orange"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "orange",
+                "value": null
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "orientation": "horizontal",
+        "displayMode": "basic",
+        "valueMode": "text",
+        "showUnfilled": true,
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        }
+      }
+    },
+    {
+      "id": 21,
+      "type": "table",
+      "title": "Quota: tokens per provider",
+      "description": "All tokens per provider in fixed windows, whatever the time range above: the windows subscriptions count in (Claude: 5 hours and a week). Compare with the plan's limits.",
+      "gridPos": {
+        "x": 0,
+        "y": 60,
+        "w": 12,
+        "h": 7
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "refId": "A",
+          "expr": "sum by (provider) (label_replace(label_replace(increase(ticketloop_agent_tokens_total[5h] anchored), \"provider\", \"$1\", \"gen_ai_request_model\", \"([^/]+)/.*\"), \"provider\", \"anthropic\", \"gen_ai_request_model\", \"claude.*\"))",
+          "instant": true,
+          "range": false,
+          "format": "table"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "refId": "B",
+          "expr": "sum by (provider) (label_replace(label_replace(increase(ticketloop_agent_tokens_total[24h] anchored), \"provider\", \"$1\", \"gen_ai_request_model\", \"([^/]+)/.*\"), \"provider\", \"anthropic\", \"gen_ai_request_model\", \"claude.*\"))",
+          "instant": true,
+          "range": false,
+          "format": "table"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "refId": "C",
+          "expr": "sum by (provider) (label_replace(label_replace(increase(ticketloop_agent_tokens_total[7d] anchored), \"provider\", \"$1\", \"gen_ai_request_model\", \"([^/]+)/.*\"), \"provider\", \"anthropic\", \"gen_ai_request_model\", \"claude.*\"))",
+          "instant": true,
+          "range": false,
+          "format": "table"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "align": "auto",
+            "cellOptions": {
+              "type": "auto"
+            }
+          },
+          "unit": "short",
+          "decimals": 1
+        },
+        "overrides": []
+      },
+      "options": {
+        "showHeader": true,
+        "cellHeight": "sm"
+      },
+      "transformations": [
+        {
+          "id": "merge",
+          "options": {}
+        },
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": {
+              "Time": true
+            },
+            "indexByName": {
+              "provider": 0,
+              "Value #A": 1,
+              "Value #B": 2,
+              "Value #C": 3
+            },
+            "renameByName": {
+              "provider": "Provider",
+              "Value #A": "Last 5 h",
+              "Value #B": "Last 24 h",
+              "Value #C": "Last 7 d"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": 22,
+      "type": "table",
+      "title": "Quota: rate-limit pauses per model",
+      "description": "Minutes each model was paused after hitting its quota. Empty: no pause in the last 7 days.",
+      "gridPos": {
+        "x": 12,
+        "y": 60,
+        "w": 12,
+        "h": 7
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "refId": "A",
+          "expr": "sum by (model) (count_over_time(((max by (model) (ticketloop_model_paused_until_timestamp_seconds) - time()) > 0)[24h:1m]))",
+          "instant": true,
+          "range": false,
+          "format": "table"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "refId": "B",
+          "expr": "sum by (model) (count_over_time(((max by (model) (ticketloop_model_paused_until_timestamp_seconds) - time()) > 0)[7d:1m]))",
+          "instant": true,
+          "range": false,
+          "format": "table"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "align": "auto",
+            "cellOptions": {
+              "type": "auto"
+            }
+          },
+          "unit": "m",
+          "decimals": 0
+        },
+        "overrides": []
+      },
+      "options": {
+        "showHeader": true,
+        "cellHeight": "sm"
+      },
+      "transformations": [
+        {
+          "id": "merge",
+          "options": {}
+        },
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": {
+              "Time": true
+            },
+            "renameByName": {
+              "model": "Model",
+              "Value #A": "Paused, last 24 h",
+              "Value #B": "Paused, last 7 d"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": 23,
       "type": "table",
       "title": "Recent jobs",
       "description": "The last 50 jobs. Click a trace id for the job's detail: its trace, its agent calls with tokens, and the transcripts.",
       "gridPos": {
         "x": 0,
-        "y": 47,
+        "y": 67,
         "w": 24,
         "h": 10
       },

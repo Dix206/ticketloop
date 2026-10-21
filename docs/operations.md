@@ -65,6 +65,7 @@ systemctl --user daemon-reload
 | `TICKETLOOP_RUN_ENV_FILE` (/opt/ticketloop/run.env) | model credentials for the containers               |
 | `TICKETLOOP_RUN_OPENCODE_AUTH` (~/.local/share/opencode/auth.json) | opencode login copied into each run  |
 | `TICKETLOOP_PREWARM` (1)           | keep one container per project with work started ahead             |
+| `TICKETLOOP_RAW_RETENTION_DAYS` (14) | days run directories, job logs and transcripts stay under `projects/*/`; 0: never deleted |
 | `TICKETLOOP_GRAFANA_URL` ()        | Grafana in the tailnet, e.g. `http://100.64.0.10:3000`; the PR provenance block links each job's trace there |
 | `TICKETLOOP_AUTO_DEPLOY` (1)       | follow `main` and the projects' integration branches                |
 | `TICKETLOOP_RATE_LIMIT_PAUSE_SEC` (2700) | pause of a model that hit its quota, for every project        |
@@ -183,7 +184,9 @@ Dashboards:
 - **ticketloop · Now**: what runs, waiting items, live log, server.
 - **ticketloop · History**: jobs over time, results, duration per job kind split into agent,
   container and supervisor, gate rounds, slowest steps, tokens by project, role and model,
-  refused tool calls, recent jobs.
+  refused and flagged tool calls, usage at API prices (shadow price in total, per job, over time
+  and by project and role), quota (tokens per provider in the last 5 h, 24 h and 7 d; minutes
+  each model was paused for its quota), recent jobs.
 - **ticketloop · Job**: one job, opened from History › Recent jobs: its trace (job › container
   run › step › agent call › refused tool call, each with its time, outcome and, for an agent call,
   model and tokens), its agent calls as a table, and the agents' transcripts.
@@ -217,6 +220,7 @@ cp .env.example .env && chmod 600 .env  # GRAFANA_BIND = `tailscale ip -4`, admi
 docker compose up -d
 echo 'OTEL_EXPORTER_OTLP_ENDPOINT=http://127.0.0.1:4318' >> /opt/ticketloop/config.env   # jobs send traces
 echo "TICKETLOOP_GRAFANA_URL=http://$(tailscale ip -4):3000" >> /opt/ticketloop/config.env   # trace links in PRs
+cd /opt/ticketloop/core && .venv/bin/python -m ticketloop prices   # price table for the shadow price
 ln -sf /opt/ticketloop/core/server/systemd/ticketloop-isolation.{service,timer} ~/.config/systemd/user/
 systemctl --user daemon-reload && systemctl --user enable --now ticketloop-isolation.timer
 systemctl --user start ticketloop-isolation.service   # first result now instead of tomorrow
@@ -249,5 +253,17 @@ host on import. Each PR description has a provenance block with one row per job 
 epic (run, agents and models, tokens, duration, result, a link to the trace); it outlives the 90
 days of the stack. It replaced the timeline comment; Grafana's "Now" replaced the herdr job mirror.
 
-**Retention:** metrics 13 months (Prometheus), logs and traces 90 days (Loki, Tempo). The data lives in the
+**Shadow price.** The loop pays subscriptions; History shows what the tokens would cost at API
+list prices, to compare job kinds, roles and projects. The prices are in `/opt/ticketloop/prices.yaml`
+(USD per million tokens per token type), written by `python -m ticketloop prices` from models.dev
+for every opencode model a project names and every Anthropic model. Run it again when a project
+changes its models, or now and then for new prices; the tile "Models without a price" says when.
+Models the catalogue does not list can be added to the file by hand and are kept. The tick writes
+the prices as metrics and the dashboards multiply at query time, so the whole history shows
+today's prices.
+
+**Retention:** metrics 13 months (Prometheus), logs and traces 90 days (Loki, Tempo), raw run data
+on the server 14 days (`TICKETLOOP_RAW_RETENTION_DAYS`): once an hour the tick removes run
+directories, job logs and transcripts under `projects/*/` and build logs whose newest file is
+older (`ticketloop/housekeeping.py`); "Now › Raw run data" shows what is kept. The data lives in the
 compose project's volumes; `docker compose down` keeps it, `down -v` deletes it.
