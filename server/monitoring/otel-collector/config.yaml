@@ -1,5 +1,6 @@
-# The jobs' traces (ticketloop/tracing.py) arrive here over OTLP/HTTP from the host.
-# They go to Tempo, and become metrics per project, job kind, step and result (spanmetrics) in Prometheus.
+# The jobs' traces and metrics (ticketloop/tracing.py) arrive here over OTLP/HTTP from the host.
+# Traces go to Tempo and become counts and durations per project, job kind, step, result, role and
+# model (spanmetrics); the jobs' own counters (agent tokens) arrive as deltas. All metrics go to Prometheus.
 receivers:
   otlp:
     protocols:
@@ -16,6 +17,9 @@ processors:
     check_interval: 1s
     limit_mib: 200
   batch: {}
+  # Each job sends its token counts as deltas; Prometheus stores running totals.
+  deltatocumulative:
+    max_stale: 8760h
 
 connectors:
   spanmetrics:
@@ -34,6 +38,9 @@ connectors:
       - name: ticketloop.outcome
       - name: ticketloop.result
       - name: ticketloop.gate_rounds
+      - name: ticketloop.role
+      - name: ticketloop.tool
+      - name: gen_ai.request.model
     metrics_flush_interval: 15s
     # A job's series ends with it; keep counters alive across quiet hours.
     metrics_expiration: 0
@@ -60,4 +67,8 @@ service:
       exporters: [otlp/tempo, spanmetrics]
     metrics:
       receivers: [spanmetrics]
+      exporters: [otlphttp/prometheus]
+    metrics/jobs:
+      receivers: [otlp]
+      processors: [memory_limiter, resource/one-instance, deltatocumulative, batch]
       exporters: [otlphttp/prometheus]

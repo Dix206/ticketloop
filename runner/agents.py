@@ -1,7 +1,10 @@
 """How a role agent is started inside the run container. The only module that knows opencode and Claude Code.
 
-Both run headless; their output streams into the job log (and so into the herdr mirror on
-the host) and is kept per call under the job directory for verdict parsing.
+Both run headless with structured output (JSON, one event per line). runner/telemetry.py reads
+it as it comes: readable lines go into the job log (and so into the live log on the host), the
+agent's own words back to the task for its verdict, and what the call used and did (tokens, tool
+calls, refusals, the transcript) into files next to the raw stream under the job directory, for
+the monitoring stack (ADR-0009).
 
 A prompt travels as one argv string, which Linux caps at 128 KiB (MAX_ARG_STRLEN). A larger
 one goes into a file inside the workspace's git directory (readable by every role, the
@@ -13,10 +16,13 @@ from __future__ import annotations
 import json
 import re
 import time
-from dataclasses import dataclass
+from collections.abc import Mapping
+from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Any
 
-from runner.shell import run_streamed, tail
+from runner.shell import run_streamed
+from runner.telemetry import Reader
 
 RUNNER_DIR = Path(__file__).resolve().parent
 PLAYWRIGHT_MCP_CONFIG = RUNNER_DIR / "mcp" / "playwright.json"
@@ -33,7 +39,12 @@ def scratch_dir(workspace: Path) -> Path:
 @dataclass(frozen=True)
 class AgentResult:
     exit_code: int
+    # The agent's own words and errors: what the verdict and the rate-limit check read.
     output: str
+    # What the call used and did (telemetry.Reader.usage); empty for a call that never ran.
+    usage: dict[str, Any] = field(default_factory=dict)
+    # The call's transcript (one JSON entry per line), relative to the job directory.
+    transcript: str = ""
 
 
 @dataclass(frozen=True)
@@ -41,26 +52,40 @@ class Agents:
     job_dir: Path
     claude_model: str
     timeout_sec: int
+    # The model per role (project.yaml `models`), for the record; opencode reads it from the role file.
+    models: Mapping[str, str] = field(default_factory=dict)
 
     def opencode(self, *, agent: str, prompt: str, workspace: Path, read_only: bool = False, model: str | None = None) -> AgentResult:
-        cmd = ["opencode", "run", "--agent", agent, "--dir", str(workspace)]
+        cmd = ["opencode", "run", "--format", "json", "--agent", agent, "--dir", str(workspace)]
         if model:
             cmd += ["--model", model]
+        role = agent.removeprefix("ticketloop-")
         if not read_only:
             # The reviewer must hit its permission denies, so it never gets this flag.
             cmd.append("--dangerously-skip-permissions")
         cmd.append(self._deliverable(prompt, workspace, name=agent))
-        return self._headless(cmd, workspace, name=agent)
+        reader = Reader("opencode", model=model or str(self.models.get(role) or ""), role=role)
+        return self._headless(cmd, workspace, name=agent, reader=reader)
 
     def claude(self, *, prompt: str, workspace: Path, evidence_dir: Path | None = None) -> AgentResult:
         """Claude Code headless. With evidence_dir, also the Playwright MCP browser writing there."""
         prompt = self._deliverable(prompt, workspace, name="claude")
-        cmd = ["claude", "-p", prompt, "--model", self.claude_model, "--dangerously-skip-permissions"]
+        cmd = [
+            "claude",
+            "-p",
+            prompt,
+            "--model",
+            self.claude_model,
+            "--dangerously-skip-permissions",
+            "--output-format",
+            "stream-json",
+            "--verbose",
+        ]
         env = {}
         if evidence_dir is not None:
             cmd += ["--mcp-config", str(PLAYWRIGHT_MCP_CONFIG)]
             env["VERIFY_EVIDENCE_DIR"] = str(evidence_dir)
-        return self._headless(cmd, workspace, name="claude", env=env)
+        return self._headless(cmd, workspace, name="claude", env=env, reader=Reader("claude", model=self.claude_model, role="claude"))
 
     def _deliverable(self, prompt: str, workspace: Path, *, name: str) -> str:
         """The prompt itself, or for an oversized one the instruction to read it from a file."""
@@ -70,10 +95,16 @@ class Agents:
         path.write_text(prompt, encoding="utf-8")
         return f"Your full task is too large to pass inline. Read the file `{path}` completely and follow it exactly."
 
-    def _headless(self, cmd: list[str], workspace: Path, *, name: str, env: dict[str, str] | None = None) -> AgentResult:
-        out_path = self.job_dir / f"agent-{name}.{int(time.time())}.out"
-        code = run_streamed(cmd, cwd=workspace, out_path=out_path, env=env, timeout=self.timeout_sec)
-        return AgentResult(exit_code=code, output=tail(out_path, 200_000))
+    def _headless(self, cmd: list[str], workspace: Path, *, name: str, reader: Reader, env: dict[str, str] | None = None) -> AgentResult:
+        stem = f"agent-{name}.{time.time_ns()}"
+        started = time.monotonic()
+        code = run_streamed(
+            cmd, cwd=workspace, out_path=self.job_dir / f"{stem}.jsonl", env=env, timeout=self.timeout_sec, render=reader.line
+        )
+        transcript = self.job_dir / f"{stem}.transcript.jsonl"
+        transcript.write_text("".join(json.dumps(entry, ensure_ascii=False) + "\n" for entry in reader.transcript), encoding="utf-8")
+        usage = reader.usage(seconds=time.monotonic() - started, exit_code=code)
+        return AgentResult(exit_code=code, output=reader.text[-200_000:], usage=usage, transcript=transcript.name)
 
 
 # What opencode and Claude Code print when the provider refuses for quota reasons.

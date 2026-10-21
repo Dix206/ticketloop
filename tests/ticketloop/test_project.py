@@ -30,6 +30,12 @@ def problems(text: str) -> list[str]:
 
 
 class Parse(unittest.TestCase):
+    def test_transcripts_go_to_the_monitoring_stack_unless_the_project_turns_them_off(self):
+        self.assertTrue(project.loads(MINIMAL).monitoring_transcripts)
+        self.assertFalse(project.loads(MINIMAL + "monitoring:\n  transcripts: false\n").monitoring_transcripts)
+        with self.assertRaises(project.ConfigError):
+            project.loads(MINIMAL + "monitoring:\n  transcript: false\n")
+
     def test_a_minimal_file_gets_the_defaults(self):
         spec = project.loads(MINIMAL)
         self.assertEqual(spec.integration, "develop")

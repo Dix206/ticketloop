@@ -1,0 +1,160 @@
+{
+  "uid": "ticketloop-job",
+  "title": "ticketloop · Job",
+  "description": "One job: its trace, its agent calls with tokens, and the agents' transcripts (ADR-0009). Open it from History › Recent jobs.",
+  "tags": [
+    "ticketloop"
+  ],
+  "timezone": "browser",
+  "editable": false,
+  "graphTooltip": 1,
+  "refresh": "",
+  "time": {
+    "from": "now-90d",
+    "to": "now"
+  },
+  "schemaVersion": 41,
+  "version": 1,
+  "links": [
+    {
+      "title": "Now",
+      "type": "link",
+      "url": "/d/ticketloop-now",
+      "icon": "dashboard"
+    },
+    {
+      "title": "History",
+      "type": "link",
+      "url": "/d/ticketloop-history",
+      "icon": "dashboard"
+    }
+  ],
+  "templating": {
+    "list": [
+      {
+        "name": "trace_id",
+        "label": "Trace",
+        "type": "textbox",
+        "query": "",
+        "current": {
+          "text": "",
+          "value": ""
+        },
+        "description": "The job's trace id; History › Recent jobs links here with it."
+      }
+    ]
+  },
+  "annotations": {
+    "list": []
+  },
+  "panels": [
+    {
+      "id": 1,
+      "type": "traces",
+      "title": "Job",
+      "description": "The job's container runs, steps and agent calls with their times. Click a span for its attributes (tokens, model, outcome) and the logs of its run.",
+      "gridPos": {
+        "x": 0,
+        "y": 0,
+        "w": 24,
+        "h": 14
+      },
+      "datasource": {
+        "type": "tempo",
+        "uid": "tempo"
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "tempo",
+            "uid": "tempo"
+          },
+          "refId": "A",
+          "queryType": "traceql",
+          "query": "${trace_id}"
+        }
+      ],
+      "options": {}
+    },
+    {
+      "id": 2,
+      "type": "table",
+      "title": "Agent calls",
+      "description": "Each agent call of the job: role, model, tokens, cost as the CLI states it (list price; opencode subscriptions state 0), turns, tool calls, refused tool calls. Reported by the run.",
+      "gridPos": {
+        "x": 0,
+        "y": 14,
+        "w": 24,
+        "h": 7
+      },
+      "datasource": {
+        "type": "tempo",
+        "uid": "tempo"
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "tempo",
+            "uid": "tempo"
+          },
+          "refId": "A",
+          "queryType": "traceql",
+          "query": "{ trace:id = \"${trace_id}\" && span.ticketloop.span = \"agent\" } | select(span.ticketloop.step, span.ticketloop.role, span.gen_ai.request.model, span.gen_ai.usage.input_tokens, span.gen_ai.usage.output_tokens, span.ticketloop.tokens.cache_read, span.ticketloop.tokens.cache_write, span.ticketloop.cost_usd, span.ticketloop.turns, span.ticketloop.tool_calls, span.ticketloop.denied)",
+          "tableType": "spans",
+          "limit": 20,
+          "spss": 50
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "align": "auto",
+            "cellOptions": {
+              "type": "auto"
+            }
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "showHeader": true,
+        "cellHeight": "sm"
+      }
+    },
+    {
+      "id": 3,
+      "type": "logs",
+      "title": "Transcripts",
+      "description": "What the agents said and did, in order: text, tool calls (→), results, refusals (DENIED), errors. Redacted on the server before it was stored.",
+      "gridPos": {
+        "x": 0,
+        "y": 21,
+        "w": 24,
+        "h": 16
+      },
+      "datasource": {
+        "type": "loki",
+        "uid": "loki"
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "loki",
+            "uid": "loki"
+          },
+          "refId": "A",
+          "queryType": "range",
+          "expr": "{source=\"transcript\"} | trace_id=\"${trace_id}\" | json | line_format \"{{.role}}  {{if eq .entry \\\"tool\\\"}}→ {{.tool}} {{.text}}{{else if eq .entry \\\"denied\\\"}}DENIED {{.tool}} {{.text}}{{else if eq .entry \\\"error\\\"}}ERROR {{.text}}{{else if eq .entry \\\"result\\\"}}   {{.text}}{{else}}{{.text}}{{end}}\""
+        }
+      ],
+      "options": {
+        "showTime": true,
+        "wrapLogMessage": true,
+        "sortOrder": "Ascending",
+        "enableLogDetails": true,
+        "dedupStrategy": "none",
+        "prettifyLogMessage": false
+      }
+    }
+  ]
+}

@@ -23,6 +23,8 @@ query_frontend:
   search:
     query_ingesters_until: 24h
     query_backend_after: 15m
+    # A job opened from History can be as old as the retention; the default caps a search at 7 days.
+    max_duration: 2160h
 
 compactor:
   compaction:

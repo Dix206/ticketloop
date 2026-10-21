@@ -1,0 +1,216 @@
+"""What an agent call did, read from the agent CLI's JSON stream: for the job log, the verdict and the monitoring.
+
+Both CLIs run with structured output (Claude Code `--output-format stream-json --verbose`,
+opencode `--format json`): one JSON object per line. `Reader` takes the lines as they come and
+gives back, per line:
+
+- a readable line for the job log (what the live log shows), or nothing;
+
+and at the end:
+
+- `text`: the agent's own words and any errors, as the old plain output was, for the verdict
+  parsing (a fenced JSON block) and the rate-limit check;
+- `usage`: the model, tokens, cost as the CLI reports it, turns, tool calls and refused tool calls;
+- `transcript`: one entry per text, tool call, tool result, refusal and error, for the monitoring
+  stack (ADR-0009). The supervisor redacts and exports it; it never goes back into a prompt.
+
+A line that is not JSON (a CLI's own warning) is kept as text. Nothing here may fail the agent call.
+"""
+
+from __future__ import annotations
+
+import json
+from collections import Counter
+from dataclasses import dataclass, field
+from typing import Any
+
+# What opencode says when a permission rule refuses a tool call.
+OPENCODE_DENIED = "prevents you from using this specific tool call"
+TEXT_MAX = 4_000
+LOG_MAX = 300
+
+
+def _short(value: Any, limit: int = LOG_MAX) -> str:
+    text = value if isinstance(value, str) else json.dumps(value, ensure_ascii=False)
+    text = " ".join(text.split())
+    return text if len(text) <= limit else text[: limit - 1] + "…"
+
+
+def _tool_input(value: Any) -> str:
+    """The part of a tool call's input worth a log line: the path, the command or the pattern."""
+    if isinstance(value, dict):
+        for key in ("command", "file_path", "filePath", "path", "pattern", "url", "description"):
+            if key in value:
+                return _short(value[key])
+    return _short(value)
+
+
+@dataclass
+class Reader:
+    cli: str  # "claude" or "opencode"
+    model: str = ""
+    role: str = ""
+    texts: list[str] = field(default_factory=list)
+    transcript: list[dict[str, Any]] = field(default_factory=list)
+    tokens: Counter[str] = field(default_factory=Counter)
+    cost_usd: float = 0.0
+    turns: int = 0
+    tool_calls: Counter[str] = field(default_factory=Counter)
+    denied: list[dict[str, str]] = field(default_factory=list)
+    errors: list[str] = field(default_factory=list)
+    # Claude's final event carries the totals; without it (killed run) the per-message usage counts.
+    _final: bool = False
+    _messages: dict[str, dict[str, int]] = field(default_factory=dict)
+
+    def line(self, raw: str) -> str | None:
+        raw = raw.strip()
+        if not raw:
+            return None
+        try:
+            event = json.loads(raw)
+        except json.JSONDecodeError:
+            self.texts.append(raw)
+            return raw
+        if not isinstance(event, dict):
+            return None
+        try:
+            return self._claude(event) if self.cli == "claude" else self._opencode(event)
+        except Exception as error:  # noqa: BLE001 - a format change must not stop the agent
+            return f"[telemetry] unreadable event: {error!r}"
+
+    def _entry(self, kind: str, text: str = "", tool: str = "", **extra: Any) -> None:
+        self.transcript.append({"kind": kind, "tool": tool, "text": text[:TEXT_MAX], **extra})
+
+    # ── Claude Code ──────────────────────────────────────────────────────────
+
+    def _claude(self, event: dict[str, Any]) -> str | None:
+        kind = event.get("type")
+        if kind == "system" and event.get("subtype") == "init":
+            self.model = str(event.get("model") or self.model)
+            return f"[claude] model {self.model}"
+        if kind == "assistant":
+            message = event.get("message") or {}
+            usage = message.get("usage")
+            if isinstance(usage, dict) and message.get("id"):
+                self._messages[str(message["id"])] = {
+                    "input": int(usage.get("input_tokens") or 0),
+                    "output": int(usage.get("output_tokens") or 0),
+                    "cache_read": int(usage.get("cache_read_input_tokens") or 0),
+                    "cache_write": int(usage.get("cache_creation_input_tokens") or 0),
+                }
+            lines = []
+            for block in message.get("content") or []:
+                if block.get("type") == "text" and block.get("text"):
+                    self.texts.append(block["text"])
+                    self._entry("text", block["text"])
+                    lines.append(block["text"])
+                elif block.get("type") == "tool_use":
+                    name = str(block.get("name") or "?")
+                    self.tool_calls[name] += 1
+                    self._entry("tool", _tool_input(block.get("input")), name)
+                    lines.append(f"→ {name} {_tool_input(block.get('input'))}")
+            return "\n".join(lines) or None
+        if kind == "user":
+            for block in (event.get("message") or {}).get("content") or []:
+                if isinstance(block, dict) and block.get("type") == "tool_result":
+                    content = block.get("content")
+                    text = content if isinstance(content, str) else json.dumps(content, ensure_ascii=False)
+                    self._entry("error" if block.get("is_error") else "result", text)
+                    if block.get("is_error"):
+                        return f"  ✗ {_short(text)}"
+            return None
+        if kind == "result":
+            self._final = True
+            self.turns = int(event.get("num_turns") or 0)
+            self.cost_usd = float(event.get("total_cost_usd") or 0)
+            for usage in (event.get("modelUsage") or {}).values():
+                self.tokens["input"] += int(usage.get("inputTokens") or 0)
+                self.tokens["output"] += int(usage.get("outputTokens") or 0)
+                self.tokens["cache_read"] += int(usage.get("cacheReadInputTokens") or 0)
+                self.tokens["cache_write"] += int(usage.get("cacheCreationInputTokens") or 0)
+                self.tokens["reasoning"] += int(usage.get("thinkingTokens") or 0)
+            for denial in event.get("permission_denials") or []:
+                self._deny(str(denial.get("tool_name") or "?"), _tool_input(denial.get("tool_input")))
+            if event.get("is_error"):
+                self._error(str(event.get("result") or event.get("subtype") or "error"))
+            return f"[claude] {event.get('subtype')}: {self.turns} turns, {sum(self.tokens.values())} tokens, ${self.cost_usd:.2f} (list price)"
+        return None
+
+    # ── opencode ─────────────────────────────────────────────────────────────
+
+    def _opencode(self, event: dict[str, Any]) -> str | None:
+        kind = event.get("type")
+        part = event.get("part") or {}
+        if kind == "text" and part.get("text"):
+            self.texts.append(part["text"])
+            self._entry("text", part["text"])
+            return str(part["text"])
+        if kind == "tool_use":
+            name = str(part.get("tool") or "?")
+            state = part.get("state") or {}
+            self.tool_calls[name] += 1
+            target = _tool_input(state.get("input"))
+            self._entry("tool", target, name)
+            if state.get("status") == "error":
+                error = str(state.get("error") or "")
+                if OPENCODE_DENIED in error:
+                    self._deny(name, target)
+                    return f"→ {name} {target}\n  ✗ refused by a permission rule"
+                self._entry("error", error, name)
+                return f"→ {name} {target}\n  ✗ {_short(error)}"
+            self._entry("result", str(state.get("output") or ""), name)
+            return f"→ {name} {target}"
+        if kind == "step_finish":
+            self.turns += 1
+            tokens = part.get("tokens") or {}
+            cache = tokens.get("cache") or {}
+            self.tokens["input"] += int(tokens.get("input") or 0)
+            self.tokens["output"] += int(tokens.get("output") or 0)
+            self.tokens["reasoning"] += int(tokens.get("reasoning") or 0)
+            self.tokens["cache_read"] += int(cache.get("read") or 0)
+            self.tokens["cache_write"] += int(cache.get("write") or 0)
+            self.cost_usd += float(part.get("cost") or 0)
+            return None
+        if kind == "error":
+            failure = event.get("error") or {}
+            data = failure.get("data") or {}
+            status = data.get("statusCode")
+            self._error(f"{failure.get('name') or 'error'}{f' {status}' if status else ''}: {data.get('message') or ''}")
+            return f"[opencode] {self.errors[-1]}"
+        return None
+
+    def _deny(self, tool: str, target: str) -> None:
+        self.denied.append({"tool": tool, "target": target})
+        self._entry("denied", target, tool)
+
+    def _error(self, text: str) -> None:
+        self.errors.append(text)
+        self.texts.append(text)
+        self._entry("error", text)
+
+    # ── the result ───────────────────────────────────────────────────────────
+
+    @property
+    def text(self) -> str:
+        return "\n\n".join(self.texts)
+
+    def usage(self, *, seconds: float, exit_code: int) -> dict[str, Any]:
+        tokens = dict(self.tokens)
+        if self.cli == "claude" and not self._final:
+            totals: Counter[str] = Counter()
+            for counts in self._messages.values():
+                totals.update(counts)
+            tokens = dict(totals)
+        return {
+            "cli": self.cli,
+            "role": self.role,
+            "model": self.model,
+            "seconds": round(seconds, 1),
+            "exit_code": exit_code,
+            "tokens": {key: int(tokens.get(key, 0)) for key in ("input", "output", "reasoning", "cache_read", "cache_write")},
+            "cost_usd": round(self.cost_usd, 6),
+            "turns": self.turns,
+            "tool_calls": dict(self.tool_calls),
+            "denied": self.denied,
+            "errors": len(self.errors),
+        }

@@ -173,10 +173,22 @@ stack down, jobs run as before. Grafana, Prometheus, Loki, Tempo, Alloy and the 
 Collector run as Docker Compose project `ticketloop-monitoring` from `server/monitoring/`, about
 2.5 GB of memory at most.
 
-Dashboards: **ticketloop · Now** (what runs, waiting items, live log, server) and **ticketloop ·
-History** (jobs per day, results, duration per job kind split into agent, container and
-supervisor, gate rounds, slowest steps, recent jobs). A recent job opens as a trace: job ›
-container run › step › nested step, each with its time and outcome, and from each span its log.
+Dashboards:
+
+- **ticketloop · Now**: what runs, waiting items, live log, server.
+- **ticketloop · History**: jobs over time, results, duration per job kind split into agent,
+  container and supervisor, gate rounds, slowest steps, tokens by project, role and model,
+  refused tool calls, recent jobs.
+- **ticketloop · Job**: one job, opened from History › Recent jobs: its trace (job › container
+  run › step › agent call › refused tool call, each with its time, outcome and, for an agent call,
+  model and tokens), its agent calls as a table, and the agents' transcripts.
+
+Tokens, stated cost, tool calls and refusals come from the agent CLIs' JSON output inside the run
+container (`runner/telemetry.py`) and are marked as reported by the run. Claude Code states a cost
+at list price; opencode subscriptions state 0. The transcripts are redacted on the host before
+they are written (`ticketloop/transcripts.py`): every value in `run.env`, and anything shaped
+like a token, a key, a private key or a `*PASSWORD*=`/`*TOKEN*=` value. A project that should
+send times and tokens only sets `monitoring: {transcripts: false}` in its `project.yaml`.
 
 **What feeds it**
 
@@ -186,7 +198,8 @@ container run › step › nested step, each with its time and outcome, and from
 | `metrics/tick.prom`                     | every tick                                   | slots, model pauses, items in `needs-human`, runs firewall, heartbeat |
 | `metrics/isolation.prom`                | `check-isolation.sh` (daily via `ticketloop-isolation.timer`) | isolation probes                |
 | `projects/<name>/logs/*.log`            | jobs                                         | job log (Loki labels `project`, `key`; the run as metadata) |
-| traces over OTLP to `127.0.0.1:4318`    | each job (`ticketloop/tracing.py`)           | traces in Tempo; the collector turns them into duration and count metrics per project, job kind, step, result and gate rounds |
+| traces and metrics over OTLP to `127.0.0.1:4318` | each job (`ticketloop/tracing.py`)  | traces in Tempo; the collector turns them into duration and count metrics per project, job kind, step, result, gate rounds, role and model; the job's token counters arrive as deltas |
+| `projects/<name>/logs/transcripts/*.jsonl` | each job, redacted (`ticketloop/transcripts.py`) | agent transcripts (Loki `source="transcript"`, labels `project`, `role`; trace and span id as metadata) |
 | journal of the `ticketloop*` user units | systemd                                      | supervisor output (Loki `source="journal"`) |
 | host                                    | Alloy                                        | disk, memory, CPU                           |
 

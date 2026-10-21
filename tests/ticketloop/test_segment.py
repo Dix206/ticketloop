@@ -34,6 +34,30 @@ class Call(unittest.TestCase):
         self.assertEqual(primitive.call_args.kwargs["output_path"], "/job/steps/001-commit.out.json")
         self.assertLessEqual(primitive.call_args.kwargs["timeout"], 600)
 
+    def test_an_agent_call_is_reported_with_its_usage_and_transcript_on_the_host(self):
+        output = json.dumps(
+            {"exit_code": 0, "usage": {"role": "fixer", "tokens": {"input": 3}}, "transcript": "../../etc/agent-x.transcript.jsonl"}
+        )
+        events = []
+        with (
+            tempfile.TemporaryDirectory() as tmp,
+            mock.patch.object(segment.observe, "emit", side_effect=lambda *a, **k: events.append((a, k))),
+        ):
+            run = segment.Segment(
+                box=BOX, job_dir=Path(tmp) / "job", log_path=Path(tmp) / "logs" / "x.log", deadline=time.monotonic() + 600, project="shop"
+            )
+            with (
+                mock.patch.object(segment.sandbox, "put_file"),
+                mock.patch.object(segment.sandbox, "run_primitive", return_value=0),
+                mock.patch.object(segment.sandbox, "read_file", return_value=output),
+            ):
+                run.call("agent", task="fix")
+            (name, project), attrs = events[0]
+            self.assertEqual((name, project, attrs["usage"]["role"]), ("agent.ended", "shop", "fixer"))
+            # The run names the file; only its name counts, under the host's job directory.
+            self.assertEqual(attrs["transcript"], Path(tmp) / "job" / "agent-x.transcript.jsonl")
+            self.assertEqual(attrs["log_dir"], Path(tmp) / "logs")
+
     def test_no_output_is_infra(self):
         with tempfile.TemporaryDirectory() as tmp, self.assertRaises(segment.PrimitiveError) as raised:
             self.call(Path(tmp), output=None, code=124)

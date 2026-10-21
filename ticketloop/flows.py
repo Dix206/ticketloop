@@ -207,7 +207,14 @@ def run_step(
     sandbox.put_file(box, context_path, f"{sandbox.CONTAINER_JOB_DIR}/context.json")
     if ci_dir is not None and ci_dir.is_dir():
         sandbox.put_dir(box, ci_dir, f"{sandbox.CONTAINER_JOB_DIR}/ci")
-    container_run = segment.Segment(box=box, job_dir=job_dir, log_path=log_path, deadline=time.monotonic() + config.agent_timeout_sec * 3)
+    container_run = segment.Segment(
+        box=box,
+        job_dir=job_dir,
+        log_path=log_path,
+        deadline=time.monotonic() + config.agent_timeout_sec * 3,
+        project=config.project,
+        transcripts=config.spec.monitoring_transcripts,
+    )
     observe.emit("segment.started", config.project, kind=kind, key=key, run_id=ctx.run_id)
     raw = jobflows.run(kind, container_run, config, inputs)
     sandbox.collect(box, job_dir)

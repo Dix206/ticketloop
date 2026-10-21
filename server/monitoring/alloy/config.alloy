@@ -1,6 +1,7 @@
 // What Alloy collects on the agent server (ADR-0009):
 // - host metrics, and the loop's text files under <root>/metrics (ticketloop/metrics.py) → Prometheus
 // - every job log under <root>/projects/<project>/logs/<key>.<run>.log → Loki
+// - the agents' redacted transcripts under <root>/projects/<project>/logs/transcripts/ → Loki
 // - the journal of the loop's units (tick, jobs, follow-up ticks, isolation check) → Loki
 
 prometheus.exporter.unix "host" {
@@ -59,6 +60,48 @@ loki.process "job_logs" {
 
   stage.static_labels {
     values = {source = "job"}
+  }
+
+  stage.label_drop {
+    values = ["filename"]
+  }
+
+  forward_to = [loki.write.local.receiver]
+}
+
+// ── agent transcripts ─────────────────────────────────────────────────────────
+// <project>/logs/transcripts/<key>.<run>.jsonl, redacted on the host (ticketloop/transcripts.py).
+// One JSON line per entry; the trace and span id of the agent call are metadata, not labels.
+
+local.file_match "transcripts" {
+  path_targets = [{"__path__" = "/ticketloop/projects/*/logs/transcripts/*.jsonl"}]
+}
+
+loki.source.file "transcripts" {
+  targets    = local.file_match.transcripts.targets
+  forward_to = [loki.process.transcripts.receiver]
+}
+
+loki.process "transcripts" {
+  stage.regex {
+    source     = "filename"
+    expression = "^/ticketloop/projects/(?P<project>[^/]+)/logs/transcripts/"
+  }
+
+  stage.json {
+    expressions = {trace_id = "", span_id = "", run = "", role = "", entry = ""}
+  }
+
+  stage.labels {
+    values = {project = "", role = ""}
+  }
+
+  stage.structured_metadata {
+    values = {trace_id = "", span_id = "", run = "", entry = ""}
+  }
+
+  stage.static_labels {
+    values = {source = "transcript"}
   }
 
   stage.label_drop {

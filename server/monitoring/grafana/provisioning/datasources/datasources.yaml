@@ -21,13 +21,13 @@ datasources:
     url: http://tempo:3200
     editable: false
     jsonData:
-      # From a span to the job log of its run (Loki labels project and key, the run as metadata).
+      # From a span to its run's job log and agent transcripts (Loki labels project, source; the run as metadata).
       tracesToLogsV2:
         datasourceUid: loki
         spanStartTimeShift: -5m
         spanEndTimeShift: 5m
         customQuery: true
-        query: '{source="job", project="$${__span.tags["ticketloop.project"]}"} | run="$${__span.tags["ticketloop.run_id"]}"'
+        query: '{source=~"job|transcript", project="$${__span.tags["ticketloop.project"]}"} | run="$${__span.tags["ticketloop.run_id"]}"'
       nodeGraph:
         enabled: false
       search:
