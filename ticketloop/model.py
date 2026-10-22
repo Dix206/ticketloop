@@ -22,6 +22,9 @@ REVIEW_CONTEXT = "agent-review"
 LIVE_CONTEXT = "live-verification"
 # The project's picture, proposed by the supervisor on its own branch (picture.py).
 FLOWS_FILE = ".ticketloop/FLOWS.md"
+FLOWS_HTML = ".ticketloop/FLOWS.html"
+FLOWS_MERMAID = ".ticketloop/mermaid.min.js"
+FLOWS_FILES = frozenset({FLOWS_FILE, FLOWS_HTML, FLOWS_MERMAID})
 FLOWS_BRANCH = "ticketloop/flows"
 FAILED_CONCLUSIONS = frozenset({"failure", "cancelled", "timed_out", "action_required", "error", "startup_failure"})
 

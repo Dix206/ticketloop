@@ -73,7 +73,7 @@ stateDiagram-v2
   state "Issue whose PR was merged" as mergedIssue
   mergedIssue : von außen, a human merged its PR, the issue is still open
   state "Flows-PR (the generated .ticketloop/FLOWS.md)" as flowsPr
-  flowsPr : von außen, the supervisor proposes only the generated file on its own branch
+  flowsPr : von außen, the supervisor proposes only the generated picture files on its own branch
   ticket --> subPr : implement, unreviewed
   ticket --> standalonePr : implement, unreviewed
   subPr --> ticket : discard, pullable
@@ -661,14 +661,14 @@ stateDiagram-v2
   state "parked" as parked
   parked : wartet. needs-human. von außen, a human sets needs-human
   state "foreign-changes" as foreignChanges
-  foreignChanges : Zustand. changes more than .ticketloop/FLOWS.md. von außen, someone pushes other files to the branch
+  foreignChanges : Zustand. changes more than the flow picture files. von außen, someone pushes other files to the branch
   state "unmarked" as unmarked
   unmarked : Zustand. live-verification not set on the head. rulesets that require live verification must not block a PR that only changes the picture
   state "ready" as ready
   ready : wartet. otherwise. a human merges it
   state "needs-human" as qParked
   qParked : Abfrage
-  state "changes more than .ticketloop/FLOWS.md" as qForeignChanges
+  state "changes more than the flow picture files" as qForeignChanges
   qForeignChanges : Abfrage
   state "live-verification not set on the head" as qUnmarked
   qUnmarked : Abfrage
@@ -694,7 +694,7 @@ stateDiagram-v2
 | State | When | Guard | Then | Limit | Strategy | Source |
 |---|---|---|---|---|---|---|
 | **parked** | needs-human |  | `wait` |  |  | [ticketloop/lifecycles.py:402](../../ticketloop/lifecycles.py#L402) |
-| **foreign-changes** | changes more than .ticketloop/FLOWS.md |  | `needs-human` → `parked` |  |  | [ticketloop/lifecycles.py:407](../../ticketloop/lifecycles.py#L407) |
+| **foreign-changes** | changes more than the flow picture files |  | `needs-human` → `parked` |  |  | [ticketloop/lifecycles.py:407](../../ticketloop/lifecycles.py#L407) |
 | **unmarked** | live-verification not set on the head |  | `mark-flows-pr` → `ready` |  |  | [ticketloop/lifecycles.py:419](../../ticketloop/lifecycles.py#L419) |
 | **ready** | otherwise |  | `wait` |  |  | [ticketloop/lifecycles.py:422](../../ticketloop/lifecycles.py#L422) |
 

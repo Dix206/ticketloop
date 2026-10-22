@@ -258,17 +258,18 @@ kind names its flows, and every flow is run by a job or another flow.
   when it is not current.
 - **Project picture**: the same, resolved with a project's `project.yaml`: only the transitions
   of its strategies, limits with its values, no core source lines (they would churn with every
-  core edit, and not every reader of a project can open the core). The supervisor proposes it
-  as `.ticketloop/FLOWS.md` (`ticketloop/picture.py`): each tick it draws the picture with the
-  running core and the configuration from the integration branch; when that differs from the
-  file there, the branch `ticketloop/flows` is reset to the integration tip with the new file as
-  its only commit and one PR is kept open (also redone when the integration branch changed the
-  file meanwhile). Nothing is stored, so a core deploy and a change to `.ticketloop/` both simply
-  make the drawing differ. Once the integration branch carries the current picture, an open PR
-  is closed and the branch removed. The `flows-pr` lifecycle sets `live-verification` to
-  `success` ("not applicable: generated flow diagram only") while the PR changes exactly that
-  file, so rulesets that require it do not block. A human merges it. Off with
-  `TICKETLOOP_FLOWS_PR=0`, and always off for a project whose registry entry sets `config_dir`.
+  core edit, and not every reader of a project can open the core). The supervisor proposes it as
+  `.ticketloop/FLOWS.md` plus an interactive `.ticketloop/FLOWS.html` (and vendored
+  `mermaid.min.js`) via `ticketloop/picture.py`: each tick it draws the picture with the running
+  core and the configuration from the integration branch; when that differs from the files there,
+  the branch `ticketloop/flows` is reset to the integration tip with the new files as its only
+  commit and one PR is kept open (also redone when the integration branch changed a picture file
+  meanwhile). Nothing is stored, so a core deploy and a change to `.ticketloop/` both simply make
+  the drawing differ. Once the integration branch carries the current picture, an open PR is
+  closed and the branch removed. The `flows-pr` lifecycle sets `live-verification` to `success`
+  ("not applicable: generated flow diagram only") while the PR changes only those picture files,
+  so rulesets that require it do not block. A human merges it. Off with `TICKETLOOP_FLOWS_PR=0`,
+  and always off for a project whose registry entry sets `config_dir`.
 - Locally: `ticketloop graph --config <project dir>` draws any configuration, also before it is
   merged.
 
@@ -310,7 +311,7 @@ no sub-issues) → wait · `unfinished` (no PR) → `epic-finish` (≤ 2 attempt
 `undescribed` → `epic-describe` · `live` → `live-verify` · `verified` → needs-human.
 
 **Flows-PR** (new, §4.5): `parked` (needs-human) → wait · `foreign-changes` (more than
-`.ticketloop/FLOWS.md` changed) → needs-human · `unmarked` (`live-verification` not set on the
+the flow picture files) → needs-human · `unmarked` (`live-verification` not set on the
 head) → action `mark-flows-pr` · `ready` → wait (a human merges).
 
 **Across all:** a job killed from outside counts as an attempt; two attempts of the same job
@@ -401,7 +402,9 @@ enabled: true
   project.yaml        # what the loop does in this project
   prompts/            # texts for named prompt slots
   Dockerfile          # FROM ticketloop-runner:<version> + the project's toolchain
-  FLOWS.md            # generated, via bot PR
+  FLOWS.md            # generated Markdown picture, via bot PR
+  FLOWS.html          # interactive view of the same picture (open locally)
+  mermaid.min.js      # offline Mermaid for FLOWS.html
 ```
 
 `project.yaml` (schema 1; every field except `apps` and `models` has a core default; an unknown

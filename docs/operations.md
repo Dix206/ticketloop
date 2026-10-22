@@ -70,7 +70,7 @@ systemctl --user daemon-reload
 | `TICKETLOOP_AUTO_DEPLOY` (1)       | follow `main` and the projects' integration branches                |
 | `TICKETLOOP_RATE_LIMIT_PAUSE_SEC` (2700) | pause of a model that hit its quota, for every project        |
 | `TICKETLOOP_IMAGE_BUILD_ARGS` ()   | build args of the base image, e.g. `OPENCODE_VERSION=1.2.3`         |
-| `TICKETLOOP_FLOWS_PR` (1)          | propose each project's picture as `.ticketloop/FLOWS.md` via a bot PR |
+| `TICKETLOOP_FLOWS_PR` (1)          | propose each project's picture (FLOWS.md + FLOWS.html) via a bot PR |
 | `OTEL_EXPORTER_OTLP_ENDPOINT` ()   | send every job as a trace, e.g. `http://127.0.0.1:4318` (section 6); unset: no traces |
 
 `/opt/ticketloop/run.env`: the model credentials the agents need, e.g.
@@ -130,13 +130,14 @@ Every agent can read them; never real credentials.
 A project that does not load (missing or invalid `project.yaml`, unreadable token) is paused
 alone; the tick logs why.
 
-The supervisor keeps `.ticketloop/FLOWS.md` (the project's picture of the loop, generated) current
-through a PR from the branch `ticketloop/flows`: opened after the first tick and after every core
-deploy or `.ticketloop/` change that alters the picture, updated in place, closed by itself once
-the integration branch is current. It changes only that file and gets `live-verification` set to
-`success` ("not applicable"), so it passes rulesets that require it; CI runs on it as on any PR.
-Merge it when convenient. If the project lints PR titles or commit messages, its title
-`docs(ticketloop): update the agent loop's flow pictures` must pass.
+The supervisor keeps the project's picture of the loop current through a PR from the branch
+`ticketloop/flows`: `.ticketloop/FLOWS.md` (Markdown) and `.ticketloop/FLOWS.html` (interactive view;
+open it locally — Mermaid is next to it as `mermaid.min.js`). Opened after the first tick and after
+every core deploy or `.ticketloop/` change that alters the picture, updated in place, closed by
+itself once the integration branch is current. It changes only those picture files and gets
+`live-verification` set to `success` ("not applicable"), so it passes rulesets that require it; CI
+runs on it as on any PR. Merge it when convenient. If the project lints PR titles or commit
+messages, its title `docs(ticketloop): update the agent loop's flow pictures` must pass.
 
 To try a configuration before it is merged, point `config_dir` in the registry file at a
 directory with `project.yaml` and `prompts/`, and run `tick --dry-run`. Remove `config_dir`
@@ -157,7 +158,7 @@ branch.
 | Deploy                       | automatic: a merge to the core's `main` or a project's image inputs; build log under `logs/` and `projects/<name>/logs/`; a failed build waits for the next commit |
 | Record a snapshot            | `python -m ticketloop snapshot --project <name> --out <file>`                          |
 | Validate a project file      | `python -m ticketloop validate <path>` (also works on a developer machine)              |
-| See the flow                 | `.ticketloop/FLOWS.md` in the project; `python -m ticketloop graph --project <name>` (server) or `--config <dir>` (anywhere); the core's in `docs/flows/README.md` |
+| See the flow                 | open `.ticketloop/FLOWS.html` in the project (offline); Markdown twin is `FLOWS.md`; `python -m ticketloop graph --project <name>` (server) or `--config <dir>` (anywhere); the core's in `docs/flows/README.md` |
 
 What the labels mean on GitHub: `agent:ready` (queue), `agent:running` (a run works on it),
 `agent:blocked` (self-repair exhausted; a postmortem comment says why; remove it and set

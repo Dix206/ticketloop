@@ -15,7 +15,7 @@ Terms as ticketloop uses them in code, docs and pictures. One term per concept; 
 | **Sub-PR**         | A PR from a ticket's `task/*` branch into its epic branch; merged by the loop.                            |                |
 | **Standalone PR**  | A PR from a ticket without an epic straight into the integration branch; merged by a human.               |                |
 | **Epic PR**        | The PR from an epic branch into the integration branch; merged by a human.                                |                |
-| **Flows-PR**       | The bot PR that updates `.ticketloop/FLOWS.md` in a project.                                              |                |
+| **Flows-PR**       | The bot PR that updates the flow picture files (`.ticketloop/FLOWS.md`, `FLOWS.html`, `mermaid.min.js`). |                |
 | **Integration branch** | The branch humans merge into and the loop never merges into (often `develop`).                        | main branch    |
 | **Contract**       | What a ticket must contain to be pulled, and how it states what it must deliver; chosen by the `contract` strategy. | spec      |
 | **Blocker**        | A native "blocked by" dependency between issues; a ticket with an open blocker waits.                     |                |

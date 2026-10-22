@@ -13,7 +13,7 @@ from ticketloop.lifecycle import WAIT, Env, Guard, Lifecycle, Then, always, life
 from ticketloop.model import (
     BLOCKED,
     FAILED_CONCLUSIONS,
-    FLOWS_FILE,
+    FLOWS_FILES,
     LIVE_CONTEXT,
     NEEDS_HUMAN,
     READY,
@@ -390,8 +390,8 @@ EPIC = lifecycle(
 FLOWS_NOT_APPLICABLE = "not applicable: generated flow diagram only"
 
 
-def _only_flows_file(pr: FlowsPullRequest, env: Env) -> bool:
-    return pr.live_state == "success" or pr.files == (FLOWS_FILE,)
+def _only_flows_files(pr: FlowsPullRequest, env: Env) -> bool:
+    return pr.live_state == "success" or (bool(pr.files) and set(pr.files) <= FLOWS_FILES)
 
 
 FLOWS_PR = lifecycle(
@@ -403,11 +403,11 @@ FLOWS_PR = lifecycle(
         ),
         state(
             "foreign-changes",
-            Guard(f"changes more than {FLOWS_FILE}", lambda pr, env: not _only_flows_file(pr, env)),
+            Guard("changes more than the flow picture files", lambda pr, env: not _only_flows_files(pr, env)),
             always(
                 Then(
                     "needs-human",
-                    detail=f"this PR changes more than `{FLOWS_FILE}`; the supervisor only proposes that file",
+                    detail="this PR changes more than the generated flow picture; the supervisor only proposes FLOWS.md, FLOWS.html and mermaid.min.js",
                     leads_to=("parked",),
                 )
             ),
@@ -424,7 +424,7 @@ FLOWS_PR = lifecycle(
     target=lambda pr: pr.number,
     entry=("unmarked",),
     note="the supervisor proposes the project's picture on a branch of its own; a human merges it",
-    entered_by="the supervisor proposes only the generated file on its own branch",
+    entered_by="the supervisor proposes only the generated picture files on its own branch",
 )
 
 

@@ -304,6 +304,48 @@ class GitHub:
             body["committer"] = committer
         return self.api(f"repos/{repo}/contents/{quote(path, safe='/')}", method="PUT", body=body)
 
+    def put_files(
+        self,
+        repo: str,
+        files: dict[str, bytes],
+        *,
+        message: str,
+        branch: str,
+        committer: dict[str, str] | None = None,
+    ) -> None:
+        """Write several files in `repo` as one commit on `branch` (Git Data API)."""
+        ref = self.api(f"repos/{repo}/git/ref/heads/{branch}")
+        base_sha = ref["object"]["sha"]
+        base_commit = self.api(f"repos/{repo}/git/commits/{base_sha}")
+        tree = [
+            {
+                "path": path,
+                "mode": "100644",
+                "type": "blob",
+                "sha": self.api(
+                    f"repos/{repo}/git/blobs",
+                    method="POST",
+                    body={"content": base64.b64encode(content).decode("ascii"), "encoding": "base64"},
+                )["sha"],
+            }
+            for path, content in sorted(files.items())
+        ]
+        new_tree = self.api(
+            f"repos/{repo}/git/trees",
+            method="POST",
+            body={"base_tree": base_commit["tree"]["sha"], "tree": tree},
+        )
+        commit_body: dict[str, Any] = {
+            "message": message,
+            "tree": new_tree["sha"],
+            "parents": [base_sha],
+        }
+        if committer:
+            commit_body["committer"] = committer
+            commit_body["author"] = committer
+        new_commit = self.api(f"repos/{repo}/git/commits", method="POST", body=commit_body)
+        self.api(f"repos/{repo}/git/refs/heads/{branch}", method="PATCH", body={"sha": new_commit["sha"], "force": True})
+
     # ── refs ─────────────────────────────────────────────────────────────────
 
     def force_branch(self, branch: str, sha: str) -> None:

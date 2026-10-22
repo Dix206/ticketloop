@@ -58,7 +58,7 @@ class CoreConfig:
     rate_limit_pause_sec: int
     # Extra `--build-arg`s for the base image, e.g. "OPENCODE_VERSION=1.2.3".
     image_build_args: tuple[str, ...]
-    # Propose each project's picture as `.ticketloop/FLOWS.md` via a bot PR (picture.py).
+    # Propose each project's picture (FLOWS.md + interactive HTML) via a bot PR (picture.py).
     flows_pr: bool = True
     # Days the raw run data stays on the server (housekeeping.py); 0: never deleted.
     raw_retention_days: int = 14
@@ -166,7 +166,7 @@ class Config:
     prompt_slots: dict[str, str] = field(default_factory=dict)
     # The core's state directory (model pauses for every project, pool.py); None: no pauses kept.
     core_state_dir: Path | None = None
-    # Keep `.ticketloop/FLOWS.md` current via a bot PR; off where the configuration is local.
+    # Keep the flow picture files current via a bot PR; off where the configuration is local.
     flows_pr: bool = False
 
 

@@ -29,6 +29,10 @@ build-backend = "hatchling.build"
 # `ticketloop` runs on the host; `runner` runs inside the run image (runner/Dockerfile).
 packages = ["ticketloop", "runner"]
 
+# FLOWS.html assets (CSS/JS + vendored Mermaid) ship with the host package.
+[tool.hatch.build.targets.wheel.force-include]
+"ticketloop/flows_view" = "ticketloop/flows_view"
+
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 addopts = "-q"

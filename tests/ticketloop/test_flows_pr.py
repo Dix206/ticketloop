@@ -9,15 +9,27 @@ from pathlib import Path
 from unittest import mock
 
 from tests.ticketloop.test_decide import CONFIG, snap
-from ticketloop import graph, picture, snapshot, tick
+from ticketloop import flows_html, graph, picture, snapshot, tick
 from ticketloop.decide import candidates
 from ticketloop.lifecycles import FLOWS_NOT_APPLICABLE
-from ticketloop.model import FLOWS_BRANCH, FLOWS_FILE, LIVE_CONTEXT, NEEDS_HUMAN, Action, FlowsPullRequest
+from ticketloop.model import (
+    FLOWS_BRANCH,
+    FLOWS_FILE,
+    FLOWS_FILES,
+    FLOWS_HTML,
+    LIVE_CONTEXT,
+    NEEDS_HUMAN,
+    Action,
+    FlowsPullRequest,
+)
 
 FLOWS_RAW = {"number": 40, "head": {"ref": FLOWS_BRANCH, "sha": "f1"}, "base": {"ref": "develop"}, "labels": []}
 
 
-def flows_pr(*, files=(FLOWS_FILE,), live=None, labels=()) -> FlowsPullRequest:
+ALL_FLOWS_FILES = tuple(sorted(FLOWS_FILES))
+
+
+def flows_pr(*, files=ALL_FLOWS_FILES, live=None, labels=()) -> FlowsPullRequest:
     return FlowsPullRequest(number=40, head_sha="f1", labels=frozenset(labels), files=tuple(files), live_state=live)
 
 
@@ -38,6 +50,10 @@ class Lifecycle(unittest.TestCase):
         (action,) = candidates(with_flows(flows_pr(files=(FLOWS_FILE, "src/app.ts"))), CONFIG)[0]
         self.assertEqual(action.kind, "needs-human")
 
+    def test_a_flows_pr_with_all_picture_files_is_marked(self) -> None:
+        actions, _, _ = candidates(with_flows(flows_pr(files=tuple(FLOWS_FILES))), CONFIG)
+        self.assertEqual(actions[0].kind, "mark-flows-pr")
+
     def test_a_parked_flows_pr_is_left_alone(self) -> None:
         pr = flows_pr(files=(FLOWS_FILE, "src/app.ts"), labels=(NEEDS_HUMAN,))
         self.assertEqual(candidates(with_flows(pr), CONFIG), ([], [], []))
@@ -50,7 +66,7 @@ class Reading(unittest.TestCase):
         gh.open_pull_requests.return_value = [FLOWS_RAW]
         gh.recently_merged.return_value = []
         gh.status_of.return_value = live
-        gh.pull_request_files.return_value = [FLOWS_FILE]
+        gh.pull_request_files.return_value = sorted(FLOWS_FILES)
         return gh
 
     def test_the_snapshot_reads_the_flows_pr_and_its_files(self) -> None:
@@ -93,21 +109,27 @@ class Propose(unittest.TestCase):
         _git(self.repo, "config", "user.email", "t@example.org")
         _git(self.repo, "config", "user.name", "t")
         self.config = dataclasses.replace(CONFIG, repo_dir=self.repo, flows_pr=True)
-        self.text = graph.render(self.config)
+        self.files = flows_html.files(self.config)
         self.gh = mock.Mock()
         self.gh.find_pull_request.return_value = None
         self.gh.create_pull_request.return_value = 41
 
-    def commit(self, ref: str, flows: str | None, *, parent: str | None = None) -> str:
+    def commit(self, ref: str, picture_files: dict[str, bytes] | str | None, *, parent: str | None = None) -> str:
         if parent:
             _git(self.repo, "checkout", "-q", "--detach", parent)
-        (self.repo / ".ticketloop").mkdir(exist_ok=True)
-        target = self.repo / FLOWS_FILE
-        if flows is None:
-            target.unlink(missing_ok=True)
+        root = self.repo / ".ticketloop"
+        root.mkdir(exist_ok=True)
+        for name in ("FLOWS.md", "FLOWS.html", "mermaid.min.js"):
+            (root / name).unlink(missing_ok=True)
+        if picture_files is None:
             (self.repo / "README.md").write_text(ref)
+        elif isinstance(picture_files, str):
+            (root / "FLOWS.md").write_text(picture_files)
         else:
-            target.write_text(flows)
+            for path, content in picture_files.items():
+                target = self.repo / path
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.write_bytes(content)
         _git(self.repo, "add", "-A")
         _git(self.repo, "commit", "-q", "--allow-empty", "-m", ref)
         sha = _git(self.repo, "rev-parse", "HEAD")
@@ -118,48 +140,68 @@ class Propose(unittest.TestCase):
         tip = self.commit("develop", "old picture")
         picture.propose(self.config, self.gh)
         self.gh.force_branch.assert_called_once_with(FLOWS_BRANCH, tip)
-        args, kwargs = self.gh.put_file.call_args
-        self.assertEqual(args, (CONFIG.repo, FLOWS_FILE, self.text.encode()))
-        self.assertEqual(kwargs["branch"], FLOWS_BRANCH)
-        self.assertEqual(kwargs["sha"], _git(self.repo, "rev-parse", f"{tip}:{FLOWS_FILE}"))
-        self.assertEqual(kwargs["committer"], {"name": CONFIG.git_name, "email": CONFIG.git_email})
+        self.gh.put_files.assert_called_once_with(
+            CONFIG.repo,
+            self.files,
+            message=picture.TITLE,
+            branch=FLOWS_BRANCH,
+            committer={"name": CONFIG.git_name, "email": CONFIG.git_email},
+        )
         self.gh.create_pull_request.assert_called_once()
 
     def test_a_project_without_the_file_gets_it_created(self) -> None:
         self.commit("develop", None)
         picture.propose(self.config, self.gh)
-        self.assertEqual(self.gh.put_file.call_args.kwargs["sha"], "")
+        self.gh.put_files.assert_called_once()
+        self.assertEqual(set(self.gh.put_files.call_args.args[1]), FLOWS_FILES)
 
     def test_a_current_proposal_is_left_as_it_is(self) -> None:
         tip = self.commit("develop", "old picture")
-        self.commit(FLOWS_BRANCH, self.text, parent=tip)
+        self.commit(FLOWS_BRANCH, self.files, parent=tip)
         self.gh.find_pull_request.return_value = 41
         picture.propose(self.config, self.gh)
         self.gh.force_branch.assert_not_called()
+        self.gh.put_files.assert_not_called()
         self.gh.create_pull_request.assert_not_called()
 
     def test_a_proposal_whose_base_changed_the_file_is_redone(self) -> None:
         fork = self.commit("develop", "old picture")
-        self.commit(FLOWS_BRANCH, self.text, parent=fork)
+        self.commit(FLOWS_BRANCH, self.files, parent=fork)
         tip = self.commit("develop", "edited by hand", parent=fork)
         self.gh.find_pull_request.return_value = 41
         picture.propose(self.config, self.gh)
         self.gh.force_branch.assert_called_once_with(FLOWS_BRANCH, tip)
+        self.gh.put_files.assert_called_once()
         self.gh.create_pull_request.assert_not_called()
 
     def test_once_the_integration_branch_is_current_the_pr_and_branch_go(self) -> None:
-        tip = self.commit("develop", self.text)
-        self.commit(FLOWS_BRANCH, self.text, parent=tip)
+        tip = self.commit("develop", self.files)
+        self.commit(FLOWS_BRANCH, self.files, parent=tip)
         self.gh.find_pull_request.return_value = 41
         picture.propose(self.config, self.gh)
         self.gh.close_pull_request.assert_called_once()
         self.gh.delete_branch.assert_called_once_with(FLOWS_BRANCH)
-        self.gh.put_file.assert_not_called()
+        self.gh.put_files.assert_not_called()
 
     def test_nothing_happens_when_all_is_current(self) -> None:
-        self.commit("develop", self.text)
+        self.commit("develop", self.files)
         picture.propose(self.config, self.gh)
         self.assertEqual(self.gh.method_calls, [])
+
+
+class FlowsHtml(unittest.TestCase):
+    def test_render_builds_offline_html_from_the_markdown(self) -> None:
+        markdown = graph.render(CONFIG)
+        html = flows_html.render(CONFIG, markdown=markdown)
+        self.assertIn("mermaid.min.js", html)
+        self.assertIn("flows-data", html)
+        self.assertIn(CONFIG.project, html)
+
+    def test_files_covers_the_flows_pr_paths(self) -> None:
+        paths = set(flows_html.files(CONFIG))
+        self.assertEqual(paths, FLOWS_FILES)
+        self.assertIn(b"stateDiagram", flows_html.files(CONFIG)[FLOWS_FILE])
+        self.assertTrue(flows_html.files(CONFIG)[FLOWS_HTML].startswith(b"<!DOCTYPE html>"))
 
 
 if __name__ == "__main__":
