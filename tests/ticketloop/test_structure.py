@@ -7,7 +7,8 @@ from ticketloop.jobflows import ALL_FLOWS, JOB_FLOWS
 from ticketloop.lifecycle import WAIT, Guard, Then, always, lifecycle, on, state
 from ticketloop.lifecycles import LIFECYCLES
 from ticketloop.model import JOB_KINDS
-from ticketloop.structure import flow_problems, problems
+from ticketloop.structure import flow_problems, problems, tick_problems
+from ticketloop.tickflow import TICK, Phase, Tick, edge
 
 YES = Guard("yes", lambda item, env: True)
 
@@ -112,6 +113,36 @@ class FlowProblemsTest(unittest.TestCase):
                 "job lost: runs no flow",
                 "job other: unknown flow 'gone'",
             ],
+        )
+
+
+class TickProblemsTest(unittest.TestCase):
+    def test_the_declared_tick_has_no_structural_problems(self) -> None:
+        self.assertEqual(tick_problems(), [])
+
+    def test_every_phase_knows_its_line(self) -> None:
+        for phase in TICK.phases:
+            self.assertGreater(phase.line, 0, phase.name)
+
+    def test_a_phase_naming_no_function_is_reported(self) -> None:
+        broken = Tick(
+            phases=(Phase("a", "A", "tick.nope"), Phase("b", "B")),
+            edges=(edge("a", "b"), edge("b", "nowhere")),
+        )
+        self.assertEqual(
+            tick_problems(broken, lifecycles=()),
+            ["tick phase a: no tick.nope", "tick edge names no phase or lifecycle: nowhere"],
+        )
+
+    def test_a_phase_nothing_leads_to_is_reported(self) -> None:
+        broken = Tick(phases=(Phase("a", "A"), Phase("b", "B")), edges=())
+        self.assertEqual(tick_problems(broken, lifecycles=()), ["tick phase not reachable: b"])
+
+    def test_a_lifecycle_the_tick_never_reads_is_reported(self) -> None:
+        broken = Tick(phases=(Phase("a", "A"),), edges=())
+        self.assertEqual(
+            tick_problems(broken),
+            sorted(f"tick: lifecycle {lc.name} is never read" for lc in LIFECYCLES),
         )
 
 

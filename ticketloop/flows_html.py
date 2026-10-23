@@ -10,11 +10,13 @@ import json
 import re
 from importlib import resources
 from pathlib import Path
+from urllib.parse import unquote
 
 from ticketloop import graph
 from ticketloop.config import Config
 
 SKIP = {"Legend", "Overview"}
+GROUPS = {"Tick": "tick"}
 
 SHORT_TITLES = {
     "Ticket": "Ticket",
@@ -74,6 +76,28 @@ def split_detail(raw: str) -> tuple[str, str]:
     return text, outside
 
 
+def _unescape(value: str) -> str:
+    return (
+        value.replace("#quot;", '"')
+        .replace("#lt;", "<")
+        .replace("#gt;", ">")
+        .replace("#124;", "|")
+        .replace("#91;", "[")
+        .replace("#93;", "]")
+        .replace("#58;", ":")
+        .replace("#45;", "-")
+    )
+
+
+def _split_label(label: str) -> tuple[str, str]:
+    title, marker, tail = label.partition("<br/><small>")
+    detail = ""
+    if marker:
+        small = re.match(r"^(.*)</small>$", tail.strip(), flags=re.S)
+        detail = small.group(1) if small else tail.strip()
+    return _unescape(title).replace("<br/>", " ").replace("<br>", " "), _unescape(detail)
+
+
 def parse_mermaid(body: str) -> tuple[list[dict], list[dict], str | None]:
     nodes: dict[str, dict] = {}
     order: list[str] = []
@@ -85,19 +109,33 @@ def parse_mermaid(body: str) -> tuple[list[dict], list[dict], str | None]:
             not line
             or line.startswith("%%")
             or line.startswith("classDef")
-            or line.startswith("direction")
-            or line.startswith("stateDiagram")
+            or line.startswith("flowchart")
+            or line.startswith("style ")
+            or line.startswith(f"{graph.START_ID}(")
         ):
             continue
-        state = re.match(r'^state "(.*)" as (\w+)$', line)
-        if state:
-            title, nid = state.group(1), state.group(2)
+        node = None
+        for pattern in (
+            r'^(\w+)\[\["(.*)"\]\]$',
+            r'^(\w+)\{\{"(.*)"\}\}$',
+            r'^(\w+)\{"(.*)"\}$',
+            r'^(\w+)\[\("(.*)"\)\]$',
+            r'^(\w+)\("(.*)"\)$',
+            r'^(\w+)\["(.*)"\]$',
+        ):
+            node = re.match(pattern, line)
+            if node:
+                break
+        if node:
+            nid = node.group(1)
+            title, detail = _split_label(node.group(2))
+            body_text, outside = split_detail(detail)
             nodes[nid] = {
                 "id": nid,
                 "title": title,
                 "kind": "",
-                "detail": "",
-                "outside": "",
+                "detail": body_text,
+                "outside": outside,
                 "note": "",
                 "summary": "",
                 "does": "",
@@ -107,23 +145,24 @@ def parse_mermaid(body: str) -> tuple[list[dict], list[dict], str | None]:
             }
             order.append(nid)
             continue
-        detail = re.match(r"^(\w+) : (.+)$", line)
-        if detail and detail.group(1) in nodes:
-            body_text, outside = split_detail(detail.group(2))
-            nodes[detail.group(1)]["detail"] = body_text
-            nodes[detail.group(1)]["outside"] = outside
-            continue
-        started = re.match(r"^\[\*\] --> (\w+)$", line)
-        if started:
-            start = started.group(1)
-            continue
-        edge = re.match(r"^(\w+) --> (\w+)(?: : (.+))?$", line)
+        edge = re.match(r"^(\w+) -->\|(.*)\| (\w+)$", line)
+        label = ""
         if edge:
-            edges.append({"from": edge.group(1), "to": edge.group(2), "label": (edge.group(3) or "").strip()})
+            source, target = edge.group(1), edge.group(3)
+            label = _unescape(edge.group(2))
+        else:
+            edge = re.match(r"^(\w+) --> (\w+)$", line)
+            if edge:
+                source, target = edge.group(1), edge.group(2)
+        if edge:
+            if source == graph.START_ID:
+                start = target
+            elif target != graph.START_ID:
+                edges.append({"from": source, "to": target, "label": label.strip()})
             continue
         click = re.match(r'^click (\w+) "#([^"]+)"', line)
         if click and click.group(1) in nodes:
-            nodes[click.group(1)]["href"] = click.group(2)
+            nodes[click.group(1)]["href"] = unquote(click.group(2))
             continue
         klass = re.match(r"^class ([\w,]+) (\w+)$", line)
         if klass:
@@ -256,11 +295,12 @@ def parse_section(section: str, group: str) -> dict | None:
         "id": slugify(title),
         "title": title,
         "short": SHORT_TITLES.get(title, title),
-        "group": group,
+        "group": GROUPS.get(title, group),
         "blurb": [blurb for blurb in blurbs if blurb],
         "nodes": nodes,
         "edges": edges,
         "start": start,
+        "layout": "dagre" if any(edge["from"] == edge["to"] for edge in edges) else "elk",
         "mermaid": rewrite_mermaid(mermaid),
     }
 

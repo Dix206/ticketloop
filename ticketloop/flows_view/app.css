@@ -163,14 +163,30 @@ button, a { font: inherit; color: inherit; }
   max-width: none;
   height: auto;
 }
-.diagram g[id*="-state-"] { cursor: pointer; }
+.diagram g.node { cursor: pointer; }
+.diagram g.node .node-scale {
+  transform-origin: 0 0;
+  transition: transform 120ms ease;
+}
+.diagram g.node:hover .node-scale { transform: scale(1.05); }
+.diagram path.flowchart-link { cursor: pointer; }
+.diagram path.edge-hit.is-hot {
+  stroke: rgba(37, 99, 235, 0.16) !important;
+  stroke-width: 14px !important;
+}
+.diagram path.flowchart-link:hover,
+.diagram path.flowchart-link.is-hot {
+  stroke: #2563eb !important;
+  stroke-width: 3.6px !important;
+}
+.diagram g.edgeLabel.is-hot span { color: #2563eb !important; font-weight: 700; }
 .diagram g.is-selected {
   outline: 2px solid var(--ink);
   outline-offset: 4px;
 }
-.diagram g.is-selected > rect,
-.diagram g.is-selected > path,
-.diagram g.is-selected > polygon {
+.diagram g.is-selected rect,
+.diagram g.is-selected path,
+.diagram g.is-selected polygon {
   stroke-width: 3px !important;
 }
 
@@ -198,7 +214,7 @@ button, a { font: inherit; color: inherit; }
 .zoom-bar button:hover { background: var(--paper); }
 
 .swatch[data-kind="state"] { background: #fafafa; border-color: #52525b; }
-.swatch[data-kind="ask"] { background: #fef9c3; border-color: #a16207; }
+.swatch[data-kind="ask"] { background: #fef9c3; border-color: #a16207; border-radius: 1px; transform: rotate(45deg) scale(0.82); }
 .swatch[data-kind="job"] { background: #ccfbf1; border-color: #0f766e; }
 .swatch[data-kind="agent"] { background: #dbeafe; border-color: #1d4ed8; }
 .swatch[data-kind="abschluss"] { background: #ffedd5; border-color: #9a3412; }

@@ -18,15 +18,21 @@ Flows inside a job (`flow_problems`):
 - every loop passes a step with a limit;
 - a step that runs a flow has a transition for each of that flow's ends;
 - every job kind names the flows it runs, and every flow is run by a job or by another flow.
+
+The tick (`tick_problems`): every phase names a function the core has, every edge names a phase
+or an item kind, every phase is reachable from the first one, and every lifecycle is read.
 """
 
 from __future__ import annotations
 
 from collections.abc import Iterable, Mapping
+from importlib import import_module
 
 from ticketloop.flow import AGENT, BOX, HOST, Flow, is_end
 from ticketloop.lifecycle import STRATEGIES, Lifecycle, lead_ref
+from ticketloop.lifecycles import LIFECYCLES
 from ticketloop.model import ACTION_KINDS, JOB_KINDS
+from ticketloop.tickflow import TICK, Tick
 
 
 def _resolve(ref: str, lifecycle: Lifecycle, by_name: dict[str, Lifecycle]) -> tuple[str, str] | None:
@@ -198,4 +204,42 @@ def flow_problems(flows: Iterable[Flow], job_flows: Mapping[str, Iterable[str]],
     for flow in flows:
         if flow.name not in used:
             found.append(f"{flow.name}: run by no job and no flow")
+    return found
+
+
+def tick_problems(tick: Tick = TICK, lifecycles: Iterable[Lifecycle] = LIFECYCLES) -> list[str]:
+    """Every phase names a real function; every edge and yes-target is known and reachable;
+    every lifecycle is read by the tick."""
+    if not tick.phases:
+        return ["tick: no phases"]
+    found: list[str] = []
+    names = {phase.name for phase in tick.phases}
+    if len(names) != len(tick.phases):
+        found.append("tick: duplicate phase names")
+    items = {lifecycle.name for lifecycle in lifecycles}
+    known = names | items
+    for phase in tick.phases:
+        if not phase.title:
+            found.append(f"tick phase {phase.name}: no title")
+        if not phase.does:
+            continue
+        module, _, attr = phase.does.partition(".")
+        try:
+            getattr(import_module(f"ticketloop.{module}"), attr)
+        except (ImportError, AttributeError):
+            found.append(f"tick phase {phase.name}: no {phase.does}")
+    graph: dict[str, set[str]] = {name: set() for name in known}
+    entered: set[str] = set()
+    for step in tick.edges:
+        for end in (step.source, step.target):
+            if end not in known:
+                found.append(f"tick edge names no phase or lifecycle: {end}")
+        if step.source in graph and step.target in graph:
+            graph[step.source].add(step.target)
+        if step.target in items:
+            entered.add(step.target)
+    for name in sorted(names - _reachable(graph, tick.phases[0].name)):
+        found.append(f"tick phase not reachable: {name}")
+    for name in sorted(items - entered):
+        found.append(f"tick: lifecycle {name} is never read")
     return found

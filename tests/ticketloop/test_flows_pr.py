@@ -197,10 +197,24 @@ class FlowsHtml(unittest.TestCase):
         self.assertIn("flows-data", html)
         self.assertIn(CONFIG.project, html)
 
+    def test_labeled_edges_keep_their_targets_and_self_loops_use_dagre(self) -> None:
+        section = """## review
+```mermaid
+flowchart TB
+  startNode(( ))
+  reviewer("reviewer")
+  startNode --> reviewer
+  reviewer -->|no-verdict| reviewer
+```
+"""
+        diagram = flows_html.parse_section(section, "job")
+        self.assertEqual(diagram["layout"], "dagre")
+        self.assertEqual(diagram["edges"], [{"from": "reviewer", "to": "reviewer", "label": "no-verdict"}])
+
     def test_files_covers_the_flows_pr_paths(self) -> None:
         paths = set(flows_html.files(CONFIG))
         self.assertEqual(paths, FLOWS_FILES)
-        self.assertIn(b"stateDiagram", flows_html.files(CONFIG)[FLOWS_FILE])
+        self.assertIn(b"flowchart", flows_html.files(CONFIG)[FLOWS_FILE])
         self.assertTrue(flows_html.files(CONFIG)[FLOWS_HTML].startswith(b"<!DOCTYPE html>"))
 
 

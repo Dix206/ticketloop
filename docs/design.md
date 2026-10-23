@@ -249,13 +249,15 @@ kind names its flows, and every flow is run by a job or another flow.
 
 **Pictures**, generated from the same declarations by `ticketloop graph`:
 
-- **Core picture** ([`docs/flows/README.md`](flows/README.md)): an overview of how the
+- **Core picture** ([`docs/flows/README.md`](flows/README.md)): the tick first (its phases from
+  `tickflow.py`, drawn for one project: a chain of questions that ends in the lifecycle whose
+  conditions hold; the item kinds link into their lifecycles), then an overview of how the
   lifecycles hand items to each other, then per lifecycle a Mermaid diagram and a table (state,
   condition, guard, what it starts, limit, strategy, source line), then under "Jobs" which flows
   each job runs and per flow a diagram and a table (step, what it does, outcome → next, limit,
-  source line). Every job in a lifecycle table links to its flow (drill-down). Every strategy
-  variant is drawn, marked `[strategy = value]`; limits by the name of their setting. CI fails
-  when it is not current.
+  source line). The server-wide slot pool is left out of the tick picture. Every job in a
+  lifecycle table links to its flow (drill-down). Every strategy variant is drawn, marked
+  `[strategy = value]`; limits by the name of their setting. CI fails when it is not current.
 - **Project picture**: the same, resolved with a project's `project.yaml`: only the transitions
   of its strategies, limits with its values, no core source lines (they would churn with every
   core edit, and not every reader of a project can open the core). The supervisor proposes it as

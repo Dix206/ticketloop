@@ -1,0 +1,931 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>spec-driven · Agent loop</title>
+  <style>
+:root {
+  --ink: #18181b;
+  --muted: #52525b;
+  --line: #d4d4d8;
+  --paper: #ececee;
+  --panel: #fafafa;
+  --sans: "Avenir Next", "Segoe UI", sans-serif;
+  --serif: "Iowan Old Style", Palatino, "Palatino Linotype", Georgia, serif;
+  color: var(--ink);
+  background: var(--paper);
+  font-family: var(--sans);
+  font-size: 15px;
+  line-height: 1.4;
+}
+
+* { box-sizing: border-box; }
+
+html, body {
+  margin: 0;
+  height: 100%;
+}
+
+body {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+#app {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+button, a { font: inherit; color: inherit; }
+
+:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
+
+.top {
+  display: grid;
+  grid-template-columns: minmax(12rem, auto) minmax(0, 1fr);
+  gap: 8px 28px;
+  align-items: center;
+  padding: 12px 16px 10px;
+  background: var(--panel);
+  border-bottom: 1px solid var(--line);
+}
+
+.brand { display: flex; align-items: baseline; gap: 12px; min-width: 0; }
+.brand h1 { margin: 0; font-size: 1.15rem; font-weight: 600; }
+.brand .sub { margin: 0; color: var(--muted); }
+.brand a { color: var(--muted); }
+
+.legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 14px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.legend li { display: flex; align-items: center; gap: 6px; font-size: 0.86rem; }
+
+.swatch {
+  width: 11px;
+  height: 11px;
+  border: 1px solid;
+  border-radius: 2px;
+  flex: none;
+}
+
+.top, .path { flex: none; }
+
+.layout {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: 12.5rem minmax(0, 1fr) 21rem;
+  overflow: hidden;
+}
+
+.side {
+  min-height: 0;
+  overflow: auto;
+  padding: 10px 8px 24px;
+}
+.side button {
+  display: block;
+  width: 100%;
+  text-align: left;
+  background: none;
+  border: 0;
+  border-radius: 2px;
+  padding: 6px 8px;
+  cursor: pointer;
+}
+.side button[aria-current="page"] { background: #fff; font-weight: 600; }
+.side .group {
+  margin: 16px 8px 6px;
+  padding-bottom: 4px;
+  border-bottom: 1px solid var(--line);
+  color: var(--muted);
+  font-size: 0.72rem;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+.side .group:first-child { margin-top: 4px; }
+
+.stage {
+  min-height: 0;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  background: #fff;
+  border-left: 1px solid var(--line);
+  border-right: 1px solid var(--line);
+}
+
+.stage-head {
+  flex: none;
+  padding: 16px 22px 12px;
+  background: #fff;
+  border-bottom: 1px solid var(--line);
+  z-index: 2;
+}
+.stage-head h2 { margin: 0; font-size: 1.45rem; font-weight: 600; }
+
+.diagram {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+  background:
+    radial-gradient(circle at 1px 1px, #e4e4e7 1px, transparent 0) 0 0 / 18px 18px,
+    #fff;
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+}
+.diagram.is-panning { cursor: grabbing; }
+.diagram-world {
+  position: absolute;
+  top: 0;
+  left: 0;
+  transform-origin: 0 0;
+  will-change: transform;
+  user-select: none;
+  -webkit-user-select: none;
+}
+.diagram-world text,
+.diagram-world tspan {
+  user-select: none;
+  -webkit-user-select: none;
+  pointer-events: none;
+}
+.diagram-world svg {
+  display: block;
+  max-width: none;
+  height: auto;
+}
+.diagram g.node { cursor: pointer; }
+.diagram g.node .node-scale {
+  transform-origin: 0 0;
+  transition: transform 120ms ease;
+}
+.diagram g.node:hover .node-scale { transform: scale(1.05); }
+.diagram path.flowchart-link { cursor: pointer; }
+.diagram path.edge-hit.is-hot {
+  stroke: rgba(37, 99, 235, 0.16) !important;
+  stroke-width: 14px !important;
+}
+.diagram path.flowchart-link:hover,
+.diagram path.flowchart-link.is-hot {
+  stroke: #2563eb !important;
+  stroke-width: 3.6px !important;
+}
+.diagram g.edgeLabel.is-hot span { color: #2563eb !important; font-weight: 700; }
+.diagram g.is-selected {
+  outline: 2px solid var(--ink);
+  outline-offset: 4px;
+}
+.diagram g.is-selected rect,
+.diagram g.is-selected path,
+.diagram g.is-selected polygon {
+  stroke-width: 3px !important;
+}
+
+.zoom-bar {
+  position: absolute;
+  right: 12px;
+  bottom: 12px;
+  z-index: 2;
+  display: flex;
+  gap: 4px;
+  padding: 4px;
+  background: #fff;
+  border: 1px solid var(--line);
+  border-radius: 2px;
+}
+.zoom-bar button {
+  width: 32px;
+  height: 32px;
+  border: 0;
+  background: transparent;
+  cursor: pointer;
+  font-size: 1rem;
+  line-height: 1;
+}
+.zoom-bar button:hover { background: var(--paper); }
+
+.swatch[data-kind="state"] { background: #fafafa; border-color: #52525b; }
+.swatch[data-kind="ask"] { background: #fef9c3; border-color: #a16207; border-radius: 1px; transform: rotate(45deg) scale(0.82); }
+.swatch[data-kind="job"] { background: #ccfbf1; border-color: #0f766e; }
+.swatch[data-kind="agent"] { background: #dbeafe; border-color: #1d4ed8; }
+.swatch[data-kind="abschluss"] { background: #ffedd5; border-color: #9a3412; }
+.swatch[data-kind="waits"] { background: #fafafa; border-color: #52525b; border-style: dashed; }
+.swatch[data-kind="foreign"] { background: #f3e8ff; border-color: #7e22ce; }
+.swatch[data-kind="ended"] { background: #fafafa; border-color: #18181b; border-width: 2px; }
+.swatch[data-kind="ticket"] { background: #042f2e; border-color: #042f2e; }
+
+.inspector {
+  min-height: 0;
+  overflow: auto;
+  padding: 18px 16px 32px;
+}
+.inspector h2 { margin: 8px 0; font-size: 1.25rem; font-weight: 600; line-height: 1.3; }
+.inspector p { margin: 0 0 10px; max-width: 36ch; line-height: 1.45; }
+.kindline { display: flex; align-items: center; gap: 8px; margin: 0; color: var(--muted); }
+.k { font-weight: 600; }
+.limit { color: var(--muted); }
+.invite { color: var(--muted); }
+
+.open, .next {
+  display: block;
+  width: 100%;
+  margin: 8px 0;
+  padding: 8px 10px;
+  border-radius: 2px;
+  text-align: left;
+  cursor: pointer;
+}
+.open { border: 0; font-weight: 600; padding: 10px 12px; }
+.open[data-kind="job"] { background: #0f766e; color: #f0fdfa; }
+.open[data-kind="foreign"] { background: #7e22ce; color: #faf5ff; }
+.open[data-kind="agent"],
+.open[data-kind="abschluss"],
+.open[data-kind="state"],
+.open[data-kind="waits"],
+.open[data-kind="ended"] {
+  background: var(--ink);
+  color: #fff;
+}
+.next { background: #fff; border: 1px solid var(--line); }
+
+.path {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px;
+  min-height: 46px;
+  padding: 8px 16px;
+  background: var(--panel);
+  border-top: 1px solid var(--line);
+}
+.path button {
+  background: none;
+  border: 0;
+  padding: 4px 2px;
+  cursor: pointer;
+}
+.path .sep { color: var(--muted); padding: 0 5px; }
+.path [aria-current="page"] { font-weight: 600; cursor: default; }
+
+@media (max-width: 960px) {
+  html, body, #app { height: auto; overflow: visible; }
+  body, #app { display: block; }
+  .top { grid-template-columns: 1fr; }
+  .layout {
+    display: flex;
+    flex-direction: column;
+    overflow: visible;
+    min-height: 0;
+  }
+  .side {
+    display: flex;
+    gap: 4px;
+    overflow: auto;
+    padding-bottom: 8px;
+    min-height: 0;
+  }
+  .side button { width: auto; white-space: nowrap; }
+  .side .group { margin: 0 8px; align-self: center; white-space: nowrap; }
+  .stage {
+    border: 0;
+    min-height: 70vh;
+  }
+  .stage-head { padding: 16px 16px 12px; }
+  .inspector {
+    border-top: 1px solid var(--line);
+    overflow: visible;
+  }
+}
+
+  </style>
+</head>
+<body>
+  <script id="flows-data" type="application/json">{"title": "spec-driven", "diagrams": [{"id": "tick", "title": "Tick", "short": "Tick", "group": "tick", "blurb": ["One tick for one project, as a chain of questions. Grey is a phase, a yellow diamond a question, purple an item kind: a yes ends the walk in that lifecycle (click it), a no asks the next question. The lifecycle page then asks its own state and guard questions and names the action or the job; a job takes one slot. The server-wide sharing of slots between projects is left out of this picture."], "nodes": [{"id": "trigger", "title": "Tick", "kind": "state", "detail": "timer every 5 minutes, or a job finished", "outside": "", "note": "", "summary": "", "does": "", "limit": "", "href": "", "rows": []}, {"id": "finished", "title": "Wait for the job's unit", "kind": "state", "detail": "only when a job started this tick", "outside": "", "note": "", "summary": "", "does": "", "limit": "", "href": "", "rows": []}, {"id": "lock", "title": "Is another tick running?", "kind": "ask", "detail": "", "outside": "", "note": "", "summary": "", "does": "", "limit": "", "href": "", "rows": []}, {"id": "skip", "title": "skip", "kind": "ended", "detail": "one tick at a time", "outside": "", "note": "", "summary": "", "does": "", "limit": "", "href": "", "rows": []}, {"id": "projects", "title": "Load projects", "kind": "state", "detail": "paused projects stay out", "outside": "", "note": "", "summary": "", "does": "", "limit": "", "href": "", "rows": []}, {"id": "orphans", "title": "Remove orphan sandboxes", "kind": "state", "detail": "before deciding", "outside": "", "note": "", "summary": "", "does": "", "limit": "", "href": "", "rows": []}, {"id": "deploy", "title": "Deploy step", "kind": "state", "detail": "held projects start nothing", "outside": "", "note": "", "summary": "", "does": "", "limit": "", "href": "", "rows": []}, {"id": "pauses", "title": "Read model pauses", "kind": "state", "detail": "rate limits, for every project", "outside": "", "note": "", "summary": "", "does": "", "limit": "", "href": "", "rows": []}, {"id": "picture", "title": "Propose the Flows-PR", "kind": "state", "detail": "per project, before the snapshot", "outside": "", "note": "", "summary": "", "does": "", "limit": "", "href": "", "rows": []}, {"id": "snapshot", "title": "Build the snapshot", "kind": "state", "detail": "GitHub reads, live jobs", "outside": "", "note": "", "summary": "", "does": "", "limit": "", "href": "", "rows": []}, {"id": "askMerged", "title": "Any issue whose PR was merged?", "kind": "ask", "detail": "recently merged, the issue still open", "outside": "", "note": "", "summary": "", "does": "", "limit": "", "href": "", "rows": []}, {"id": "askTickets", "title": "Any ticket to act on?", "kind": "ask", "detail": "ready or running, contract and blockers allowing", "outside": "", "note": "", "summary": "", "does": "", "limit": "", "href": "", "rows": []}, {"id": "askPulls", "title": "Any task PR to act on?", "kind": "ask", "detail": "a task branch with an open PR", "outside": "", "note": "", "summary": "", "does": "", "limit": "", "href": "", "rows": []}, {"id": "askPullsWhere", "title": "Into its epic branch?", "kind": "ask", "detail": "otherwise into the integration branch", "outside": "", "note": "", "summary": "", "does": "", "limit": "", "href": "", "rows": []}, {"id": "askEpics", "title": "Any epic to act on?", "kind": "ask", "detail": "", "outside": "", "note": "", "summary": "", "does": "", "limit": "", "href": "", "rows": []}, {"id": "askFlows", "title": "Any Flows-PR to act on?", "kind": "ask", "detail": "the generated picture files", "outside": "", "note": "", "summary": "", "does": "", "limit": "", "href": "", "rows": []}, {"id": "nothing", "title": "Nothing to start", "kind": "ended", "detail": "every item kind asked, no action or job", "outside": "", "note": "", "summary": "", "does": "", "limit": "", "href": "", "rows": []}, {"id": "ticket", "title": "Ticket", "kind": "foreign", "detail": "Lifecycle", "outside": "", "note": "", "summary": "", "does": "", "limit": "", "href": "ticket", "rows": []}, {"id": "subPr", "title": "Sub-PR (task branch into its epic)", "kind": "foreign", "detail": "Lifecycle", "outside": "", "note": "", "summary": "", "does": "", "limit": "", "href": "sub-pr-task-branch-into-its-epic", "rows": []}, {"id": "standalonePr", "title": "Standalone PR (a ticket straight into the integration branch)", "kind": "foreign", "detail": "Lifecycle", "outside": "", "note": "", "summary": "", "does": "", "limit": "", "href": "standalone-pr-a-ticket-straight-into-the-integration-branch", "rows": []}, {"id": "epic", "title": "Epic", "kind": "foreign", "detail": "Lifecycle", "outside": "", "note": "", "summary": "", "does": "", "limit": "", "href": "epic", "rows": []}, {"id": "mergedIssue", "title": "Issue whose PR was merged", "kind": "foreign", "detail": "Lifecycle", "outside": "", "note": "", "summary": "", "does": "", "limit": "", "href": "issue-whose-pr-was-merged", "rows": []}, {"id": "flowsPr", "title": "Flows-PR (the generated .ticketloop/FLOWS.md)", "kind": "foreign", "detail": "Lifecycle", "outside": "", "note": "", "summary": "", "does": "", "limit": "", "href": "flows-pr-the-generated-ticketloopflowsmd", "rows": []}], "edges": [{"from": "trigger", "to": "finished", "label": ""}, {"from": "finished", "to": "lock", "label": ""}, {"from": "lock", "to": "skip", "label": "yes"}, {"from": "lock", "to": "projects", "label": "no"}, {"from": "projects", "to": "orphans", "label": ""}, {"from": "orphans", "to": "deploy", "label": ""}, {"from": "deploy", "to": "pauses", "label": ""}, {"from": "pauses", "to": "picture", "label": ""}, {"from": "picture", "to": "snapshot", "label": ""}, {"from": "snapshot", "to": "askMerged", "label": ""}, {"from": "askMerged", "to": "mergedIssue", "label": "yes"}, {"from": "askMerged", "to": "askTickets", "label": "no"}, {"from": "askTickets", "to": "ticket", "label": "yes"}, {"from": "askTickets", "to": "askPulls", "label": "no"}, {"from": "askPulls", "to": "askPullsWhere", "label": "yes"}, {"from": "askPulls", "to": "askEpics", "label": "no"}, {"from": "askPullsWhere", "to": "subPr", "label": "into its epic"}, {"from": "askPullsWhere", "to": "standalonePr", "label": "into the integration branch"}, {"from": "askEpics", "to": "epic", "label": "yes"}, {"from": "askEpics", "to": "askFlows", "label": "no"}, {"from": "askFlows", "to": "flowsPr", "label": "yes"}, {"from": "askFlows", "to": "nothing", "label": "no"}], "start": "trigger", "layout": "elk", "mermaid": "flowchart TB\n  classDef state fill:#fafafa,stroke:#52525b,color:#18181b\n  classDef ask fill:#fef9c3,stroke:#a16207,color:#713f12\n  classDef job fill:#ccfbf1,stroke:#0f766e,color:#134e4a,stroke-width:2px\n  classDef agent fill:#dbeafe,stroke:#1d4ed8,color:#1e3a8a,stroke-width:2px\n  classDef abschluss fill:#ffedd5,stroke:#9a3412,color:#7c2d12,stroke-width:3px\n  classDef waits fill:#fafafa,stroke:#52525b,color:#18181b,stroke-dasharray: 5 3\n  classDef foreign fill:#f3e8ff,stroke:#7e22ce,color:#581c87\n  classDef ticket fill:#042f2e,color:#f0fdfa,stroke:#042f2e,stroke-width:3px\n  classDef ended stroke-width: 3px,fill:#fafafa,stroke:#18181b,color:#18181b\n  startNode(( ))\n  trigger(\"Tick\u003cbr/>\u003csmall>timer every 5 minutes, or a job finished\u003c/small>\")\n  finished(\"Wait for the job's unit\u003cbr/>\u003csmall>only when a job started this tick\u003c/small>\")\n  lock{\"Is another tick running?\"}\n  skip(\"skip\u003cbr/>\u003csmall>one tick at a time\u003c/small>\")\n  projects(\"Load projects\u003cbr/>\u003csmall>paused projects stay out\u003c/small>\")\n  orphans(\"Remove orphan sandboxes\u003cbr/>\u003csmall>before deciding\u003c/small>\")\n  deploy(\"Deploy step\u003cbr/>\u003csmall>held projects start nothing\u003c/small>\")\n  pauses(\"Read model pauses\u003cbr/>\u003csmall>rate limits, for every project\u003c/small>\")\n  picture(\"Propose the Flows-PR\u003cbr/>\u003csmall>per project, before the snapshot\u003c/small>\")\n  snapshot(\"Build the snapshot\u003cbr/>\u003csmall>GitHub reads, live jobs\u003c/small>\")\n  askMerged{\"Any issue whose PR was merged?\u003cbr/>\u003csmall>recently merged, the issue still open\u003c/small>\"}\n  askTickets{\"Any ticket to act on?\u003cbr/>\u003csmall>ready or running, contract and blockers allowing\u003c/small>\"}\n  askPulls{\"Any task PR to act on?\u003cbr/>\u003csmall>a task branch with an open PR\u003c/small>\"}\n  askPullsWhere{\"Into its epic branch?\u003cbr/>\u003csmall>otherwise into the integration branch\u003c/small>\"}\n  askEpics{\"Any epic to act on?\"}\n  askFlows{\"Any Flows-PR to act on?\u003cbr/>\u003csmall>the generated picture files\u003c/small>\"}\n  nothing(\"Nothing to start\u003cbr/>\u003csmall>every item kind asked, no action or job\u003c/small>\")\n  ticket[[\"Ticket\u003cbr/>\u003csmall>Lifecycle\u003c/small>\"]]\n  subPr[[\"Sub-PR (task branch into\u003cbr/>its epic)\u003cbr/>\u003csmall>Lifecycle\u003c/small>\"]]\n  standalonePr[[\"Standalone PR (a ticket\u003cbr/>straight into the\u003cbr/>integration branch)\u003cbr/>\u003csmall>Lifecycle\u003c/small>\"]]\n  epic[[\"Epic\u003cbr/>\u003csmall>Lifecycle\u003c/small>\"]]\n  mergedIssue[[\"Issue whose PR was\u003cbr/>merged\u003cbr/>\u003csmall>Lifecycle\u003c/small>\"]]\n  flowsPr[[\"Flows-PR (the generated\u003cbr/>.ticketloop/FLOWS.md)\u003cbr/>\u003csmall>Lifecycle\u003c/small>\"]]\n  startNode --> trigger\n  trigger --> finished\n  finished --> lock\n  lock -->|yes| skip\n  lock -->|no| projects\n  projects --> orphans\n  orphans --> deploy\n  deploy --> pauses\n  pauses --> picture\n  picture --> snapshot\n  snapshot --> askMerged\n  askMerged -->|yes| mergedIssue\n  askMerged -->|no| askTickets\n  askTickets -->|yes| ticket\n  askTickets -->|no| askPulls\n  askPulls -->|yes| askPullsWhere\n  askPulls -->|no| askEpics\n  askPullsWhere -->|into its epic| subPr\n  askPullsWhere -->|into the integration branch| standalonePr\n  askEpics -->|yes| epic\n  askEpics -->|no| askFlows\n  askFlows -->|yes| flowsPr\n  askFlows -->|no| nothing\n  class trigger,finished,projects,orphans,deploy,pauses,picture,snapshot state\n  class lock,askMerged,askTickets,askPulls,askPullsWhere,askEpics,askFlows ask\n  class ticket,subPr,standalonePr,epic,mergedIssue,flowsPr foreign\n  class skip,nothing ended\n  style startNode fill:#18181b,stroke:#18181b\n"}, {"id": "ticket", "title": "Ticket", "short": "Ticket", "group": "lifecycle", "blurb": [], "nodes": [{"id": "crashed", "title": "crashed", "kind": "state", "detail": "agent:running, no live job. its branch is discarded", "outside": "the run's process died (crash, OOM, reboot)", "note": "", "summary": "", "does": "", "limit": "", "href": "", "rows": [{"guard": "", "then": "`recover-crashed` → `pullable`", "limit": ""}]}, {"id": "contractInvalid", "title": "contract-invalid", "kind": "state", "detail": "agent:ready, contract violated", "outside": "", "note": "", "summary": "", "does": "", "limit": "", "href": "", "rows": [{"guard": "", "then": "`reject-contract` → `waiting`", "limit": ""}]}, {"id": "pullable", "title": "pullable", "kind": "state", "detail": "agent:ready, valid, no open blocker, no open PR, not paused", "outside": "", "note": "", "summary": "", "does": "", "limit": "", "href": "", "rows": [{"guard": "", "then": "[`implement`](#job-implement) → `Sub-PR → sub-pr:unreviewed`, `Standalone → standalone-pr:unreviewed`, `stays → waiting`", "limit": ""}]}, {"id": "waiting", "title": "waiting", "kind": "waits", "detail": "otherwise. blocked, needs-human, a blocker or a pause", "outside": "", "note": "", "summary": "", "does": "", "limit": "", "href": "", "rows": [{"guard": "", "then": "`wait`", "limit": ""}]}, {"id": "qCrashed", "title": "Is the agent running without a live job?", "kind": "ask", "detail": "", "outside": "", "note": "", "summary": "", "does": "", "limit": "", "href": "", "rows": []}, {"id": "qContractInvalid", "title": "Is the ticket ready but its contract invalid?", "kind": "ask", "detail": "", "outside": "", "note": "", "summary": "", "does": "", "limit": "", "href": "", "rows": []}, {"id": "qPullable", "title": "Is the ticket ready and valid, with no open PR or blocker, and not paused?", "kind": "ask", "detail": "", "outside": "", "note": "", "summary": "", "does": "", "limit": "", "href": "", "rows": []}, {"id": "recoverCrashed", "title": "recover-crashed", "kind": "abschluss", "detail": "", "outside": "", "note": "", "summary": "", "does": "", "limit": "", "href": "", "rows": []}, {"id": "rejectContract", "title": "reject-contract", "kind": "abschluss", "detail": "", "outside": "", "note": "", "summary": "", "does": "", "limit": "", "href": "", "rows": []}, {"id": "implement", "title": "implement", "kind": "job", "detail": "", "outside": "", "note": "", "summary": "", "does": "", "limit": "", "href": "job-implement", "rows": []}, {"id": "subPr", "title": "Sub-PR (task branch into its epic)", "kind": "foreign", "detail": "unreviewed", "outside": "", "note": "", "summary": "", "does": "", "limit": "", "href": "sub-pr-task-branch-into-its-epic", "rows": []}, {"id": "standalonePr", "title": "Standalone PR (a ticket straight into the integration branch)", "kind": "foreign", "detail": "unreviewed", "outside": "", "note": "", "summary": "", "does": "", "limit": "", "href": "standalone-pr-a-ticket-straight-into-the-integration-branch", "rows": []}], "edges": [{"from": "qCrashed", "to": "crashed", "label": "yes"}, {"from": "qCrashed", "to": "qContractInvalid", "label": "no"}, {"from": "qContractInvalid", "to": "contractInvalid", "label": "yes"}, {"from": "qContractInvalid", "to": "qPullable", "label": "no"}, {"from": "qPullable", "to": "pullable", "label": "yes"}, {"from": "qPullable", "to": "waiting", "label": "no"}, {"from": "crashed", "to": "recoverCrashed", "label": ""}, {"from": "contractInvalid", "to": "rejectContract", "label": ""}, {"from": "pullable", "to": "implement", "label": ""}, {"from": "implement", "to": "subPr", "label": "Sub-PR"}, {"from": "implement", "to": "standalonePr", "label": "Standalone"}, {"from": "implement", "to": "waiting", "label": "stays"}], "start": "qCrashed", "layout": "elk", "mermaid": "flowchart TB\n  classDef state fill:#fafafa,stroke:#52525b,color:#18181b\n  classDef ask fill:#fef9c3,stroke:#a16207,color:#713f12\n  classDef job fill:#ccfbf1,stroke:#0f766e,color:#134e4a,stroke-width:2px\n  classDef agent fill:#dbeafe,stroke:#1d4ed8,color:#1e3a8a,stroke-width:2px\n  classDef abschluss fill:#ffedd5,stroke:#9a3412,color:#7c2d12,stroke-width:3px\n  classDef waits fill:#fafafa,stroke:#52525b,color:#18181b,stroke-dasharray: 5 3\n  classDef foreign fill:#f3e8ff,stroke:#7e22ce,color:#581c87\n  classDef ticket fill:#042f2e,color:#f0fdfa,stroke:#042f2e,stroke-width:3px\n  classDef ended stroke-width: 3px,fill:#fafafa,stroke:#18181b,color:#18181b\n  startNode(( ))\n  crashed(\"crashed\u003cbr/>\u003csmall>Zustand. agent:running, no live job. its branch is discarded. von außen, the run's process died (crash, OOM, reboot)\u003c/small>\")\n  contractInvalid(\"contract-invalid\u003cbr/>\u003csmall>Zustand. agent:ready, contract violated\u003c/small>\")\n  pullable(\"pullable\u003cbr/>\u003csmall>Zustand. agent:ready, valid, no open blocker, no open PR, not paused\u003c/small>\")\n  waiting(\"waiting\u003cbr/>\u003csmall>wartet. otherwise. blocked, needs-human, a blocker or a pause\u003c/small>\")\n  qCrashed{\"Is the agent running without a\u003cbr/>live job?\"}\n  qContractInvalid{\"Is the ticket ready but its\u003cbr/>contract invalid?\"}\n  qPullable{\"Is the ticket ready and valid,\u003cbr/>with no open PR or blocker, and\u003cbr/>not paused?\"}\n  recoverCrashed(\"recover-crashed\u003cbr/>\u003csmall>Abschluss\u003c/small>\")\n  rejectContract(\"reject-contract\u003cbr/>\u003csmall>Abschluss\u003c/small>\")\n  implement[[\"implement\u003cbr/>\u003csmall>Job\u003c/small>\"]]\n  subPr[[\"Sub-PR (task branch into its epic)\u003cbr/>\u003csmall>andere Lifecycle, unreviewed\u003c/small>\"]]\n  standalonePr[[\"Standalone PR (a ticket straight into the integration branch)\u003cbr/>\u003csmall>andere Lifecycle, unreviewed\u003c/small>\"]]\n  startNode --> qCrashed\n  qCrashed -->|yes| crashed\n  qCrashed -->|no| qContractInvalid\n  qContractInvalid -->|yes| contractInvalid\n  qContractInvalid -->|no| qPullable\n  qPullable -->|yes| pullable\n  qPullable -->|no| waiting\n  crashed --> recoverCrashed\n  contractInvalid --> rejectContract\n  pullable --> implement\n  implement -->|Sub-PR| subPr\n  implement -->|Standalone| standalonePr\n  implement -->|stays| waiting\n  class crashed,contractInvalid,pullable state\n  class qCrashed,qContractInvalid,qPullable ask\n  class implement job\n  class recoverCrashed,rejectContract abschluss\n  class waiting waits\n  class subPr,standalonePr foreign\n  style startNode fill:#18181b,stroke:#18181b\n"}, {"id": "sub-pr-task-branch-into-its-epic", "title": "Sub-PR (task branch into its epic)", "short": "Sub-PR", "group": "lifecycle", "blurb": [], "nodes": [{"id": "parked", "title": "parked", "kind": "waits", "detail": "needs-human, or a job runs on it", "outside": "a human (or a spent limit) sets needs-human, or a job starts", "note": "", "summary": "", "does": "", "limit": "", "href": "", "rows": [{"guard": "", "then": "`wait`", "limit": ""}]}, {"id": "conflicted", "title": "conflicted", "kind": "state", "detail": "mergeable state dirty", "outside": "the base branch moves and conflicts with the head", "note": "", "summary": "", "does": "", "limit": "", "href": "", "rows": [{"guard": "resolver attempts left", "then": "[`resolve`](#resolve) → `fixed → unreviewed`, `still dirty → conflicted`", "limit": "max 2"}, {"guard": "restarts left", "then": "`discard` → `ticket:pullable`", "limit": "max 1"}, {"guard": "", "then": "`needs-human`", "limit": ""}]}, {"id": "unreviewed", "title": "unreviewed", "kind": "state", "detail": "no agent-review on the head", "outside": "", "note": "", "summary": "", "does": "", "limit": "", "href": "", "rows": [{"guard": "", "then": "[`review`](#review) → `red → review-red`, `green → review-green`", "limit": ""}]}, {"id": "reviewRed", "title": "review-red", "kind": "state", "detail": "agent-review red", "outside": "", "note": "", "summary": "", "does": "", "limit": "", "href": "", "rows": [{"guard": "review rounds left", "then": "[`review-fix`](#review-fix) → `fixed → unreviewed`, `not fixed → review-red`", "limit": "max 2"}, {"guard": "", "then": "`needs-human`", "limit": ""}]}, {"id": "reviewGreen", "title": "review-green", "kind": "waits", "detail": "agent-review green. with rulesets (merge.sub_pr = auto-merge), GitHub merges it", "outside": "", "note": "", "summary": "", "does": "", "limit": "", "href": "", "rows": [{"guard": "", "then": "`wait`", "limit": ""}]}, {"id": "qParked", "title": "Does it need a human, or is a job running?", "kind": "ask", "detail": "", "outside": "", "note": "", "summary": "", "does": "", "limit": "", "href": "", "rows": []}, {"id": "qConflicted", "title": "Is the mergeable state dirty?", "kind": "ask", "detail": "", "outside": "", "note": "", "summary": "", "does": "", "limit": "", "href": "", "rows": []}, {"id": "qUnreviewed", "title": "Is the head missing an agent review?", "kind": "ask", "detail": "", "outside": "", "note": "", "summary": "", "does": "", "limit": "", "href": "", "rows": []}, {"id": "qReviewRed", "title": "Is the agent review red?", "kind": "ask", "detail": "", "outside": "", "note": "", "summary": "", "does": "", "limit": "", "href": "", "rows": []}, {"id": "qReviewGreen", "title": "Is the agent review green?", "kind": "ask", "detail": "", "outside": "", "note": "", "summary": "", "does": "", "limit": "", "href": "", "rows": []}, {"id": "resolve", "title": "resolve", "kind": "job", "detail": "", "outside": "", "note": "", "summary": "", "does": "", "limit": "", "href": "resolve", "rows": []}, {"id": "qConflictedG1", "title": "Are resolver attempts left?", "kind": "ask", "detail": "max 2", "outside": "", "note": "", "summary": "", "does": "", "limit": "", "href": "", "rows": []}, {"id": "discard", "title": "discard", "kind": "abschluss", "detail": "", "outside": "", "note": "", "summary": "", "does": "", "limit": "", "href": "", "rows": []}, {"id": "qConflictedG2", "title": "Are restarts left?", "kind": "ask", "detail": "max 1", "outside": "", "note": "", "summary": "", "does": "", "limit": "", "href": "", "rows": []}, {"id": "needsHuman", "title": "needs-human", "kind": "abschluss", "detail": "", "outside": "", "note": "", "summary": "", "does": "", "limit": "", "href": "", "rows": []}, {"id": "review", "title": "review", "kind": "job", "detail": "", "outside": "", "note": "", "summary": "", "does": "", "limit": "", "href": "review", "rows": []}, {"id": "reviewFix", "title": "review-fix", "kind": "job", "detail": "", "outside": "", "note": "", "summary": "", "does": "", "limit": "", "href": "review-fix", "rows": []}, {"id": "qReviewRedG1", "title": "Are review rounds left?", "kind": "ask", "detail": "max 2", "outside": "", "note": "", "summary": "", "does": "", "limit": "", "href": "", "rows": []}], "edges": [{"from": "qParked", "to": "parked", "label": "yes"}, {"from": "qParked", "to": "qConflicted", "label": "no"}, {"from": "qConflicted", "to": "conflicted", "label": "yes"}, {"from": "qConflicted", "to": "qUnreviewed", "label": "no"}, {"from": "qUnreviewed", "to": "unreviewed", "label": "yes"}, {"from": "qUnreviewed", "to": "qReviewRed", "label": "no"}, {"from": "qReviewRed", "to": "reviewRed", "label": "yes"}, {"from": "qReviewRed", "to": "qReviewGreen", "label": "no"}, {"from": "qReviewGreen", "to": "reviewGreen", "label": "yes"}, {"from": "conflicted", "to": "qConflictedG1", "label": ""}, {"from": "qConflictedG1", "to": "resolve", "label": "yes"}, {"from": "qConflictedG1", "to": "qConflictedG2", "label": "no"}, {"from": "qConflictedG2", "to": "discard", "label": "yes"}, {"from": "qConflictedG2", "to": "needsHuman", "label": "no"}, {"from": "unreviewed", "to": "review", "label": ""}, {"from": "reviewRed", "to": "qReviewRedG1", "label": ""}, {"from": "qReviewRedG1", "to": "reviewFix", "label": "yes"}, {"from": "qReviewRedG1", "to": "needsHuman", "label": "no"}, {"from": "resolve", "to": "unreviewed", "label": "fixed"}, {"from": "resolve", "to": "conflicted", "label": "still dirty"}, {"from": "review", "to": "reviewRed", "label": "red"}, {"from": "review", "to": "reviewGreen", "label": "green"}, {"from": "reviewFix", "to": "unreviewed", "label": "fixed"}, {"from": "reviewFix", "to": "reviewRed", "label": "not fixed"}], "start": "qParked", "layout": "elk", "mermaid": "flowchart TB\n  classDef state fill:#fafafa,stroke:#52525b,color:#18181b\n  classDef ask fill:#fef9c3,stroke:#a16207,color:#713f12\n  classDef job fill:#ccfbf1,stroke:#0f766e,color:#134e4a,stroke-width:2px\n  classDef agent fill:#dbeafe,stroke:#1d4ed8,color:#1e3a8a,stroke-width:2px\n  classDef abschluss fill:#ffedd5,stroke:#9a3412,color:#7c2d12,stroke-width:3px\n  classDef waits fill:#fafafa,stroke:#52525b,color:#18181b,stroke-dasharray: 5 3\n  classDef foreign fill:#f3e8ff,stroke:#7e22ce,color:#581c87\n  classDef ticket fill:#042f2e,color:#f0fdfa,stroke:#042f2e,stroke-width:3px\n  classDef ended stroke-width: 3px,fill:#fafafa,stroke:#18181b,color:#18181b\n  startNode(( ))\n  parked(\"parked\u003cbr/>\u003csmall>wartet. needs-human, or a job runs on it. von außen, a human (or a spent limit) sets needs-human, or a job starts\u003c/small>\")\n  conflicted(\"conflicted\u003cbr/>\u003csmall>Zustand. mergeable state dirty. von außen, the base branch moves and conflicts with the head\u003c/small>\")\n  unreviewed(\"unreviewed\u003cbr/>\u003csmall>Zustand. no agent-review on the head\u003c/small>\")\n  reviewRed(\"review-red\u003cbr/>\u003csmall>Zustand. agent-review red\u003c/small>\")\n  reviewGreen(\"review-green\u003cbr/>\u003csmall>wartet. agent-review green. with rulesets (merge.sub_pr = auto-merge), GitHub merges it\u003c/small>\")\n  qParked{\"Does it need a human, or is a\u003cbr/>job running?\"}\n  qConflicted{\"Is the mergeable state dirty?\"}\n  qUnreviewed{\"Is the head missing an agent\u003cbr/>review?\"}\n  qReviewRed{\"Is the agent review red?\"}\n  qReviewGreen{\"Is the agent review green?\"}\n  resolve[[\"resolve\u003cbr/>\u003csmall>Job\u003c/small>\"]]\n  qConflictedG1{\"Are resolver attempts left?\u003cbr/>\u003csmall>max 2\u003c/small>\"}\n  discard(\"discard\u003cbr/>\u003csmall>Abschluss\u003c/small>\")\n  qConflictedG2{\"Are restarts left?\u003cbr/>\u003csmall>max 1\u003c/small>\"}\n  needsHuman(\"needs-human\u003cbr/>\u003csmall>Abschluss\u003c/small>\")\n  review[[\"review\u003cbr/>\u003csmall>Job\u003c/small>\"]]\n  reviewFix[[\"review-fix\u003cbr/>\u003csmall>Job\u003c/small>\"]]\n  qReviewRedG1{\"Are review rounds left?\u003cbr/>\u003csmall>max 2\u003c/small>\"}\n  startNode --> qParked\n  qParked -->|yes| parked\n  qParked -->|no| qConflicted\n  qConflicted -->|yes| conflicted\n  qConflicted -->|no| qUnreviewed\n  qUnreviewed -->|yes| unreviewed\n  qUnreviewed -->|no| qReviewRed\n  qReviewRed -->|yes| reviewRed\n  qReviewRed -->|no| qReviewGreen\n  qReviewGreen -->|yes| reviewGreen\n  conflicted --> qConflictedG1\n  qConflictedG1 -->|yes| resolve\n  qConflictedG1 -->|no| qConflictedG2\n  qConflictedG2 -->|yes| discard\n  qConflictedG2 -->|no| needsHuman\n  unreviewed --> review\n  reviewRed --> qReviewRedG1\n  qReviewRedG1 -->|yes| reviewFix\n  qReviewRedG1 -->|no| needsHuman\n  resolve -->|fixed| unreviewed\n  resolve -->|still dirty| conflicted\n  review -->|red| reviewRed\n  review -->|green| reviewGreen\n  reviewFix -->|fixed| unreviewed\n  reviewFix -->|not fixed| reviewRed\n  class conflicted,unreviewed,reviewRed state\n  class qParked,qConflicted,qUnreviewed,qReviewRed,qReviewGreen,qConflictedG1,qConflictedG2,qReviewRedG1 ask\n  class resolve,review,reviewFix job\n  class discard,needsHuman abschluss\n  class parked,reviewGreen waits\n  style startNode fill:#18181b,stroke:#18181b\n"}, {"id": "standalone-pr-a-ticket-straight-into-the-integration-branch", "title": "Standalone PR (a ticket straight into the integration branch)", "short": "Standalone PR", "group": "lifecycle", "blurb": ["The supervisor never merges here: a human reads the description and merges."], "nodes": [{"id": "parked", "title": "parked", "kind": "waits", "detail": "needs-human, or a job runs on it", "outside": "a human (or a spent limit) sets needs-human, or a job starts", "note": "", "summary": "", "does": "", "limit": "", "href": "", "rows": [{"guard": "", "then": "`wait`", "limit": ""}]}, {"id": "conflicted", "title": "conflicted", "kind": "state", "detail": "mergeable state dirty", "outside": "the base branch moves and conflicts with the head", "note": "", "summary": "", "does": "", "limit": "", "href": "", "rows": [{"guard": "resolver attempts left", "then": "[`resolve`](#resolve) → `fixed → unreviewed`, `still dirty → conflicted`", "limit": "max 2"}, {"guard": "restarts left", "then": "`discard` → `ticket:pullable`", "limit": "max 1"}, {"guard": "", "then": "`needs-human`", "limit": ""}]}, {"id": "unreviewed", "title": "unreviewed", "kind": "state", "detail": "not judged yet, no agent-review on the head. the verdict belongs to the ticket (marker `review: pass`), not to a head", "outside": "", "note": "the verdict belongs to the ticket (marker review: pass), not to a head", "summary": "", "does": "", "limit": "", "href": "", "rows": [{"guard": "", "then": "[`review`](#review) → `red → review-red`, `passed → unfinished`", "limit": ""}]}, {"id": "reviewRed", "title": "review-red", "kind": "state", "detail": "not judged green", "outside": "", "note": "", "summary": "", "does": "", "limit": "", "href": "", "rows": [{"guard": "review rounds left", "then": "[`review-fix`](#review-fix) → `fixed → unreviewed`, `not fixed → review-red`", "limit": "max 2"}, {"guard": "", "then": "`needs-human`", "limit": ""}]}, {"id": "unfinished", "title": "unfinished", "kind": "state", "detail": "no branch-review yet", "outside": "", "note": "", "summary": "", "does": "", "limit": "", "href": "", "rows": [{"guard": "2 branch-reviews ended without a result", "then": "`needs-human`", "limit": "2 attempts"}, {"guard": "", "then": "[`pr-finish`](#branch-review) → `pushed → ci-pending`", "limit": ""}]}, {"id": "behind", "title": "behind", "kind": "state", "detail": "behind the integration branch", "outside": "the integration branch moves on", "note": "", "summary": "", "does": "", "limit": "", "href": "", "rows": [{"guard": "", "then": "`update-branch` → `ci-pending`", "limit": ""}]}, {"id": "ciPending", "title": "ci-pending", "kind": "waits", "detail": "CI not done", "outside": "", "note": "", "summary": "", "does": "", "limit": "", "href": "", "rows": [{"guard": "", "then": "`wait`", "limit": ""}]}, {"id": "ciRed", "title": "ci-red", "kind": "state", "detail": "a check failed", "outside": "CI reports a failed check", "note": "", "summary": "", "does": "", "limit": "", "href": "", "rows": [{"guard": "fix rounds spent", "then": "`needs-human`", "limit": "max 5"}, {"guard": "", "then": "[`pr-fix`](#pr-fix) → `pushed → ci-pending`", "limit": ""}]}, {"id": "undescribed", "title": "undescribed", "kind": "state", "detail": "CI green, no description yet", "outside": "CI turns green", "note": "", "summary": "", "does": "", "limit": "", "href": "", "rows": [{"guard": "", "then": "[`pr-describe`](#pr-describe) → `unverified`", "limit": ""}]}, {"id": "verifiedGreen", "title": "verified-green", "kind": "state", "detail": "live verification passed on the head", "outside": "", "note": "", "summary": "", "does": "", "limit": "", "href": "", "rows": [{"guard": "", "then": "`needs-human`", "limit": ""}]}, {"id": "verifiedRed", "title": "verified-red", "kind": "state", "detail": "live verification failed on the head", "outside": "", "note": "", "summary": "", "does": "", "limit": "", "href": "", "rows": [{"guard": "", "then": "`needs-human`", "limit": ""}]}, {"id": "liveUnverifiable", "title": "live-unverifiable", "kind": "state", "detail": "2 live verifications on the head ended without a verdict", "outside": "", "note": "", "summary": "", "does": "", "limit": "", "href": "", "rows": [{"guard": "", "then": "`needs-human`", "limit": "2 attempts"}]}, {"id": "unverified", "title": "unverified", "kind": "state", "detail": "otherwise", "outside": "", "note": "", "summary": "", "does": "", "limit": "", "href": "", "rows": [{"guard": "", "then": "[`pr-live-verify`](#live-verify) → `green → verified-green`, `red → verified-red`, `no verdict → live-unverifiable`", "limit": ""}]}, {"id": "qParked", "title": "Does it need a human, or is a job running?", "kind": "ask", "detail": "", "outside": "", "note": "", "summary": "", "does": "", "limit": "", "href": "", "rows": []}, {"id": "qConflicted", "title": "Is the mergeable state dirty?", "kind": "ask", "detail": "", "outside": "", "note": "", "summary": "", "does": "", "limit": "", "href": "", "rows": []}, {"id": "qUnreviewed", "title": "Has it not been judged yet, with no agent review on the head?", "kind": "ask", "detail": "", "outside": "", "note": "", "summary": "", "does": "", "limit": "", "href": "", "rows": []}, {"id": "qReviewRed", "title": "Has it not been judged green yet?", "kind": "ask", "detail": "", "outside": "", "note": "", "summary": "", "does": "", "limit": "", "href": "", "rows": []}, {"id": "qUnfinished", "title": "Has no branch review happened yet?", "kind": "ask", "detail": "", "outside": "", "note": "", "summary": "", "does": "", "limit": "", "href": "", "rows": []}, {"id": "qBehind", "title": "Is it behind the integration branch?", "kind": "ask", "detail": "", "outside": "", "note": "", "summary": "", "does": "", "limit": "", "href": "", "rows": []}, {"id": "qCiPending", "title": "Is CI still running?", "kind": "ask", "detail": "", "outside": "", "note": "", "summary": "", "does": "", "limit": "", "href": "", "rows": []}, {"id": "qCiRed", "title": "Did a check fail?", "kind": "ask", "detail": "", "outside": "", "note": "", "summary": "", "does": "", "limit": "", "href": "", "rows": []}, {"id": "qUndescribed", "title": "Is CI green with no description yet?", "kind": "ask", "detail": "", "outside": "", "note": "", "summary": "", "does": "", "limit": "", "href": "", "rows": []}, {"id": "qVerifiedGreen", "title": "Did live verification pass on the head?", "kind": "ask", "detail": "", "outside": "", "note": "", "summary": "", "does": "", "limit": "", "href": "", "rows": []}, {"id": "qVerifiedRed", "title": "Did live verification fail on the head?", "kind": "ask", "detail": "", "outside": "", "note": "", "summary": "", "does": "", "limit": "", "href": "", "rows": []}, {"id": "qLiveUnverifiable", "title": "Did 2 live verifications on the head end without a verdict?", "kind": "ask", "detail": "", "outside": "", "note": "", "summary": "", "does": "", "limit": "", "href": "", "rows": []}, {"id": "resolve", "title": "resolve", "kind": "job", "detail": "", "outside": "", "note": "", "summary": "", "does": "", "limit": "", "href": "resolve", "rows": []}, {"id": "qConflictedG1", "title": "Are resolver attempts left?", "kind": "ask", "detail": "max 2", "outside": "", "note": "", "summary": "", "does": "", "limit": "", "href": "", "rows": []}, {"id": "discard", "title": "discard", "kind": "abschluss", "detail": "", "outside": "", "note": "", "summary": "", "does": "", "limit": "", "href": "", "rows": []}, {"id": "qConflictedG2", "title": "Are restarts left?", "kind": "ask", "detail": "max 1", "outside": "", "note": "", "summary": "", "does": "", "limit": "", "href": "", "rows": []}, {"id": "needsHuman", "title": "needs-human", "kind": "abschluss", "detail": "", "outside": "", "note": "", "summary": "", "does": "", "limit": "", "href": "", "rows": []}, {"id": "review", "title": "review", "kind": "job", "detail": "", "outside": "", "note": "", "summary": "", "does": "", "limit": "", "href": "review", "rows": []}, {"id": "reviewFix", "title": "review-fix", "kind": "job", "detail": "", "outside": "", "note": "", "summary": "", "does": "", "limit": "", "href": "review-fix", "rows": []}, {"id": "qReviewRedG1", "title": "Are review rounds left?", "kind": "ask", "detail": "max 2", "outside": "", "note": "", "summary": "", "does": "", "limit": "", "href": "", "rows": []}, {"id": "qUnfinishedG1", "title": "Have 2 branch reviews ended without a result?", "kind": "ask", "detail": "2 attempts", "outside": "", "note": "", "summary": "", "does": "", "limit": "", "href": "", "rows": []}, {"id": "prFinish", "title": "pr-finish", "kind": "job", "detail": "", "outside": "", "note": "", "summary": "", "does": "", "limit": "", "href": "branch-review", "rows": []}, {"id": "updateBranch", "title": "update-branch", "kind": "abschluss", "detail": "", "outside": "", "note": "", "summary": "", "does": "", "limit": "", "href": "", "rows": []}, {"id": "qCiRedG1", "title": "Are the fix rounds spent?", "kind": "ask", "detail": "max 5", "outside": "", "note": "", "summary": "", "does": "", "limit": "", "href": "", "rows": []}, {"id": "prFix", "title": "pr-fix", "kind": "job", "detail": "", "outside": "", "note": "", "summary": "", "does": "", "limit": "", "href": "pr-fix", "rows": []}, {"id": "prDescribe", "title": "pr-describe", "kind": "job", "detail": "", "outside": "", "note": "", "summary": "", "does": "", "limit": "", "href": "pr-describe", "rows": []}, {"id": "prLiveVerify", "title": "pr-live-verify", "kind": "job", "detail": "", "outside": "", "note": "", "summary": "", "does": "", "limit": "", "href": "live-verify", "rows": []}], "edges": [{"from": "qParked", "to": "parked", "label": "yes"}, {"from": "qParked", "to": "qConflicted", "label": "no"}, {"from": "qConflicted", "to": "conflicted", "label": "yes"}, {"from": "qConflicted", "to": "qUnreviewed", "label": "no"}, {"from": "qUnreviewed", "to": "unreviewed", "label": "yes"}, {"from": "qUnreviewed", "to": "qReviewRed", "label": "no"}, {"from": "qReviewRed", "to": "reviewRed", "label": "yes"}, {"from": "qReviewRed", "to": "qUnfinished", "label": "no"}, {"from": "qUnfinished", "to": "unfinished", "label": "yes"}, {"from": "qUnfinished", "to": "qBehind", "label": "no"}, {"from": "qBehind", "to": "behind", "label": "yes"}, {"from": "qBehind", "to": "qCiPending", "label": "no"}, {"from": "qCiPending", "to": "ciPending", "label": "yes"}, {"from": "qCiPending", "to": "qCiRed", "label": "no"}, {"from": "qCiRed", "to": "ciRed", "label": "yes"}, {"from": "qCiRed", "to": "qUndescribed", "label": "no"}, {"from": "qUndescribed", "to": "undescribed", "label": "yes"}, {"from": "qUndescribed", "to": "qVerifiedGreen", "label": "no"}, {"from": "qVerifiedGreen", "to": "verifiedGreen", "label": "yes"}, {"from": "qVerifiedGreen", "to": "qVerifiedRed", "label": "no"}, {"from": "qVerifiedRed", "to": "verifiedRed", "label": "yes"}, {"from": "qVerifiedRed", "to": "qLiveUnverifiable", "label": "no"}, {"from": "qLiveUnverifiable", "to": "liveUnverifiable", "label": "yes"}, {"from": "qLiveUnverifiable", "to": "unverified", "label": "no"}, {"from": "conflicted", "to": "qConflictedG1", "label": ""}, {"from": "qConflictedG1", "to": "resolve", "label": "yes"}, {"from": "qConflictedG1", "to": "qConflictedG2", "label": "no"}, {"from": "qConflictedG2", "to": "discard", "label": "yes"}, {"from": "qConflictedG2", "to": "needsHuman", "label": "no"}, {"from": "unreviewed", "to": "review", "label": ""}, {"from": "reviewRed", "to": "qReviewRedG1", "label": ""}, {"from": "qReviewRedG1", "to": "reviewFix", "label": "yes"}, {"from": "qReviewRedG1", "to": "needsHuman", "label": "no"}, {"from": "unfinished", "to": "qUnfinishedG1", "label": ""}, {"from": "qUnfinishedG1", "to": "needsHuman", "label": "yes"}, {"from": "qUnfinishedG1", "to": "prFinish", "label": "no"}, {"from": "behind", "to": "updateBranch", "label": ""}, {"from": "ciRed", "to": "qCiRedG1", "label": ""}, {"from": "qCiRedG1", "to": "needsHuman", "label": "yes"}, {"from": "qCiRedG1", "to": "prFix", "label": "no"}, {"from": "undescribed", "to": "prDescribe", "label": ""}, {"from": "verifiedGreen", "to": "needsHuman", "label": ""}, {"from": "verifiedRed", "to": "needsHuman", "label": ""}, {"from": "liveUnverifiable", "to": "needsHuman", "label": ""}, {"from": "unverified", "to": "prLiveVerify", "label": ""}, {"from": "resolve", "to": "unreviewed", "label": "fixed"}, {"from": "resolve", "to": "conflicted", "label": "still dirty"}, {"from": "review", "to": "reviewRed", "label": "red"}, {"from": "review", "to": "unfinished", "label": "passed"}, {"from": "reviewFix", "to": "unreviewed", "label": "fixed"}, {"from": "reviewFix", "to": "reviewRed", "label": "not fixed"}, {"from": "prFinish", "to": "ciPending", "label": "pushed"}, {"from": "prFix", "to": "ciPending", "label": "pushed"}, {"from": "prDescribe", "to": "unverified", "label": ""}, {"from": "prLiveVerify", "to": "verifiedGreen", "label": "green"}, {"from": "prLiveVerify", "to": "verifiedRed", "label": "red"}, {"from": "prLiveVerify", "to": "liveUnverifiable", "label": "no verdict"}], "start": "qParked", "layout": "elk", "mermaid": "flowchart TB\n  classDef state fill:#fafafa,stroke:#52525b,color:#18181b\n  classDef ask fill:#fef9c3,stroke:#a16207,color:#713f12\n  classDef job fill:#ccfbf1,stroke:#0f766e,color:#134e4a,stroke-width:2px\n  classDef agent fill:#dbeafe,stroke:#1d4ed8,color:#1e3a8a,stroke-width:2px\n  classDef abschluss fill:#ffedd5,stroke:#9a3412,color:#7c2d12,stroke-width:3px\n  classDef waits fill:#fafafa,stroke:#52525b,color:#18181b,stroke-dasharray: 5 3\n  classDef foreign fill:#f3e8ff,stroke:#7e22ce,color:#581c87\n  classDef ticket fill:#042f2e,color:#f0fdfa,stroke:#042f2e,stroke-width:3px\n  classDef ended stroke-width: 3px,fill:#fafafa,stroke:#18181b,color:#18181b\n  startNode(( ))\n  parked(\"parked\u003cbr/>\u003csmall>wartet. needs-human, or a job runs on it. von außen, a human (or a spent limit) sets needs-human, or a job starts\u003c/small>\")\n  conflicted(\"conflicted\u003cbr/>\u003csmall>Zustand. mergeable state dirty. von außen, the base branch moves and conflicts with the head\u003c/small>\")\n  unreviewed(\"unreviewed\u003cbr/>\u003csmall>Zustand. not judged yet, no agent-review on the head. the verdict belongs to the ticket (marker `review: pass`), not to a head\u003c/small>\")\n  reviewRed(\"review-red\u003cbr/>\u003csmall>Zustand. not judged green\u003c/small>\")\n  unfinished(\"unfinished\u003cbr/>\u003csmall>Zustand. no branch-review yet\u003c/small>\")\n  behind(\"behind\u003cbr/>\u003csmall>Zustand. behind the integration branch. von außen, the integration branch moves on\u003c/small>\")\n  ciPending(\"ci-pending\u003cbr/>\u003csmall>wartet. CI not done\u003c/small>\")\n  ciRed(\"ci-red\u003cbr/>\u003csmall>Zustand. a check failed. von außen, CI reports a failed check\u003c/small>\")\n  undescribed(\"undescribed\u003cbr/>\u003csmall>Zustand. CI green, no description yet. von außen, CI turns green\u003c/small>\")\n  verifiedGreen(\"verified-green\u003cbr/>\u003csmall>Zustand. live verification passed on the head\u003c/small>\")\n  verifiedRed(\"verified-red\u003cbr/>\u003csmall>Zustand. live verification failed on the head\u003c/small>\")\n  liveUnverifiable(\"live-unverifiable\u003cbr/>\u003csmall>Zustand. 2 live verifications on the head ended without a verdict\u003c/small>\")\n  unverified(\"unverified\u003cbr/>\u003csmall>Zustand. otherwise\u003c/small>\")\n  qParked{\"Does it need a human, or is a\u003cbr/>job running?\"}\n  qConflicted{\"Is the mergeable state dirty?\"}\n  qUnreviewed{\"Has it not been judged yet, with\u003cbr/>no agent review on the head?\"}\n  qReviewRed{\"Has it not been judged green yet?\"}\n  qUnfinished{\"Has no branch review happened yet?\"}\n  qBehind{\"Is it behind the integration\u003cbr/>branch?\"}\n  qCiPending{\"Is CI still running?\"}\n  qCiRed{\"Did a check fail?\"}\n  qUndescribed{\"Is CI green with no description yet?\"}\n  qVerifiedGreen{\"Did live verification pass on\u003cbr/>the head?\"}\n  qVerifiedRed{\"Did live verification fail on\u003cbr/>the head?\"}\n  qLiveUnverifiable{\"Did 2 live verifications on the\u003cbr/>head end without a verdict?\"}\n  resolve[[\"resolve\u003cbr/>\u003csmall>Job\u003c/small>\"]]\n  qConflictedG1{\"Are resolver attempts left?\u003cbr/>\u003csmall>max 2\u003c/small>\"}\n  discard(\"discard\u003cbr/>\u003csmall>Abschluss\u003c/small>\")\n  qConflictedG2{\"Are restarts left?\u003cbr/>\u003csmall>max 1\u003c/small>\"}\n  needsHuman(\"needs-human\u003cbr/>\u003csmall>Abschluss\u003c/small>\")\n  review[[\"review\u003cbr/>\u003csmall>Job\u003c/small>\"]]\n  reviewFix[[\"review-fix\u003cbr/>\u003csmall>Job\u003c/small>\"]]\n  qReviewRedG1{\"Are review rounds left?\u003cbr/>\u003csmall>max 2\u003c/small>\"}\n  qUnfinishedG1{\"Have 2 branch reviews ended\u003cbr/>without a result?\u003cbr/>\u003csmall>2 attempts\u003c/small>\"}\n  prFinish[[\"pr-finish\u003cbr/>\u003csmall>Job\u003c/small>\"]]\n  updateBranch(\"update-branch\u003cbr/>\u003csmall>Abschluss\u003c/small>\")\n  qCiRedG1{\"Are the fix rounds spent?\u003cbr/>\u003csmall>max 5\u003c/small>\"}\n  prFix[[\"pr-fix\u003cbr/>\u003csmall>Job\u003c/small>\"]]\n  prDescribe[[\"pr-describe\u003cbr/>\u003csmall>Job\u003c/small>\"]]\n  prLiveVerify[[\"pr-live-verify\u003cbr/>\u003csmall>Job\u003c/small>\"]]\n  startNode --> qParked\n  qParked -->|yes| parked\n  qParked -->|no| qConflicted\n  qConflicted -->|yes| conflicted\n  qConflicted -->|no| qUnreviewed\n  qUnreviewed -->|yes| unreviewed\n  qUnreviewed -->|no| qReviewRed\n  qReviewRed -->|yes| reviewRed\n  qReviewRed -->|no| qUnfinished\n  qUnfinished -->|yes| unfinished\n  qUnfinished -->|no| qBehind\n  qBehind -->|yes| behind\n  qBehind -->|no| qCiPending\n  qCiPending -->|yes| ciPending\n  qCiPending -->|no| qCiRed\n  qCiRed -->|yes| ciRed\n  qCiRed -->|no| qUndescribed\n  qUndescribed -->|yes| undescribed\n  qUndescribed -->|no| qVerifiedGreen\n  qVerifiedGreen -->|yes| verifiedGreen\n  qVerifiedGreen -->|no| qVerifiedRed\n  qVerifiedRed -->|yes| verifiedRed\n  qVerifiedRed -->|no| qLiveUnverifiable\n  qLiveUnverifiable -->|yes| liveUnverifiable\n  qLiveUnverifiable -->|no| unverified\n  conflicted --> qConflictedG1\n  qConflictedG1 -->|yes| resolve\n  qConflictedG1 -->|no| qConflictedG2\n  qConflictedG2 -->|yes| discard\n  qConflictedG2 -->|no| needsHuman\n  unreviewed --> review\n  reviewRed --> qReviewRedG1\n  qReviewRedG1 -->|yes| reviewFix\n  qReviewRedG1 -->|no| needsHuman\n  unfinished --> qUnfinishedG1\n  qUnfinishedG1 -->|yes| needsHuman\n  qUnfinishedG1 -->|no| prFinish\n  behind --> updateBranch\n  ciRed --> qCiRedG1\n  qCiRedG1 -->|yes| needsHuman\n  qCiRedG1 -->|no| prFix\n  undescribed --> prDescribe\n  verifiedGreen --> needsHuman\n  verifiedRed --> needsHuman\n  liveUnverifiable --> needsHuman\n  unverified --> prLiveVerify\n  resolve -->|fixed| unreviewed\n  resolve -->|still dirty| conflicted\n  review -->|red| reviewRed\n  review -->|passed| unfinished\n  reviewFix -->|fixed| unreviewed\n  reviewFix -->|not fixed| reviewRed\n  prFinish -->|pushed| ciPending\n  prFix -->|pushed| ciPending\n  prDescribe --> unverified\n  prLiveVerify -->|green| verifiedGreen\n  prLiveVerify -->|red| verifiedRed\n  prLiveVerify -->|no verdict| liveUnverifiable\n  class conflicted,unreviewed,reviewRed,unfinished,behind,ciRed,undescribed,verifiedGreen,verifiedRed,liveUnverifiable,unverified state\n  class qParked,qConflicted,qUnreviewed,qReviewRed,qUnfinished,qBehind,qCiPending,qCiRed,qUndescribed,qVerifiedGreen,qVerifiedRed,qLiveUnverifiable,qConflictedG1,qConflictedG2,qReviewRedG1,qUnfinishedG1,qCiRedG1 ask\n  class resolve,review,reviewFix,prFinish,prFix,prDescribe,prLiveVerify job\n  class discard,needsHuman,updateBranch abschluss\n  class parked,ciPending waits\n  style startNode fill:#18181b,stroke:#18181b\n"}, {"id": "epic", "title": "Epic", "short": "Epic", "group": "lifecycle", "blurb": [], "nodes": [{"id": "closed", "title": "closed", "kind": "state", "detail": "its PR was merged", "outside": "a human merges the epic PR", "note": "", "summary": "", "does": "", "limit": "", "href": "", "rows": [{"guard": "", "then": "`close-epic`", "limit": ""}]}, {"id": "parked", "title": "parked", "kind": "waits", "detail": "needs-human, or a job runs on it", "outside": "a human (or a spent limit) sets needs-human, or a job starts", "note": "", "summary": "", "does": "", "limit": "", "href": "", "rows": [{"guard": "", "then": "`wait`", "limit": ""}]}, {"id": "contractInvalid", "title": "contract-invalid", "kind": "state", "detail": "no valid epic branch", "outside": "", "note": "", "summary": "", "does": "", "limit": "", "href": "", "rows": [{"guard": "", "then": "`needs-human`", "limit": ""}]}, {"id": "inProgress", "title": "in-progress", "kind": "waits", "detail": "sub-issues open (or none yet). its tickets go through their own lifecycle", "outside": "", "note": "", "summary": "", "does": "", "limit": "", "href": "", "rows": [{"guard": "", "then": "`wait`", "limit": ""}]}, {"id": "unfinished", "title": "unfinished", "kind": "state", "detail": "all sub-issues closed, no epic PR. the journey ticket, if any, is the last sub-issue. wartet: already merged", "outside": "the last sub-issue closes", "note": "", "summary": "", "does": "", "limit": "", "href": "", "rows": [{"guard": "already merged", "then": "`wait`", "limit": ""}, {"guard": "2 epic ends without a PR", "then": "`needs-human`", "limit": "2 attempts"}, {"guard": "", "then": "[`epic-finish`](#branch-review) → `pushed → ci-pending`", "limit": ""}]}, {"id": "behind", "title": "behind", "kind": "state", "detail": "epic PR behind the integration branch", "outside": "the integration branch moves on", "note": "", "summary": "", "does": "", "limit": "", "href": "", "rows": [{"guard": "", "then": "[`epic-sync`](#sync) → `ok → ci-pending`", "limit": ""}]}, {"id": "ciPending", "title": "ci-pending", "kind": "waits", "detail": "CI not done", "outside": "", "note": "", "summary": "", "does": "", "limit": "", "href": "", "rows": [{"guard": "", "then": "`wait`", "limit": ""}]}, {"id": "ciRed", "title": "ci-red", "kind": "state", "detail": "a check failed", "outside": "CI reports a failed check", "note": "", "summary": "", "does": "", "limit": "", "href": "", "rows": [{"guard": "fix rounds spent", "then": "`needs-human`", "limit": "max 5"}, {"guard": "", "then": "[`epic-fix`](#pr-fix) → `pushed → ci-pending`", "limit": ""}]}, {"id": "undescribed", "title": "undescribed", "kind": "state", "detail": "CI green, no description yet", "outside": "CI turns green", "note": "", "summary": "", "does": "", "limit": "", "href": "", "rows": [{"guard": "", "then": "[`epic-describe`](#pr-describe) → `unverified`", "limit": ""}]}, {"id": "verifiedGreen", "title": "verified-green", "kind": "state", "detail": "live verification passed on the head", "outside": "", "note": "", "summary": "", "does": "", "limit": "", "href": "", "rows": [{"guard": "", "then": "`needs-human`", "limit": ""}]}, {"id": "verifiedRed", "title": "verified-red", "kind": "state", "detail": "live verification failed on the head", "outside": "", "note": "", "summary": "", "does": "", "limit": "", "href": "", "rows": [{"guard": "", "then": "`needs-human`", "limit": ""}]}, {"id": "liveUnverifiable", "title": "live-unverifiable", "kind": "state", "detail": "2 live verifications on the head ended without a verdict", "outside": "", "note": "", "summary": "", "does": "", "limit": "", "href": "", "rows": [{"guard": "", "then": "`needs-human`", "limit": "2 attempts"}]}, {"id": "unverified", "title": "unverified", "kind": "state", "detail": "otherwise", "outside": "", "note": "", "summary": "", "does": "", "limit": "", "href": "", "rows": [{"guard": "", "then": "[`live-verify`](#live-verify) → `green → verified-green`, `red → verified-red`, `no verdict → live-unverifiable`", "limit": ""}]}, {"id": "qClosed", "title": "Was its PR merged?", "kind": "ask", "detail": "", "outside": "", "note": "", "summary": "", "does": "", "limit": "", "href": "", "rows": []}, {"id": "qParked", "title": "Does it need a human, or is a job running?", "kind": "ask", "detail": "", "outside": "", "note": "", "summary": "", "does": "", "limit": "", "href": "", "rows": []}, {"id": "qContractInvalid", "title": "Is a valid epic branch missing?", "kind": "ask", "detail": "", "outside": "", "note": "", "summary": "", "does": "", "limit": "", "href": "", "rows": []}, {"id": "qInProgress", "title": "Are sub-issues open or missing?", "kind": "ask", "detail": "", "outside": "", "note": "", "summary": "", "does": "", "limit": "", "href": "", "rows": []}, {"id": "qUnfinished", "title": "Are all sub-issues closed with no epic PR?", "kind": "ask", "detail": "", "outside": "", "note": "", "summary": "", "does": "", "limit": "", "href": "", "rows": []}, {"id": "qBehind", "title": "Is the epic PR behind the integration branch?", "kind": "ask", "detail": "", "outside": "", "note": "", "summary": "", "does": "", "limit": "", "href": "", "rows": []}, {"id": "qCiPending", "title": "Is CI still running?", "kind": "ask", "detail": "", "outside": "", "note": "", "summary": "", "does": "", "limit": "", "href": "", "rows": []}, {"id": "qCiRed", "title": "Did a check fail?", "kind": "ask", "detail": "", "outside": "", "note": "", "summary": "", "does": "", "limit": "", "href": "", "rows": []}, {"id": "qUndescribed", "title": "Is CI green with no description yet?", "kind": "ask", "detail": "", "outside": "", "note": "", "summary": "", "does": "", "limit": "", "href": "", "rows": []}, {"id": "qVerifiedGreen", "title": "Did live verification pass on the head?", "kind": "ask", "detail": "", "outside": "", "note": "", "summary": "", "does": "", "limit": "", "href": "", "rows": []}, {"id": "qVerifiedRed", "title": "Did live verification fail on the head?", "kind": "ask", "detail": "", "outside": "", "note": "", "summary": "", "does": "", "limit": "", "href": "", "rows": []}, {"id": "qLiveUnverifiable", "title": "Did 2 live verifications on the head end without a verdict?", "kind": "ask", "detail": "", "outside": "", "note": "", "summary": "", "does": "", "limit": "", "href": "", "rows": []}, {"id": "closeEpic", "title": "close-epic", "kind": "abschluss", "detail": "", "outside": "", "note": "", "summary": "", "does": "", "limit": "", "href": "", "rows": []}, {"id": "needsHuman", "title": "needs-human", "kind": "abschluss", "detail": "", "outside": "", "note": "", "summary": "", "does": "", "limit": "", "href": "", "rows": []}, {"id": "qUnfinishedG1", "title": "Have 2 epic runs ended without a PR?", "kind": "ask", "detail": "2 attempts", "outside": "", "note": "", "summary": "", "does": "", "limit": "", "href": "", "rows": []}, {"id": "epicFinish", "title": "epic-finish", "kind": "job", "detail": "", "outside": "", "note": "", "summary": "", "does": "", "limit": "", "href": "branch-review", "rows": []}, {"id": "epicSync", "title": "epic-sync", "kind": "job", "detail": "", "outside": "", "note": "", "summary": "", "does": "", "limit": "", "href": "sync", "rows": []}, {"id": "qCiRedG1", "title": "Are the fix rounds spent?", "kind": "ask", "detail": "max 5", "outside": "", "note": "", "summary": "", "does": "", "limit": "", "href": "", "rows": []}, {"id": "epicFix", "title": "epic-fix", "kind": "job", "detail": "", "outside": "", "note": "", "summary": "", "does": "", "limit": "", "href": "pr-fix", "rows": []}, {"id": "epicDescribe", "title": "epic-describe", "kind": "job", "detail": "", "outside": "", "note": "", "summary": "", "does": "", "limit": "", "href": "pr-describe", "rows": []}, {"id": "liveVerify", "title": "live-verify", "kind": "job", "detail": "", "outside": "", "note": "", "summary": "", "does": "", "limit": "", "href": "live-verify", "rows": []}], "edges": [{"from": "qClosed", "to": "closed", "label": "yes"}, {"from": "qClosed", "to": "qParked", "label": "no"}, {"from": "qParked", "to": "parked", "label": "yes"}, {"from": "qParked", "to": "qContractInvalid", "label": "no"}, {"from": "qContractInvalid", "to": "contractInvalid", "label": "yes"}, {"from": "qContractInvalid", "to": "qInProgress", "label": "no"}, {"from": "qInProgress", "to": "inProgress", "label": "yes"}, {"from": "qInProgress", "to": "qUnfinished", "label": "no"}, {"from": "qUnfinished", "to": "unfinished", "label": "yes"}, {"from": "qUnfinished", "to": "qBehind", "label": "no"}, {"from": "qBehind", "to": "behind", "label": "yes"}, {"from": "qBehind", "to": "qCiPending", "label": "no"}, {"from": "qCiPending", "to": "ciPending", "label": "yes"}, {"from": "qCiPending", "to": "qCiRed", "label": "no"}, {"from": "qCiRed", "to": "ciRed", "label": "yes"}, {"from": "qCiRed", "to": "qUndescribed", "label": "no"}, {"from": "qUndescribed", "to": "undescribed", "label": "yes"}, {"from": "qUndescribed", "to": "qVerifiedGreen", "label": "no"}, {"from": "qVerifiedGreen", "to": "verifiedGreen", "label": "yes"}, {"from": "qVerifiedGreen", "to": "qVerifiedRed", "label": "no"}, {"from": "qVerifiedRed", "to": "verifiedRed", "label": "yes"}, {"from": "qVerifiedRed", "to": "qLiveUnverifiable", "label": "no"}, {"from": "qLiveUnverifiable", "to": "liveUnverifiable", "label": "yes"}, {"from": "qLiveUnverifiable", "to": "unverified", "label": "no"}, {"from": "closed", "to": "closeEpic", "label": ""}, {"from": "contractInvalid", "to": "needsHuman", "label": ""}, {"from": "unfinished", "to": "qUnfinishedG1", "label": ""}, {"from": "qUnfinishedG1", "to": "needsHuman", "label": "yes"}, {"from": "qUnfinishedG1", "to": "epicFinish", "label": "no"}, {"from": "behind", "to": "epicSync", "label": ""}, {"from": "ciRed", "to": "qCiRedG1", "label": ""}, {"from": "qCiRedG1", "to": "needsHuman", "label": "yes"}, {"from": "qCiRedG1", "to": "epicFix", "label": "no"}, {"from": "undescribed", "to": "epicDescribe", "label": ""}, {"from": "verifiedGreen", "to": "needsHuman", "label": ""}, {"from": "verifiedRed", "to": "needsHuman", "label": ""}, {"from": "liveUnverifiable", "to": "needsHuman", "label": ""}, {"from": "unverified", "to": "liveVerify", "label": ""}, {"from": "epicFinish", "to": "ciPending", "label": "pushed"}, {"from": "epicSync", "to": "ciPending", "label": "ok"}, {"from": "epicFix", "to": "ciPending", "label": "pushed"}, {"from": "epicDescribe", "to": "unverified", "label": ""}, {"from": "liveVerify", "to": "verifiedGreen", "label": "green"}, {"from": "liveVerify", "to": "verifiedRed", "label": "red"}, {"from": "liveVerify", "to": "liveUnverifiable", "label": "no verdict"}], "start": "qClosed", "layout": "elk", "mermaid": "flowchart TB\n  classDef state fill:#fafafa,stroke:#52525b,color:#18181b\n  classDef ask fill:#fef9c3,stroke:#a16207,color:#713f12\n  classDef job fill:#ccfbf1,stroke:#0f766e,color:#134e4a,stroke-width:2px\n  classDef agent fill:#dbeafe,stroke:#1d4ed8,color:#1e3a8a,stroke-width:2px\n  classDef abschluss fill:#ffedd5,stroke:#9a3412,color:#7c2d12,stroke-width:3px\n  classDef waits fill:#fafafa,stroke:#52525b,color:#18181b,stroke-dasharray: 5 3\n  classDef foreign fill:#f3e8ff,stroke:#7e22ce,color:#581c87\n  classDef ticket fill:#042f2e,color:#f0fdfa,stroke:#042f2e,stroke-width:3px\n  classDef ended stroke-width: 3px,fill:#fafafa,stroke:#18181b,color:#18181b\n  startNode(( ))\n  closed(\"closed\u003cbr/>\u003csmall>Zustand. its PR was merged. von außen, a human merges the epic PR\u003c/small>\")\n  parked(\"parked\u003cbr/>\u003csmall>wartet. needs-human, or a job runs on it. von außen, a human (or a spent limit) sets needs-human, or a job starts\u003c/small>\")\n  contractInvalid(\"contract-invalid\u003cbr/>\u003csmall>Zustand. no valid epic branch\u003c/small>\")\n  inProgress(\"in-progress\u003cbr/>\u003csmall>wartet. sub-issues open (or none yet). its tickets go through their own lifecycle\u003c/small>\")\n  unfinished(\"unfinished\u003cbr/>\u003csmall>Zustand. all sub-issues closed, no epic PR. the journey ticket, if any, is the last sub-issue. wartet: already merged. von außen, the last sub-issue closes\u003c/small>\")\n  behind(\"behind\u003cbr/>\u003csmall>Zustand. epic PR behind the integration branch. von außen, the integration branch moves on\u003c/small>\")\n  ciPending(\"ci-pending\u003cbr/>\u003csmall>wartet. CI not done\u003c/small>\")\n  ciRed(\"ci-red\u003cbr/>\u003csmall>Zustand. a check failed. von außen, CI reports a failed check\u003c/small>\")\n  undescribed(\"undescribed\u003cbr/>\u003csmall>Zustand. CI green, no description yet. von außen, CI turns green\u003c/small>\")\n  verifiedGreen(\"verified-green\u003cbr/>\u003csmall>Zustand. live verification passed on the head\u003c/small>\")\n  verifiedRed(\"verified-red\u003cbr/>\u003csmall>Zustand. live verification failed on the head\u003c/small>\")\n  liveUnverifiable(\"live-unverifiable\u003cbr/>\u003csmall>Zustand. 2 live verifications on the head ended without a verdict\u003c/small>\")\n  unverified(\"unverified\u003cbr/>\u003csmall>Zustand. otherwise\u003c/small>\")\n  qClosed{\"Was its PR merged?\"}\n  qParked{\"Does it need a human, or is a\u003cbr/>job running?\"}\n  qContractInvalid{\"Is a valid epic branch missing?\"}\n  qInProgress{\"Are sub-issues open or missing?\"}\n  qUnfinished{\"Are all sub-issues closed with\u003cbr/>no epic PR?\"}\n  qBehind{\"Is the epic PR behind the\u003cbr/>integration branch?\"}\n  qCiPending{\"Is CI still running?\"}\n  qCiRed{\"Did a check fail?\"}\n  qUndescribed{\"Is CI green with no description yet?\"}\n  qVerifiedGreen{\"Did live verification pass on\u003cbr/>the head?\"}\n  qVerifiedRed{\"Did live verification fail on\u003cbr/>the head?\"}\n  qLiveUnverifiable{\"Did 2 live verifications on the\u003cbr/>head end without a verdict?\"}\n  closeEpic(\"close-epic\u003cbr/>\u003csmall>Abschluss\u003c/small>\")\n  needsHuman(\"needs-human\u003cbr/>\u003csmall>Abschluss\u003c/small>\")\n  qUnfinishedG1{\"Have 2 epic runs ended without a PR?\u003cbr/>\u003csmall>2 attempts\u003c/small>\"}\n  epicFinish[[\"epic-finish\u003cbr/>\u003csmall>Job\u003c/small>\"]]\n  epicSync[[\"epic-sync\u003cbr/>\u003csmall>Job\u003c/small>\"]]\n  qCiRedG1{\"Are the fix rounds spent?\u003cbr/>\u003csmall>max 5\u003c/small>\"}\n  epicFix[[\"epic-fix\u003cbr/>\u003csmall>Job\u003c/small>\"]]\n  epicDescribe[[\"epic-describe\u003cbr/>\u003csmall>Job\u003c/small>\"]]\n  liveVerify[[\"live-verify\u003cbr/>\u003csmall>Job\u003c/small>\"]]\n  startNode --> qClosed\n  qClosed -->|yes| closed\n  qClosed -->|no| qParked\n  qParked -->|yes| parked\n  qParked -->|no| qContractInvalid\n  qContractInvalid -->|yes| contractInvalid\n  qContractInvalid -->|no| qInProgress\n  qInProgress -->|yes| inProgress\n  qInProgress -->|no| qUnfinished\n  qUnfinished -->|yes| unfinished\n  qUnfinished -->|no| qBehind\n  qBehind -->|yes| behind\n  qBehind -->|no| qCiPending\n  qCiPending -->|yes| ciPending\n  qCiPending -->|no| qCiRed\n  qCiRed -->|yes| ciRed\n  qCiRed -->|no| qUndescribed\n  qUndescribed -->|yes| undescribed\n  qUndescribed -->|no| qVerifiedGreen\n  qVerifiedGreen -->|yes| verifiedGreen\n  qVerifiedGreen -->|no| qVerifiedRed\n  qVerifiedRed -->|yes| verifiedRed\n  qVerifiedRed -->|no| qLiveUnverifiable\n  qLiveUnverifiable -->|yes| liveUnverifiable\n  qLiveUnverifiable -->|no| unverified\n  closed --> closeEpic\n  contractInvalid --> needsHuman\n  unfinished --> qUnfinishedG1\n  qUnfinishedG1 -->|yes| needsHuman\n  qUnfinishedG1 -->|no| epicFinish\n  behind --> epicSync\n  ciRed --> qCiRedG1\n  qCiRedG1 -->|yes| needsHuman\n  qCiRedG1 -->|no| epicFix\n  undescribed --> epicDescribe\n  verifiedGreen --> needsHuman\n  verifiedRed --> needsHuman\n  liveUnverifiable --> needsHuman\n  unverified --> liveVerify\n  epicFinish -->|pushed| ciPending\n  epicSync -->|ok| ciPending\n  epicFix -->|pushed| ciPending\n  epicDescribe --> unverified\n  liveVerify -->|green| verifiedGreen\n  liveVerify -->|red| verifiedRed\n  liveVerify -->|no verdict| liveUnverifiable\n  class closed,contractInvalid,unfinished,behind,ciRed,undescribed,verifiedGreen,verifiedRed,liveUnverifiable,unverified state\n  class qClosed,qParked,qContractInvalid,qInProgress,qUnfinished,qBehind,qCiPending,qCiRed,qUndescribed,qVerifiedGreen,qVerifiedRed,qLiveUnverifiable,qUnfinishedG1,qCiRedG1 ask\n  class epicFinish,epicSync,epicFix,epicDescribe,liveVerify job\n  class closeEpic,needsHuman abschluss\n  class parked,inProgress,ciPending waits\n  style startNode fill:#18181b,stroke:#18181b\n"}, {"id": "issue-whose-pr-was-merged", "title": "Issue whose PR was merged", "short": "Issue nach Merge", "group": "lifecycle", "blurb": [], "nodes": [{"id": "merged", "title": "merged", "kind": "state", "detail": "its PR merged, the issue still open", "outside": "", "note": "", "summary": "", "does": "", "limit": "", "href": "", "rows": [{"guard": "", "then": "`close-merged`", "limit": ""}]}, {"id": "closeMerged", "title": "close-merged", "kind": "abschluss", "detail": "", "outside": "", "note": "", "summary": "", "does": "", "limit": "", "href": "", "rows": []}], "edges": [{"from": "merged", "to": "closeMerged", "label": ""}], "start": "merged", "layout": "elk", "mermaid": "flowchart TB\n  classDef state fill:#fafafa,stroke:#52525b,color:#18181b\n  classDef ask fill:#fef9c3,stroke:#a16207,color:#713f12\n  classDef job fill:#ccfbf1,stroke:#0f766e,color:#134e4a,stroke-width:2px\n  classDef agent fill:#dbeafe,stroke:#1d4ed8,color:#1e3a8a,stroke-width:2px\n  classDef abschluss fill:#ffedd5,stroke:#9a3412,color:#7c2d12,stroke-width:3px\n  classDef waits fill:#fafafa,stroke:#52525b,color:#18181b,stroke-dasharray: 5 3\n  classDef foreign fill:#f3e8ff,stroke:#7e22ce,color:#581c87\n  classDef ticket fill:#042f2e,color:#f0fdfa,stroke:#042f2e,stroke-width:3px\n  classDef ended stroke-width: 3px,fill:#fafafa,stroke:#18181b,color:#18181b\n  startNode(( ))\n  merged(\"merged\u003cbr/>\u003csmall>Zustand. its PR merged, the issue still open\u003c/small>\")\n  closeMerged(\"close-merged\u003cbr/>\u003csmall>Abschluss\u003c/small>\")\n  startNode --> merged\n  merged --> closeMerged\n  class merged state\n  class closeMerged abschluss\n  style startNode fill:#18181b,stroke:#18181b\n"}, {"id": "flows-pr-the-generated-ticketloopflowsmd", "title": "Flows-PR (the generated .ticketloop/FLOWS.md)", "short": "Flows-PR", "group": "lifecycle", "blurb": ["The supervisor proposes the project's picture on a branch of its own; a human merges it."], "nodes": [{"id": "parked", "title": "parked", "kind": "waits", "detail": "needs-human", "outside": "a human sets needs-human", "note": "", "summary": "", "does": "", "limit": "", "href": "", "rows": [{"guard": "", "then": "`wait`", "limit": ""}]}, {"id": "foreignChanges", "title": "foreign-changes", "kind": "state", "detail": "changes more than the flow picture files", "outside": "someone pushes other files to the branch", "note": "", "summary": "", "does": "", "limit": "", "href": "", "rows": [{"guard": "", "then": "`needs-human` → `parked`", "limit": ""}]}, {"id": "unmarked", "title": "unmarked", "kind": "state", "detail": "live-verification not set on the head. rulesets that require live verification must not block a PR that only changes the picture", "outside": "", "note": "", "summary": "", "does": "", "limit": "", "href": "", "rows": [{"guard": "", "then": "`mark-flows-pr` → `ready`", "limit": ""}]}, {"id": "ready", "title": "ready", "kind": "waits", "detail": "otherwise. a human merges it", "outside": "", "note": "", "summary": "", "does": "", "limit": "", "href": "", "rows": [{"guard": "", "then": "`wait`", "limit": ""}]}, {"id": "qParked", "title": "Does it need a human?", "kind": "ask", "detail": "", "outside": "", "note": "", "summary": "", "does": "", "limit": "", "href": "", "rows": []}, {"id": "qForeignChanges", "title": "Does it change more than the flow picture files?", "kind": "ask", "detail": "", "outside": "", "note": "", "summary": "", "does": "", "limit": "", "href": "", "rows": []}, {"id": "qUnmarked", "title": "Has live verification not run on the head?", "kind": "ask", "detail": "", "outside": "", "note": "", "summary": "", "does": "", "limit": "", "href": "", "rows": []}, {"id": "needsHuman", "title": "needs-human", "kind": "abschluss", "detail": "", "outside": "", "note": "", "summary": "", "does": "", "limit": "", "href": "", "rows": []}, {"id": "markFlowsPr", "title": "mark-flows-pr", "kind": "abschluss", "detail": "", "outside": "", "note": "", "summary": "", "does": "", "limit": "", "href": "", "rows": []}], "edges": [{"from": "qParked", "to": "parked", "label": "yes"}, {"from": "qParked", "to": "qForeignChanges", "label": "no"}, {"from": "qForeignChanges", "to": "foreignChanges", "label": "yes"}, {"from": "qForeignChanges", "to": "qUnmarked", "label": "no"}, {"from": "qUnmarked", "to": "unmarked", "label": "yes"}, {"from": "qUnmarked", "to": "ready", "label": "no"}, {"from": "foreignChanges", "to": "needsHuman", "label": ""}, {"from": "unmarked", "to": "markFlowsPr", "label": ""}], "start": "qParked", "layout": "elk", "mermaid": "flowchart TB\n  classDef state fill:#fafafa,stroke:#52525b,color:#18181b\n  classDef ask fill:#fef9c3,stroke:#a16207,color:#713f12\n  classDef job fill:#ccfbf1,stroke:#0f766e,color:#134e4a,stroke-width:2px\n  classDef agent fill:#dbeafe,stroke:#1d4ed8,color:#1e3a8a,stroke-width:2px\n  classDef abschluss fill:#ffedd5,stroke:#9a3412,color:#7c2d12,stroke-width:3px\n  classDef waits fill:#fafafa,stroke:#52525b,color:#18181b,stroke-dasharray: 5 3\n  classDef foreign fill:#f3e8ff,stroke:#7e22ce,color:#581c87\n  classDef ticket fill:#042f2e,color:#f0fdfa,stroke:#042f2e,stroke-width:3px\n  classDef ended stroke-width: 3px,fill:#fafafa,stroke:#18181b,color:#18181b\n  startNode(( ))\n  parked(\"parked\u003cbr/>\u003csmall>wartet. needs-human. von außen, a human sets needs-human\u003c/small>\")\n  foreignChanges(\"foreign-changes\u003cbr/>\u003csmall>Zustand. changes more than the flow picture files. von außen, someone pushes other files to the branch\u003c/small>\")\n  unmarked(\"unmarked\u003cbr/>\u003csmall>Zustand. live-verification not set on the head. rulesets that require live verification must not block a PR that only changes the picture\u003c/small>\")\n  ready(\"ready\u003cbr/>\u003csmall>wartet. otherwise. a human merges it\u003c/small>\")\n  qParked{\"Does it need a human?\"}\n  qForeignChanges{\"Does it change more than the\u003cbr/>flow picture files?\"}\n  qUnmarked{\"Has live verification not run on\u003cbr/>the head?\"}\n  needsHuman(\"needs-human\u003cbr/>\u003csmall>Abschluss\u003c/small>\")\n  markFlowsPr(\"mark-flows-pr\u003cbr/>\u003csmall>Abschluss\u003c/small>\")\n  startNode --> qParked\n  qParked -->|yes| parked\n  qParked -->|no| qForeignChanges\n  qForeignChanges -->|yes| foreignChanges\n  qForeignChanges -->|no| qUnmarked\n  qUnmarked -->|yes| unmarked\n  qUnmarked -->|no| ready\n  foreignChanges --> needsHuman\n  unmarked --> markFlowsPr\n  class foreignChanges,unmarked state\n  class qParked,qForeignChanges,qUnmarked ask\n  class needsHuman,markFlowsPr abschluss\n  class parked,ready waits\n  style startNode fill:#18181b,stroke:#18181b\n"}, {"id": "job-implement", "title": "Job implement", "short": "Job implement", "group": "job", "blurb": ["One slot, two drawings. A sync that ends in conflict does not start implement."], "nodes": [{"id": "sync", "title": "sync", "kind": "job", "detail": "", "outside": "", "note": "", "summary": "", "does": "", "limit": "", "href": "sync", "rows": []}, {"id": "implement", "title": "implement", "kind": "job", "detail": "", "outside": "", "note": "", "summary": "", "does": "", "limit": "", "href": "job-implement", "rows": []}], "edges": [{"from": "sync", "to": "implement", "label": "ok"}], "start": "sync", "layout": "elk", "mermaid": "flowchart TB\n  classDef state fill:#fafafa,stroke:#52525b,color:#18181b\n  classDef ask fill:#fef9c3,stroke:#a16207,color:#713f12\n  classDef job fill:#ccfbf1,stroke:#0f766e,color:#134e4a,stroke-width:2px\n  classDef agent fill:#dbeafe,stroke:#1d4ed8,color:#1e3a8a,stroke-width:2px\n  classDef abschluss fill:#ffedd5,stroke:#9a3412,color:#7c2d12,stroke-width:3px\n  classDef waits fill:#fafafa,stroke:#52525b,color:#18181b,stroke-dasharray: 5 3\n  classDef foreign fill:#f3e8ff,stroke:#7e22ce,color:#581c87\n  classDef ticket fill:#042f2e,color:#f0fdfa,stroke:#042f2e,stroke-width:3px\n  classDef ended stroke-width: 3px,fill:#fafafa,stroke:#18181b,color:#18181b\n  startNode(( ))\n  sync[[\"sync\u003cbr/>\u003csmall>Job\u003c/small>\"]]\n  implement[[\"implement\u003cbr/>\u003csmall>Job\u003c/small>\"]]\n  startNode --> sync\n  sync -->|ok| implement\n  class sync,implement job\n  style startNode fill:#18181b,stroke:#18181b\n"}, {"id": "implement", "title": "implement", "short": "implement", "group": "job", "blurb": [], "nodes": [{"id": "prepare", "title": "prepare", "kind": "state", "detail": "clone at the base, install", "outside": "", "note": "", "summary": "clone at the base, install", "does": "box", "limit": "", "href": "", "rows": []}, {"id": "implementer", "title": "implementer", "kind": "agent", "detail": "", "outside": "", "note": "", "summary": "implementer agent", "does": "agent", "limit": "", "href": "", "rows": []}, {"id": "commit", "title": "commit", "kind": "state", "detail": "commit; nothing committed: why", "outside": "", "note": "", "summary": "commit; nothing committed: why", "does": "box", "limit": "", "href": "", "rows": []}, {"id": "gate", "title": "gate", "kind": "job", "detail": "", "outside": "", "note": "", "summary": "hard gate", "does": "runs gate", "limit": "", "href": "gate", "rows": []}, {"id": "endRateLimit", "title": "rate-limit", "kind": "ended", "detail": "", "outside": "", "note": "", "summary": "", "does": "", "limit": "", "href": "", "rows": []}, {"id": "endInfra", "title": "infra", "kind": "ended", "detail": "", "outside": "", "note": "", "summary": "", "does": "", "limit": "", "href": "", "rows": []}, {"id": "endEmpty", "title": "empty", "kind": "ended", "detail": "", "outside": "", "note": "", "summary": "", "does": "", "limit": "", "href": "", "rows": []}, {"id": "endOk", "title": "ok", "kind": "ended", "detail": "", "outside": "", "note": "", "summary": "", "does": "", "limit": "", "href": "", "rows": []}, {"id": "endRed", "title": "red", "kind": "ended", "detail": "", "outside": "", "note": "", "summary": "", "does": "", "limit": "", "href": "", "rows": []}, {"id": "endTimeout", "title": "timeout", "kind": "ended", "detail": "", "outside": "", "note": "", "summary": "", "does": "", "limit": "", "href": "", "rows": []}], "edges": [{"from": "prepare", "to": "implementer", "label": "done"}, {"from": "implementer", "to": "commit", "label": "done"}, {"from": "commit", "to": "gate", "label": "commits"}, {"from": "commit", "to": "endRateLimit", "label": "rate-limit"}, {"from": "commit", "to": "endInfra", "label": "infra"}, {"from": "commit", "to": "endEmpty", "label": "empty"}, {"from": "gate", "to": "endOk", "label": "green"}, {"from": "gate", "to": "endRed", "label": "red"}, {"from": "gate", "to": "endInfra", "label": "infra"}, {"from": "gate", "to": "endTimeout", "label": "timeout"}, {"from": "gate", "to": "endRateLimit", "label": "rate-limit"}], "start": "prepare", "layout": "elk", "mermaid": "flowchart TB\n  classDef state fill:#fafafa,stroke:#52525b,color:#18181b\n  classDef ask fill:#fef9c3,stroke:#a16207,color:#713f12\n  classDef job fill:#ccfbf1,stroke:#0f766e,color:#134e4a,stroke-width:2px\n  classDef agent fill:#dbeafe,stroke:#1d4ed8,color:#1e3a8a,stroke-width:2px\n  classDef abschluss fill:#ffedd5,stroke:#9a3412,color:#7c2d12,stroke-width:3px\n  classDef waits fill:#fafafa,stroke:#52525b,color:#18181b,stroke-dasharray: 5 3\n  classDef foreign fill:#f3e8ff,stroke:#7e22ce,color:#581c87\n  classDef ticket fill:#042f2e,color:#f0fdfa,stroke:#042f2e,stroke-width:3px\n  classDef ended stroke-width: 3px,fill:#fafafa,stroke:#18181b,color:#18181b\n  startNode(( ))\n  prepare(\"prepare\u003cbr/>\u003csmall>clone at the base, install\u003c/small>\")\n  implementer{{\"implementer\u003cbr/>\u003csmall>Agent\u003c/small>\"}}\n  commit(\"commit\u003cbr/>\u003csmall>commit; nothing committed: why\u003c/small>\")\n  gate[[\"gate\u003cbr/>\u003csmall>Job\u003c/small>\"]]\n  endRateLimit(\"rate-limit\u003cbr/>\u003csmall>Job-Ende\u003c/small>\")\n  endInfra(\"infra\u003cbr/>\u003csmall>Job-Ende\u003c/small>\")\n  endEmpty(\"empty\u003cbr/>\u003csmall>Job-Ende\u003c/small>\")\n  endOk(\"ok\u003cbr/>\u003csmall>Job-Ende\u003c/small>\")\n  endRed(\"red\u003cbr/>\u003csmall>Job-Ende\u003c/small>\")\n  endTimeout(\"timeout\u003cbr/>\u003csmall>Job-Ende\u003c/small>\")\n  startNode --> prepare\n  prepare -->|done| implementer\n  implementer -->|done| commit\n  commit -->|commits| gate\n  commit -->|rate-limit| endRateLimit\n  commit -->|infra| endInfra\n  commit -->|empty| endEmpty\n  gate -->|green| endOk\n  gate -->|red| endRed\n  gate -->|infra| endInfra\n  gate -->|timeout| endTimeout\n  gate -->|rate-limit| endRateLimit\n  class prepare,commit state\n  class gate job\n  class implementer agent\n  class endRateLimit,endInfra,endEmpty,endOk,endRed,endTimeout ended\n  style startNode fill:#18181b,stroke:#18181b\n"}, {"id": "review", "title": "review", "short": "review", "group": "job", "blurb": ["The supervisor turns the verdict into the agent-review status and a PR review."], "nodes": [{"id": "prepare", "title": "prepare", "kind": "state", "detail": "checkout of the head, no install", "outside": "", "note": "", "summary": "checkout of the head, no install", "does": "box", "limit": "", "href": "", "rows": []}, {"id": "reviewer", "title": "reviewer", "kind": "agent", "detail": "", "outside": "", "note": "", "summary": "read-only reviewer, JSON verdict", "does": "agent", "limit": "2 attempts", "href": "", "rows": []}, {"id": "endOk", "title": "ok", "kind": "ended", "detail": "", "outside": "", "note": "", "summary": "", "does": "", "limit": "", "href": "", "rows": []}, {"id": "endNoVerdict", "title": "no-verdict", "kind": "ended", "detail": "", "outside": "", "note": "", "summary": "", "does": "", "limit": "", "href": "", "rows": []}], "edges": [{"from": "prepare", "to": "reviewer", "label": "done"}, {"from": "reviewer", "to": "endOk", "label": "verdict"}, {"from": "reviewer", "to": "reviewer", "label": "no-verdict, 2 attempts"}, {"from": "reviewer", "to": "endNoVerdict", "label": "gave-up"}], "start": "prepare", "layout": "dagre", "mermaid": "flowchart TB\n  classDef state fill:#fafafa,stroke:#52525b,color:#18181b\n  classDef ask fill:#fef9c3,stroke:#a16207,color:#713f12\n  classDef job fill:#ccfbf1,stroke:#0f766e,color:#134e4a,stroke-width:2px\n  classDef agent fill:#dbeafe,stroke:#1d4ed8,color:#1e3a8a,stroke-width:2px\n  classDef abschluss fill:#ffedd5,stroke:#9a3412,color:#7c2d12,stroke-width:3px\n  classDef waits fill:#fafafa,stroke:#52525b,color:#18181b,stroke-dasharray: 5 3\n  classDef foreign fill:#f3e8ff,stroke:#7e22ce,color:#581c87\n  classDef ticket fill:#042f2e,color:#f0fdfa,stroke:#042f2e,stroke-width:3px\n  classDef ended stroke-width: 3px,fill:#fafafa,stroke:#18181b,color:#18181b\n  startNode(( ))\n  prepare(\"prepare\u003cbr/>\u003csmall>checkout of the head, no install\u003c/small>\")\n  reviewer{{\"reviewer\u003cbr/>\u003csmall>Agent\u003c/small>\"}}\n  endOk(\"ok\u003cbr/>\u003csmall>Job-Ende\u003c/small>\")\n  endNoVerdict(\"no-verdict\u003cbr/>\u003csmall>Job-Ende\u003c/small>\")\n  startNode --> prepare\n  prepare -->|done| reviewer\n  reviewer -->|verdict| endOk\n  reviewer -->|no-verdict, 2 attempts| reviewer\n  reviewer -->|gave-up| endNoVerdict\n  class prepare state\n  class reviewer agent\n  class endOk,endNoVerdict ended\n  style startNode fill:#18181b,stroke:#18181b\n"}, {"id": "review-fix", "title": "review-fix", "short": "review-fix", "group": "job", "blurb": [], "nodes": [{"id": "prepare", "title": "prepare", "kind": "state", "detail": "clone at the PR head, install", "outside": "", "note": "", "summary": "clone at the PR head, install", "does": "box", "limit": "", "href": "", "rows": []}, {"id": "implementer", "title": "implementer", "kind": "agent", "detail": "", "outside": "", "note": "", "summary": "implementer on the findings, committed", "does": "agent", "limit": "", "href": "", "rows": []}, {"id": "gate", "title": "gate", "kind": "job", "detail": "", "outside": "", "note": "", "summary": "hard gate", "does": "runs gate", "limit": "", "href": "gate", "rows": []}, {"id": "endOk", "title": "ok", "kind": "ended", "detail": "", "outside": "", "note": "", "summary": "", "does": "", "limit": "", "href": "", "rows": []}, {"id": "endRed", "title": "red", "kind": "ended", "detail": "", "outside": "", "note": "", "summary": "", "does": "", "limit": "", "href": "", "rows": []}, {"id": "endInfra", "title": "infra", "kind": "ended", "detail": "", "outside": "", "note": "", "summary": "", "does": "", "limit": "", "href": "", "rows": []}, {"id": "endTimeout", "title": "timeout", "kind": "ended", "detail": "", "outside": "", "note": "", "summary": "", "does": "", "limit": "", "href": "", "rows": []}, {"id": "endRateLimit", "title": "rate-limit", "kind": "ended", "detail": "", "outside": "", "note": "", "summary": "", "does": "", "limit": "", "href": "", "rows": []}], "edges": [{"from": "prepare", "to": "implementer", "label": "done"}, {"from": "implementer", "to": "gate", "label": "done"}, {"from": "gate", "to": "endOk", "label": "green"}, {"from": "gate", "to": "endRed", "label": "red"}, {"from": "gate", "to": "endInfra", "label": "infra"}, {"from": "gate", "to": "endTimeout", "label": "timeout"}, {"from": "gate", "to": "endRateLimit", "label": "rate-limit"}], "start": "prepare", "layout": "elk", "mermaid": "flowchart TB\n  classDef state fill:#fafafa,stroke:#52525b,color:#18181b\n  classDef ask fill:#fef9c3,stroke:#a16207,color:#713f12\n  classDef job fill:#ccfbf1,stroke:#0f766e,color:#134e4a,stroke-width:2px\n  classDef agent fill:#dbeafe,stroke:#1d4ed8,color:#1e3a8a,stroke-width:2px\n  classDef abschluss fill:#ffedd5,stroke:#9a3412,color:#7c2d12,stroke-width:3px\n  classDef waits fill:#fafafa,stroke:#52525b,color:#18181b,stroke-dasharray: 5 3\n  classDef foreign fill:#f3e8ff,stroke:#7e22ce,color:#581c87\n  classDef ticket fill:#042f2e,color:#f0fdfa,stroke:#042f2e,stroke-width:3px\n  classDef ended stroke-width: 3px,fill:#fafafa,stroke:#18181b,color:#18181b\n  startNode(( ))\n  prepare(\"prepare\u003cbr/>\u003csmall>clone at the PR head, install\u003c/small>\")\n  implementer{{\"implementer\u003cbr/>\u003csmall>Agent\u003c/small>\"}}\n  gate[[\"gate\u003cbr/>\u003csmall>Job\u003c/small>\"]]\n  endOk(\"ok\u003cbr/>\u003csmall>Job-Ende\u003c/small>\")\n  endRed(\"red\u003cbr/>\u003csmall>Job-Ende\u003c/small>\")\n  endInfra(\"infra\u003cbr/>\u003csmall>Job-Ende\u003c/small>\")\n  endTimeout(\"timeout\u003cbr/>\u003csmall>Job-Ende\u003c/small>\")\n  endRateLimit(\"rate-limit\u003cbr/>\u003csmall>Job-Ende\u003c/small>\")\n  startNode --> prepare\n  prepare -->|done| implementer\n  implementer -->|done| gate\n  gate -->|green| endOk\n  gate -->|red| endRed\n  gate -->|infra| endInfra\n  gate -->|timeout| endTimeout\n  gate -->|rate-limit| endRateLimit\n  class prepare state\n  class gate job\n  class implementer agent\n  class endOk,endRed,endInfra,endTimeout,endRateLimit ended\n  style startNode fill:#18181b,stroke:#18181b\n"}, {"id": "resolve", "title": "resolve", "short": "resolve", "group": "job", "blurb": [], "nodes": [{"id": "prepare", "title": "prepare", "kind": "state", "detail": "clone at the PR head, install", "outside": "", "note": "", "summary": "clone at the PR head, install", "does": "box", "limit": "", "href": "", "rows": []}, {"id": "merge", "title": "merge", "kind": "state", "detail": "merge the base", "outside": "", "note": "", "summary": "merge the base", "does": "box", "limit": "", "href": "", "rows": []}, {"id": "resolver", "title": "resolver", "kind": "agent", "detail": "", "outside": "", "note": "", "summary": "resolver agent on the conflicts", "does": "agent", "limit": "", "href": "", "rows": []}, {"id": "check", "title": "check", "kind": "state", "detail": "merge concluded, no markers, no commits of the base lost", "outside": "", "note": "", "summary": "merge concluded, no markers, no commits of the base lost", "does": "box", "limit": "", "href": "", "rows": []}, {"id": "gate", "title": "gate", "kind": "job", "detail": "", "outside": "", "note": "", "summary": "hard gate", "does": "runs gate", "limit": "", "href": "gate", "rows": []}, {"id": "endUnresolved", "title": "unresolved", "kind": "ended", "detail": "", "outside": "", "note": "", "summary": "", "does": "", "limit": "", "href": "", "rows": []}, {"id": "endOk", "title": "ok", "kind": "ended", "detail": "", "outside": "", "note": "", "summary": "", "does": "", "limit": "", "href": "", "rows": []}, {"id": "endRed", "title": "red", "kind": "ended", "detail": "", "outside": "", "note": "", "summary": "", "does": "", "limit": "", "href": "", "rows": []}, {"id": "endInfra", "title": "infra", "kind": "ended", "detail": "", "outside": "", "note": "", "summary": "", "does": "", "limit": "", "href": "", "rows": []}, {"id": "endTimeout", "title": "timeout", "kind": "ended", "detail": "", "outside": "", "note": "", "summary": "", "does": "", "limit": "", "href": "", "rows": []}, {"id": "endRateLimit", "title": "rate-limit", "kind": "ended", "detail": "", "outside": "", "note": "", "summary": "", "does": "", "limit": "", "href": "", "rows": []}], "edges": [{"from": "prepare", "to": "merge", "label": "done"}, {"from": "merge", "to": "gate", "label": "clean"}, {"from": "merge", "to": "resolver", "label": "conflict"}, {"from": "resolver", "to": "check", "label": "done"}, {"from": "check", "to": "gate", "label": "ok"}, {"from": "check", "to": "endUnresolved", "label": "problem"}, {"from": "gate", "to": "endOk", "label": "green"}, {"from": "gate", "to": "endRed", "label": "red"}, {"from": "gate", "to": "endInfra", "label": "infra"}, {"from": "gate", "to": "endTimeout", "label": "timeout"}, {"from": "gate", "to": "endRateLimit", "label": "rate-limit"}], "start": "prepare", "layout": "elk", "mermaid": "flowchart TB\n  classDef state fill:#fafafa,stroke:#52525b,color:#18181b\n  classDef ask fill:#fef9c3,stroke:#a16207,color:#713f12\n  classDef job fill:#ccfbf1,stroke:#0f766e,color:#134e4a,stroke-width:2px\n  classDef agent fill:#dbeafe,stroke:#1d4ed8,color:#1e3a8a,stroke-width:2px\n  classDef abschluss fill:#ffedd5,stroke:#9a3412,color:#7c2d12,stroke-width:3px\n  classDef waits fill:#fafafa,stroke:#52525b,color:#18181b,stroke-dasharray: 5 3\n  classDef foreign fill:#f3e8ff,stroke:#7e22ce,color:#581c87\n  classDef ticket fill:#042f2e,color:#f0fdfa,stroke:#042f2e,stroke-width:3px\n  classDef ended stroke-width: 3px,fill:#fafafa,stroke:#18181b,color:#18181b\n  startNode(( ))\n  prepare(\"prepare\u003cbr/>\u003csmall>clone at the PR head, install\u003c/small>\")\n  merge(\"merge\u003cbr/>\u003csmall>merge the base\u003c/small>\")\n  resolver{{\"resolver\u003cbr/>\u003csmall>Agent\u003c/small>\"}}\n  check(\"check\u003cbr/>\u003csmall>merge concluded, no markers, no commits of the base lost\u003c/small>\")\n  gate[[\"gate\u003cbr/>\u003csmall>Job\u003c/small>\"]]\n  endUnresolved(\"unresolved\u003cbr/>\u003csmall>Job-Ende\u003c/small>\")\n  endOk(\"ok\u003cbr/>\u003csmall>Job-Ende\u003c/small>\")\n  endRed(\"red\u003cbr/>\u003csmall>Job-Ende\u003c/small>\")\n  endInfra(\"infra\u003cbr/>\u003csmall>Job-Ende\u003c/small>\")\n  endTimeout(\"timeout\u003cbr/>\u003csmall>Job-Ende\u003c/small>\")\n  endRateLimit(\"rate-limit\u003cbr/>\u003csmall>Job-Ende\u003c/small>\")\n  startNode --> prepare\n  prepare -->|done| merge\n  merge -->|clean| gate\n  merge -->|conflict| resolver\n  resolver -->|done| check\n  check -->|ok| gate\n  check -->|problem| endUnresolved\n  gate -->|green| endOk\n  gate -->|red| endRed\n  gate -->|infra| endInfra\n  gate -->|timeout| endTimeout\n  gate -->|rate-limit| endRateLimit\n  class prepare,merge,check state\n  class gate job\n  class resolver agent\n  class endUnresolved,endOk,endRed,endInfra,endTimeout,endRateLimit ended\n  style startNode fill:#18181b,stroke:#18181b\n"}, {"id": "sync", "title": "sync", "short": "sync", "group": "job", "blurb": ["A git merge, no agent; conflicts are left to the epic end."], "nodes": [{"id": "prepare", "title": "prepare", "kind": "state", "detail": "clone at the epic branch, no install", "outside": "", "note": "", "summary": "clone at the epic branch, no install", "does": "box", "limit": "", "href": "", "rows": []}, {"id": "merge", "title": "merge", "kind": "state", "detail": "merge the integration branch", "outside": "", "note": "", "summary": "merge the integration branch", "does": "box", "limit": "", "href": "", "rows": []}, {"id": "endOk", "title": "ok", "kind": "ended", "detail": "", "outside": "", "note": "", "summary": "", "does": "", "limit": "", "href": "", "rows": []}, {"id": "endConflict", "title": "conflict", "kind": "ended", "detail": "", "outside": "", "note": "", "summary": "", "does": "", "limit": "", "href": "", "rows": []}], "edges": [{"from": "prepare", "to": "merge", "label": "done"}, {"from": "merge", "to": "endOk", "label": "merged"}, {"from": "merge", "to": "endConflict", "label": "conflict"}], "start": "prepare", "layout": "elk", "mermaid": "flowchart TB\n  classDef state fill:#fafafa,stroke:#52525b,color:#18181b\n  classDef ask fill:#fef9c3,stroke:#a16207,color:#713f12\n  classDef job fill:#ccfbf1,stroke:#0f766e,color:#134e4a,stroke-width:2px\n  classDef agent fill:#dbeafe,stroke:#1d4ed8,color:#1e3a8a,stroke-width:2px\n  classDef abschluss fill:#ffedd5,stroke:#9a3412,color:#7c2d12,stroke-width:3px\n  classDef waits fill:#fafafa,stroke:#52525b,color:#18181b,stroke-dasharray: 5 3\n  classDef foreign fill:#f3e8ff,stroke:#7e22ce,color:#581c87\n  classDef ticket fill:#042f2e,color:#f0fdfa,stroke:#042f2e,stroke-width:3px\n  classDef ended stroke-width: 3px,fill:#fafafa,stroke:#18181b,color:#18181b\n  startNode(( ))\n  prepare(\"prepare\u003cbr/>\u003csmall>clone at the epic branch, no install\u003c/small>\")\n  merge(\"merge\u003cbr/>\u003csmall>merge the integration branch\u003c/small>\")\n  endOk(\"ok\u003cbr/>\u003csmall>Job-Ende\u003c/small>\")\n  endConflict(\"conflict\u003cbr/>\u003csmall>Job-Ende\u003c/small>\")\n  startNode --> prepare\n  prepare -->|done| merge\n  merge -->|merged| endOk\n  merge -->|conflict| endConflict\n  class prepare,merge state\n  class endOk,endConflict ended\n  style startNode fill:#18181b,stroke:#18181b\n"}, {"id": "branch-review", "title": "branch-review", "short": "branch-review", "group": "job", "blurb": [], "nodes": [{"id": "prepare", "title": "prepare", "kind": "state", "detail": "clone at the branch, install", "outside": "", "note": "", "summary": "clone at the branch, install", "does": "box", "limit": "", "href": "", "rows": []}, {"id": "merge", "title": "merge", "kind": "state", "detail": "merge the integration branch", "outside": "", "note": "", "summary": "merge the integration branch", "does": "box", "limit": "", "href": "", "rows": []}, {"id": "reviewer", "title": "reviewer", "kind": "agent", "detail": "", "outside": "", "note": "", "summary": "Claude Code: the refactoring pass over the branch's diff", "does": "agent", "limit": "", "href": "", "rows": []}, {"id": "commit", "title": "commit", "kind": "state", "detail": "commit", "outside": "", "note": "", "summary": "commit", "does": "box", "limit": "", "href": "", "rows": []}, {"id": "endConflict", "title": "conflict", "kind": "ended", "detail": "", "outside": "", "note": "", "summary": "", "does": "", "limit": "", "href": "", "rows": []}, {"id": "endRateLimit", "title": "rate-limit", "kind": "ended", "detail": "", "outside": "", "note": "", "summary": "", "does": "", "limit": "", "href": "", "rows": []}, {"id": "endInfra", "title": "infra", "kind": "ended", "detail": "", "outside": "", "note": "", "summary": "", "does": "", "limit": "", "href": "", "rows": []}, {"id": "endOk", "title": "ok", "kind": "ended", "detail": "", "outside": "", "note": "", "summary": "", "does": "", "limit": "", "href": "", "rows": []}], "edges": [{"from": "prepare", "to": "merge", "label": "done"}, {"from": "merge", "to": "reviewer", "label": "merged"}, {"from": "merge", "to": "endConflict", "label": "conflict"}, {"from": "reviewer", "to": "commit", "label": "done"}, {"from": "reviewer", "to": "endRateLimit", "label": "rate-limit"}, {"from": "reviewer", "to": "endInfra", "label": "infra"}, {"from": "commit", "to": "endOk", "label": "done"}], "start": "prepare", "layout": "elk", "mermaid": "flowchart TB\n  classDef state fill:#fafafa,stroke:#52525b,color:#18181b\n  classDef ask fill:#fef9c3,stroke:#a16207,color:#713f12\n  classDef job fill:#ccfbf1,stroke:#0f766e,color:#134e4a,stroke-width:2px\n  classDef agent fill:#dbeafe,stroke:#1d4ed8,color:#1e3a8a,stroke-width:2px\n  classDef abschluss fill:#ffedd5,stroke:#9a3412,color:#7c2d12,stroke-width:3px\n  classDef waits fill:#fafafa,stroke:#52525b,color:#18181b,stroke-dasharray: 5 3\n  classDef foreign fill:#f3e8ff,stroke:#7e22ce,color:#581c87\n  classDef ticket fill:#042f2e,color:#f0fdfa,stroke:#042f2e,stroke-width:3px\n  classDef ended stroke-width: 3px,fill:#fafafa,stroke:#18181b,color:#18181b\n  startNode(( ))\n  prepare(\"prepare\u003cbr/>\u003csmall>clone at the branch, install\u003c/small>\")\n  merge(\"merge\u003cbr/>\u003csmall>merge the integration branch\u003c/small>\")\n  reviewer{{\"reviewer\u003cbr/>\u003csmall>Agent\u003c/small>\"}}\n  commit(\"commit\u003cbr/>\u003csmall>commit\u003c/small>\")\n  endConflict(\"conflict\u003cbr/>\u003csmall>Job-Ende\u003c/small>\")\n  endRateLimit(\"rate-limit\u003cbr/>\u003csmall>Job-Ende\u003c/small>\")\n  endInfra(\"infra\u003cbr/>\u003csmall>Job-Ende\u003c/small>\")\n  endOk(\"ok\u003cbr/>\u003csmall>Job-Ende\u003c/small>\")\n  startNode --> prepare\n  prepare -->|done| merge\n  merge -->|merged| reviewer\n  merge -->|conflict| endConflict\n  reviewer -->|done| commit\n  reviewer -->|rate-limit| endRateLimit\n  reviewer -->|infra| endInfra\n  commit -->|done| endOk\n  class prepare,merge,commit state\n  class reviewer agent\n  class endConflict,endRateLimit,endInfra,endOk ended\n  style startNode fill:#18181b,stroke:#18181b\n"}, {"id": "pr-fix", "title": "pr-fix", "short": "pr-fix", "group": "job", "blurb": ["One round per job; the round counter and its limit are the lifecycle's."], "nodes": [{"id": "ciFindings", "title": "ci-findings", "kind": "state", "detail": "red checks' logs and reports as findings; same as the two rounds before?", "outside": "", "note": "", "summary": "red checks' logs and reports as findings; same as the two rounds before?", "does": "box", "limit": "max 5", "href": "", "rows": []}, {"id": "prepare", "title": "prepare", "kind": "state", "detail": "clone at the PR head, install", "outside": "", "note": "", "summary": "clone at the PR head, install", "does": "box", "limit": "", "href": "", "rows": []}, {"id": "preflight", "title": "preflight", "kind": "state", "detail": "services and tools up", "outside": "", "note": "", "summary": "services and tools up", "does": "box", "limit": "", "href": "", "rows": []}, {"id": "preexisting", "title": "preexisting", "kind": "state", "detail": "the same failures on the integration branch?", "outside": "", "note": "", "summary": "the same failures on the integration branch?", "does": "box", "limit": "", "href": "", "rows": []}, {"id": "fixer", "title": "fixer", "kind": "agent", "detail": "", "outside": "", "note": "", "summary": "implementer on the red checks", "does": "agent", "limit": "", "href": "", "rows": []}, {"id": "commit", "title": "commit", "kind": "state", "detail": "commit; nothing committed: why", "outside": "", "note": "", "summary": "commit; nothing committed: why", "does": "box", "limit": "", "href": "", "rows": []}, {"id": "recheck", "title": "recheck", "kind": "job", "detail": "", "outside": "", "note": "", "summary": "local re-check (pushed whatever it says)", "does": "runs pr-fix-recheck", "limit": "", "href": "pr-fix-recheck", "rows": []}, {"id": "endNoProgress", "title": "no-progress", "kind": "ended", "detail": "", "outside": "", "note": "", "summary": "", "does": "", "limit": "", "href": "", "rows": []}, {"id": "endInfra", "title": "infra", "kind": "ended", "detail": "", "outside": "", "note": "", "summary": "", "does": "", "limit": "", "href": "", "rows": []}, {"id": "endPreexisting", "title": "preexisting", "kind": "ended", "detail": "", "outside": "", "note": "", "summary": "", "does": "", "limit": "", "href": "", "rows": []}, {"id": "endTimeout", "title": "timeout", "kind": "ended", "detail": "", "outside": "", "note": "", "summary": "", "does": "", "limit": "", "href": "", "rows": []}, {"id": "endRateLimit", "title": "rate-limit", "kind": "ended", "detail": "", "outside": "", "note": "", "summary": "", "does": "", "limit": "", "href": "", "rows": []}, {"id": "endEmpty", "title": "empty", "kind": "ended", "detail": "", "outside": "", "note": "", "summary": "", "does": "", "limit": "", "href": "", "rows": []}, {"id": "endOk", "title": "ok", "kind": "ended", "detail": "", "outside": "", "note": "", "summary": "", "does": "", "limit": "", "href": "", "rows": []}], "edges": [{"from": "ciFindings", "to": "prepare", "label": "new"}, {"from": "ciFindings", "to": "endNoProgress", "label": "stuck"}, {"from": "prepare", "to": "preflight", "label": "done"}, {"from": "preflight", "to": "preexisting", "label": "ok"}, {"from": "preflight", "to": "endInfra", "label": "broken"}, {"from": "preexisting", "to": "fixer", "label": "none"}, {"from": "preexisting", "to": "endPreexisting", "label": "found"}, {"from": "preexisting", "to": "endTimeout", "label": "timeout"}, {"from": "fixer", "to": "commit", "label": "done"}, {"from": "commit", "to": "recheck", "label": "commits"}, {"from": "commit", "to": "endRateLimit", "label": "rate-limit"}, {"from": "commit", "to": "endEmpty", "label": "empty"}, {"from": "recheck", "to": "endOk", "label": "green"}, {"from": "recheck", "to": "endOk", "label": "red"}, {"from": "recheck", "to": "endOk", "label": "timeout"}, {"from": "recheck", "to": "endOk", "label": "rate-limit"}], "start": "ciFindings", "layout": "elk", "mermaid": "flowchart TB\n  classDef state fill:#fafafa,stroke:#52525b,color:#18181b\n  classDef ask fill:#fef9c3,stroke:#a16207,color:#713f12\n  classDef job fill:#ccfbf1,stroke:#0f766e,color:#134e4a,stroke-width:2px\n  classDef agent fill:#dbeafe,stroke:#1d4ed8,color:#1e3a8a,stroke-width:2px\n  classDef abschluss fill:#ffedd5,stroke:#9a3412,color:#7c2d12,stroke-width:3px\n  classDef waits fill:#fafafa,stroke:#52525b,color:#18181b,stroke-dasharray: 5 3\n  classDef foreign fill:#f3e8ff,stroke:#7e22ce,color:#581c87\n  classDef ticket fill:#042f2e,color:#f0fdfa,stroke:#042f2e,stroke-width:3px\n  classDef ended stroke-width: 3px,fill:#fafafa,stroke:#18181b,color:#18181b\n  startNode(( ))\n  ciFindings(\"ci-findings\u003cbr/>\u003csmall>red checks' logs and reports as findings; same as the two rounds before?\u003c/small>\")\n  prepare(\"prepare\u003cbr/>\u003csmall>clone at the PR head, install\u003c/small>\")\n  preflight(\"preflight\u003cbr/>\u003csmall>services and tools up\u003c/small>\")\n  preexisting(\"preexisting\u003cbr/>\u003csmall>the same failures on the integration branch?\u003c/small>\")\n  fixer{{\"fixer\u003cbr/>\u003csmall>Agent\u003c/small>\"}}\n  commit(\"commit\u003cbr/>\u003csmall>commit; nothing committed: why\u003c/small>\")\n  recheck[[\"recheck\u003cbr/>\u003csmall>Job\u003c/small>\"]]\n  endNoProgress(\"no-progress\u003cbr/>\u003csmall>Job-Ende\u003c/small>\")\n  endInfra(\"infra\u003cbr/>\u003csmall>Job-Ende\u003c/small>\")\n  endPreexisting(\"preexisting\u003cbr/>\u003csmall>Job-Ende\u003c/small>\")\n  endTimeout(\"timeout\u003cbr/>\u003csmall>Job-Ende\u003c/small>\")\n  endRateLimit(\"rate-limit\u003cbr/>\u003csmall>Job-Ende\u003c/small>\")\n  endEmpty(\"empty\u003cbr/>\u003csmall>Job-Ende\u003c/small>\")\n  endOk(\"ok\u003cbr/>\u003csmall>Job-Ende\u003c/small>\")\n  startNode --> ciFindings\n  ciFindings -->|new| prepare\n  ciFindings -->|stuck| endNoProgress\n  prepare -->|done| preflight\n  preflight -->|ok| preexisting\n  preflight -->|broken| endInfra\n  preexisting -->|none| fixer\n  preexisting -->|found| endPreexisting\n  preexisting -->|timeout| endTimeout\n  fixer -->|done| commit\n  commit -->|commits| recheck\n  commit -->|rate-limit| endRateLimit\n  commit -->|empty| endEmpty\n  recheck -->|green| endOk\n  recheck -->|red| endOk\n  recheck -->|timeout| endOk\n  recheck -->|rate-limit| endOk\n  class ciFindings,prepare,preflight,preexisting,commit state\n  class recheck job\n  class fixer agent\n  class endNoProgress,endInfra,endPreexisting,endTimeout,endRateLimit,endEmpty,endOk ended\n  style startNode fill:#18181b,stroke:#18181b\n"}, {"id": "live-verify", "title": "live-verify", "short": "live-verify", "group": "job", "blurb": ["The supervisor posts the verdict table, uploads the screenshots and sets live-verification."], "nodes": [{"id": "prepare", "title": "prepare", "kind": "state", "detail": "checkout of the head, install", "outside": "", "note": "", "summary": "checkout of the head, install", "does": "box", "limit": "", "href": "", "rows": []}, {"id": "verifier", "title": "verifier", "kind": "agent", "detail": "", "outside": "", "note": "", "summary": "Claude Code with Playwright and the project's verify skill", "does": "agent", "limit": "", "href": "", "rows": []}, {"id": "endOk", "title": "ok", "kind": "ended", "detail": "", "outside": "", "note": "", "summary": "", "does": "", "limit": "", "href": "", "rows": []}], "edges": [{"from": "prepare", "to": "verifier", "label": "done"}, {"from": "verifier", "to": "endOk", "label": "done"}], "start": "prepare", "layout": "elk", "mermaid": "flowchart TB\n  classDef state fill:#fafafa,stroke:#52525b,color:#18181b\n  classDef ask fill:#fef9c3,stroke:#a16207,color:#713f12\n  classDef job fill:#ccfbf1,stroke:#0f766e,color:#134e4a,stroke-width:2px\n  classDef agent fill:#dbeafe,stroke:#1d4ed8,color:#1e3a8a,stroke-width:2px\n  classDef abschluss fill:#ffedd5,stroke:#9a3412,color:#7c2d12,stroke-width:3px\n  classDef waits fill:#fafafa,stroke:#52525b,color:#18181b,stroke-dasharray: 5 3\n  classDef foreign fill:#f3e8ff,stroke:#7e22ce,color:#581c87\n  classDef ticket fill:#042f2e,color:#f0fdfa,stroke:#042f2e,stroke-width:3px\n  classDef ended stroke-width: 3px,fill:#fafafa,stroke:#18181b,color:#18181b\n  startNode(( ))\n  prepare(\"prepare\u003cbr/>\u003csmall>checkout of the head, install\u003c/small>\")\n  verifier{{\"verifier\u003cbr/>\u003csmall>Agent\u003c/small>\"}}\n  endOk(\"ok\u003cbr/>\u003csmall>Job-Ende\u003c/small>\")\n  startNode --> prepare\n  prepare -->|done| verifier\n  verifier -->|done| endOk\n  class prepare state\n  class verifier agent\n  class endOk ended\n  style startNode fill:#18181b,stroke:#18181b\n"}, {"id": "pr-describe", "title": "pr-describe", "short": "pr-describe", "group": "job", "blurb": [], "nodes": [{"id": "prepare", "title": "prepare", "kind": "state", "detail": "checkout of the head, no install", "outside": "", "note": "", "summary": "checkout of the head, no install", "does": "box", "limit": "", "href": "", "rows": []}, {"id": "describer", "title": "describer", "kind": "agent", "detail": "", "outside": "", "note": "", "summary": "Claude Code with the project's pr skill writes the PR text", "does": "agent", "limit": "", "href": "", "rows": []}, {"id": "endOk", "title": "ok", "kind": "ended", "detail": "", "outside": "", "note": "", "summary": "", "does": "", "limit": "", "href": "", "rows": []}, {"id": "endRateLimit", "title": "rate-limit", "kind": "ended", "detail": "", "outside": "", "note": "", "summary": "", "does": "", "limit": "", "href": "", "rows": []}, {"id": "endEmpty", "title": "empty", "kind": "ended", "detail": "", "outside": "", "note": "", "summary": "", "does": "", "limit": "", "href": "", "rows": []}], "edges": [{"from": "prepare", "to": "describer", "label": "done"}, {"from": "describer", "to": "endOk", "label": "written"}, {"from": "describer", "to": "endRateLimit", "label": "rate-limit"}, {"from": "describer", "to": "endEmpty", "label": "empty"}], "start": "prepare", "layout": "elk", "mermaid": "flowchart TB\n  classDef state fill:#fafafa,stroke:#52525b,color:#18181b\n  classDef ask fill:#fef9c3,stroke:#a16207,color:#713f12\n  classDef job fill:#ccfbf1,stroke:#0f766e,color:#134e4a,stroke-width:2px\n  classDef agent fill:#dbeafe,stroke:#1d4ed8,color:#1e3a8a,stroke-width:2px\n  classDef abschluss fill:#ffedd5,stroke:#9a3412,color:#7c2d12,stroke-width:3px\n  classDef waits fill:#fafafa,stroke:#52525b,color:#18181b,stroke-dasharray: 5 3\n  classDef foreign fill:#f3e8ff,stroke:#7e22ce,color:#581c87\n  classDef ticket fill:#042f2e,color:#f0fdfa,stroke:#042f2e,stroke-width:3px\n  classDef ended stroke-width: 3px,fill:#fafafa,stroke:#18181b,color:#18181b\n  startNode(( ))\n  prepare(\"prepare\u003cbr/>\u003csmall>checkout of the head, no install\u003c/small>\")\n  describer{{\"describer\u003cbr/>\u003csmall>Agent\u003c/small>\"}}\n  endOk(\"ok\u003cbr/>\u003csmall>Job-Ende\u003c/small>\")\n  endRateLimit(\"rate-limit\u003cbr/>\u003csmall>Job-Ende\u003c/small>\")\n  endEmpty(\"empty\u003cbr/>\u003csmall>Job-Ende\u003c/small>\")\n  startNode --> prepare\n  prepare -->|done| describer\n  describer -->|written| endOk\n  describer -->|rate-limit| endRateLimit\n  describer -->|empty| endEmpty\n  class prepare state\n  class describer agent\n  class endOk,endRateLimit,endEmpty ended\n  style startNode fill:#18181b,stroke:#18181b\n"}, {"id": "gate", "title": "gate", "short": "gate", "group": "job", "blurb": ["The loop every code-changing job runs before its commits leave the container."], "nodes": [{"id": "preflight", "title": "preflight", "kind": "state", "detail": "services and tools up", "outside": "", "note": "", "summary": "services and tools up", "does": "box", "limit": "", "href": "", "rows": []}, {"id": "autofix", "title": "autofix", "kind": "state", "detail": "prettier and eslint --fix, committed", "outside": "", "note": "", "summary": "prettier and eslint --fix, committed", "does": "box", "limit": "", "href": "", "rows": []}, {"id": "verify", "title": "verify", "kind": "state", "detail": "static checks, related tests, coverage; failed files once more (flaky)", "outside": "", "note": "", "summary": "static checks, related tests, coverage; failed files once more (flaky)", "does": "box", "limit": "", "href": "", "rows": []}, {"id": "round", "title": "round", "kind": "state", "detail": "rounds left, progress made?", "outside": "", "note": "", "summary": "rounds left, progress made?", "does": "host", "limit": "", "href": "", "rows": []}, {"id": "fix", "title": "fix", "kind": "agent", "detail": "", "outside": "", "note": "", "summary": "fixer with every finding, committed", "does": "agent", "limit": "max 4", "href": "", "rows": []}, {"id": "recheck", "title": "recheck", "kind": "state", "detail": "autofix, then what was red and what the fixer touched", "outside": "", "note": "", "summary": "autofix, then what was red and what the fixer touched", "does": "box", "limit": "", "href": "", "rows": []}, {"id": "verdict", "title": "verdict", "kind": "state", "detail": "only flaky left: green", "outside": "", "note": "", "summary": "only flaky left: green", "does": "box", "limit": "", "href": "", "rows": []}, {"id": "postflight", "title": "postflight", "kind": "state", "detail": "red because the stack died?", "outside": "", "note": "", "summary": "red because the stack died?", "does": "box", "limit": "", "href": "", "rows": []}, {"id": "clean", "title": "clean", "kind": "state", "detail": "nothing red", "outside": "", "note": "", "summary": "nothing red", "does": "host", "limit": "", "href": "", "rows": []}, {"id": "timedOut", "title": "timed-out", "kind": "state", "detail": "gate_timeout_sec spent", "outside": "", "note": "", "summary": "gate_timeout_sec spent", "does": "box", "limit": "", "href": "", "rows": []}, {"id": "endInfra", "title": "infra", "kind": "ended", "detail": "", "outside": "", "note": "", "summary": "", "does": "", "limit": "", "href": "", "rows": []}, {"id": "endRateLimit", "title": "rate-limit", "kind": "ended", "detail": "", "outside": "", "note": "", "summary": "", "does": "", "limit": "", "href": "", "rows": []}, {"id": "endGreen", "title": "green", "kind": "ended", "detail": "", "outside": "", "note": "", "summary": "", "does": "", "limit": "", "href": "", "rows": []}, {"id": "endRed", "title": "red", "kind": "ended", "detail": "", "outside": "", "note": "", "summary": "", "does": "", "limit": "", "href": "", "rows": []}, {"id": "endTimeout", "title": "timeout", "kind": "ended", "detail": "", "outside": "", "note": "", "summary": "", "does": "", "limit": "", "href": "", "rows": []}], "edges": [{"from": "preflight", "to": "autofix", "label": "ok"}, {"from": "preflight", "to": "endInfra", "label": "broken"}, {"from": "autofix", "to": "verify", "label": "done"}, {"from": "autofix", "to": "timedOut", "label": "timeout"}, {"from": "verify", "to": "clean", "label": "green"}, {"from": "verify", "to": "round", "label": "red"}, {"from": "verify", "to": "timedOut", "label": "timeout"}, {"from": "round", "to": "fix", "label": "fix, max 4"}, {"from": "round", "to": "verdict", "label": "stop"}, {"from": "fix", "to": "recheck", "label": "changed"}, {"from": "fix", "to": "round", "label": "unchanged"}, {"from": "fix", "to": "endRateLimit", "label": "rate-limit"}, {"from": "recheck", "to": "clean", "label": "green"}, {"from": "recheck", "to": "round", "label": "red"}, {"from": "recheck", "to": "timedOut", "label": "timeout"}, {"from": "verdict", "to": "endGreen", "label": "green"}, {"from": "verdict", "to": "postflight", "label": "red"}, {"from": "postflight", "to": "endRed", "label": "ok"}, {"from": "postflight", "to": "endInfra", "label": "broken"}, {"from": "clean", "to": "endGreen", "label": "done"}, {"from": "timedOut", "to": "endTimeout", "label": "done"}], "start": "preflight", "layout": "elk", "mermaid": "flowchart TB\n  classDef state fill:#fafafa,stroke:#52525b,color:#18181b\n  classDef ask fill:#fef9c3,stroke:#a16207,color:#713f12\n  classDef job fill:#ccfbf1,stroke:#0f766e,color:#134e4a,stroke-width:2px\n  classDef agent fill:#dbeafe,stroke:#1d4ed8,color:#1e3a8a,stroke-width:2px\n  classDef abschluss fill:#ffedd5,stroke:#9a3412,color:#7c2d12,stroke-width:3px\n  classDef waits fill:#fafafa,stroke:#52525b,color:#18181b,stroke-dasharray: 5 3\n  classDef foreign fill:#f3e8ff,stroke:#7e22ce,color:#581c87\n  classDef ticket fill:#042f2e,color:#f0fdfa,stroke:#042f2e,stroke-width:3px\n  classDef ended stroke-width: 3px,fill:#fafafa,stroke:#18181b,color:#18181b\n  startNode(( ))\n  preflight(\"preflight\u003cbr/>\u003csmall>services and tools up\u003c/small>\")\n  autofix(\"autofix\u003cbr/>\u003csmall>prettier and eslint --fix, committed\u003c/small>\")\n  verify(\"verify\u003cbr/>\u003csmall>static checks, related tests, coverage; failed files once more (flaky)\u003c/small>\")\n  round(\"round\u003cbr/>\u003csmall>rounds left, progress made?\u003c/small>\")\n  fix{{\"fix\u003cbr/>\u003csmall>Agent\u003c/small>\"}}\n  recheck(\"recheck\u003cbr/>\u003csmall>autofix, then what was red and what the fixer touched\u003c/small>\")\n  verdict(\"verdict\u003cbr/>\u003csmall>only flaky left: green\u003c/small>\")\n  postflight(\"postflight\u003cbr/>\u003csmall>red because the stack died?\u003c/small>\")\n  clean(\"clean\u003cbr/>\u003csmall>nothing red\u003c/small>\")\n  timedOut(\"timed-out\u003cbr/>\u003csmall>gate_timeout_sec spent\u003c/small>\")\n  endInfra(\"infra\u003cbr/>\u003csmall>Job-Ende\u003c/small>\")\n  endRateLimit(\"rate-limit\u003cbr/>\u003csmall>Job-Ende\u003c/small>\")\n  endGreen(\"green\u003cbr/>\u003csmall>Job-Ende\u003c/small>\")\n  endRed(\"red\u003cbr/>\u003csmall>Job-Ende\u003c/small>\")\n  endTimeout(\"timeout\u003cbr/>\u003csmall>Job-Ende\u003c/small>\")\n  startNode --> preflight\n  preflight -->|ok| autofix\n  preflight -->|broken| endInfra\n  autofix -->|done| verify\n  autofix -->|timeout| timedOut\n  verify -->|green| clean\n  verify -->|red| round\n  verify -->|timeout| timedOut\n  round -->|fix, max 4| fix\n  round -->|stop| verdict\n  fix -->|changed| recheck\n  fix -->|unchanged| round\n  fix -->|rate-limit| endRateLimit\n  recheck -->|green| clean\n  recheck -->|red| round\n  recheck -->|timeout| timedOut\n  verdict -->|green| endGreen\n  verdict -->|red| postflight\n  postflight -->|ok| endRed\n  postflight -->|broken| endInfra\n  clean -->|done| endGreen\n  timedOut -->|done| endTimeout\n  class preflight,autofix,verify,round,recheck,verdict,postflight,clean,timedOut state\n  class fix agent\n  class endInfra,endRateLimit,endGreen,endRed,endTimeout ended\n  style startNode fill:#18181b,stroke:#18181b\n"}, {"id": "pr-fix-recheck", "title": "pr-fix-recheck", "short": "pr-fix-recheck", "group": "job", "blurb": ["CI judges the pushed state; this only catches what can be seen before the push."], "nodes": [{"id": "autofix", "title": "autofix", "kind": "state", "detail": "autofix what the CI fix changed", "outside": "", "note": "", "summary": "autofix what the CI fix changed", "does": "box", "limit": "", "href": "", "rows": []}, {"id": "recheckCi", "title": "recheck-ci", "kind": "state", "detail": "re-check what CI found red, where it can run locally", "outside": "", "note": "", "summary": "re-check what CI found red, where it can run locally", "does": "box", "limit": "", "href": "", "rows": []}, {"id": "round", "title": "round", "kind": "state", "detail": "rounds left, progress made?", "outside": "", "note": "", "summary": "rounds left, progress made?", "does": "host", "limit": "", "href": "", "rows": []}, {"id": "fix", "title": "fix", "kind": "agent", "detail": "", "outside": "", "note": "", "summary": "fixer with every finding, committed", "does": "agent", "limit": "max 2", "href": "", "rows": []}, {"id": "recheck", "title": "recheck", "kind": "state", "detail": "autofix, then what was red and what the fixer touched", "outside": "", "note": "", "summary": "autofix, then what was red and what the fixer touched", "does": "box", "limit": "", "href": "", "rows": []}, {"id": "verdict", "title": "verdict", "kind": "state", "detail": "only flaky left: green", "outside": "", "note": "", "summary": "only flaky left: green", "does": "box", "limit": "", "href": "", "rows": []}, {"id": "clean", "title": "clean", "kind": "state", "detail": "nothing red", "outside": "", "note": "", "summary": "nothing red", "does": "host", "limit": "", "href": "", "rows": []}, {"id": "timedOut", "title": "timed-out", "kind": "state", "detail": "gate_timeout_sec spent", "outside": "", "note": "", "summary": "gate_timeout_sec spent", "does": "box", "limit": "", "href": "", "rows": []}, {"id": "endRateLimit", "title": "rate-limit", "kind": "ended", "detail": "", "outside": "", "note": "", "summary": "", "does": "", "limit": "", "href": "", "rows": []}, {"id": "endGreen", "title": "green", "kind": "ended", "detail": "", "outside": "", "note": "", "summary": "", "does": "", "limit": "", "href": "", "rows": []}, {"id": "endRed", "title": "red", "kind": "ended", "detail": "", "outside": "", "note": "", "summary": "", "does": "", "limit": "", "href": "", "rows": []}, {"id": "endTimeout", "title": "timeout", "kind": "ended", "detail": "", "outside": "", "note": "", "summary": "", "does": "", "limit": "", "href": "", "rows": []}], "edges": [{"from": "autofix", "to": "recheckCi", "label": "done"}, {"from": "autofix", "to": "timedOut", "label": "timeout"}, {"from": "recheckCi", "to": "clean", "label": "green"}, {"from": "recheckCi", "to": "round", "label": "red"}, {"from": "recheckCi", "to": "timedOut", "label": "timeout"}, {"from": "round", "to": "fix", "label": "fix, max 2"}, {"from": "round", "to": "verdict", "label": "stop"}, {"from": "fix", "to": "recheck", "label": "changed"}, {"from": "fix", "to": "round", "label": "unchanged"}, {"from": "fix", "to": "endRateLimit", "label": "rate-limit"}, {"from": "recheck", "to": "clean", "label": "green"}, {"from": "recheck", "to": "round", "label": "red"}, {"from": "recheck", "to": "timedOut", "label": "timeout"}, {"from": "verdict", "to": "endGreen", "label": "green"}, {"from": "verdict", "to": "endRed", "label": "red"}, {"from": "clean", "to": "endGreen", "label": "done"}, {"from": "timedOut", "to": "endTimeout", "label": "done"}], "start": "autofix", "layout": "elk", "mermaid": "flowchart TB\n  classDef state fill:#fafafa,stroke:#52525b,color:#18181b\n  classDef ask fill:#fef9c3,stroke:#a16207,color:#713f12\n  classDef job fill:#ccfbf1,stroke:#0f766e,color:#134e4a,stroke-width:2px\n  classDef agent fill:#dbeafe,stroke:#1d4ed8,color:#1e3a8a,stroke-width:2px\n  classDef abschluss fill:#ffedd5,stroke:#9a3412,color:#7c2d12,stroke-width:3px\n  classDef waits fill:#fafafa,stroke:#52525b,color:#18181b,stroke-dasharray: 5 3\n  classDef foreign fill:#f3e8ff,stroke:#7e22ce,color:#581c87\n  classDef ticket fill:#042f2e,color:#f0fdfa,stroke:#042f2e,stroke-width:3px\n  classDef ended stroke-width: 3px,fill:#fafafa,stroke:#18181b,color:#18181b\n  startNode(( ))\n  autofix(\"autofix\u003cbr/>\u003csmall>autofix what the CI fix changed\u003c/small>\")\n  recheckCi(\"recheck-ci\u003cbr/>\u003csmall>re-check what CI found red, where it can run locally\u003c/small>\")\n  round(\"round\u003cbr/>\u003csmall>rounds left, progress made?\u003c/small>\")\n  fix{{\"fix\u003cbr/>\u003csmall>Agent\u003c/small>\"}}\n  recheck(\"recheck\u003cbr/>\u003csmall>autofix, then what was red and what the fixer touched\u003c/small>\")\n  verdict(\"verdict\u003cbr/>\u003csmall>only flaky left: green\u003c/small>\")\n  clean(\"clean\u003cbr/>\u003csmall>nothing red\u003c/small>\")\n  timedOut(\"timed-out\u003cbr/>\u003csmall>gate_timeout_sec spent\u003c/small>\")\n  endRateLimit(\"rate-limit\u003cbr/>\u003csmall>Job-Ende\u003c/small>\")\n  endGreen(\"green\u003cbr/>\u003csmall>Job-Ende\u003c/small>\")\n  endRed(\"red\u003cbr/>\u003csmall>Job-Ende\u003c/small>\")\n  endTimeout(\"timeout\u003cbr/>\u003csmall>Job-Ende\u003c/small>\")\n  startNode --> autofix\n  autofix -->|done| recheckCi\n  autofix -->|timeout| timedOut\n  recheckCi -->|green| clean\n  recheckCi -->|red| round\n  recheckCi -->|timeout| timedOut\n  round -->|fix, max 2| fix\n  round -->|stop| verdict\n  fix -->|changed| recheck\n  fix -->|unchanged| round\n  fix -->|rate-limit| endRateLimit\n  recheck -->|green| clean\n  recheck -->|red| round\n  recheck -->|timeout| timedOut\n  verdict -->|green| endGreen\n  verdict -->|red| endRed\n  clean -->|done| endGreen\n  timedOut -->|done| endTimeout\n  class autofix,recheckCi,round,recheck,verdict,clean,timedOut state\n  class fix agent\n  class endRateLimit,endGreen,endRed,endTimeout ended\n  style startNode fill:#18181b,stroke:#18181b\n"}]}</script>
+  <script src="mermaid.min.js"></script>
+  <script>
+/* global mermaid */
+const DATA = JSON.parse(document.getElementById("flows-data").textContent);
+const diagrams = Object.fromEntries(DATA.diagrams.map((diagram) => [diagram.id, diagram]));
+
+const KIND = {
+  state: "Zustand",
+  ask: "Question",
+  job: "Job",
+  agent: "Agent",
+  abschluss: "Abschluss",
+  waits: "wartet",
+  foreign: "andere Lifecycle",
+  ticket: "Ticket",
+  ended: "Job-Ende",
+};
+
+const KIND_ORDER = ["state", "ask", "job", "agent", "abschluss", "waits", "foreign", "ended", "ticket"];
+
+const MIN_ZOOM = 0.15;
+const MAX_ZOOM = 4;
+const ZOOM_STEP = 1.12;
+
+const state = {
+  trail: [],
+  renderToken: 0,
+  camera: {},
+};
+
+const MERMAID_BASE = {
+  startOnLoad: false,
+  securityLevel: "loose",
+  theme: "base",
+  flowchart: { curve: "linear", htmlLabels: true },
+  themeVariables: { lineColor: "#3f3f46" },
+};
+
+function mermaidFor(layout) {
+  mermaid.initialize({
+    ...MERMAID_BASE,
+    layout,
+    flowchart: { ...MERMAID_BASE.flowchart, defaultRenderer: layout },
+  });
+}
+
+mermaidFor("elk");
+
+function el(tag, attrs = {}, children = []) {
+  const node = document.createElement(tag);
+  for (const [key, value] of Object.entries(attrs)) {
+    if (value == null || value === false) continue;
+    if (key === "class") node.className = value;
+    else if (key === "on" && typeof value === "function") node.addEventListener("click", value);
+    else node.setAttribute(key, value === true ? "" : value);
+  }
+  const list = Array.isArray(children) ? children : [children];
+  for (const child of list) {
+    if (child == null || child === false) continue;
+    node.append(child.nodeType ? child : document.createTextNode(String(child)));
+  }
+  return node;
+}
+
+function byId(diagram, id) {
+  return diagram.nodes.find((node) => node.id === id) || null;
+}
+
+function outgoing(diagram, id) {
+  return diagram.edges.filter((edge) => edge.from === id);
+}
+
+function currentFrame() {
+  return state.trail[state.trail.length - 1];
+}
+
+function currentDiagram() {
+  return diagrams[currentFrame().diagramId];
+}
+
+function chipName(diagram, node) {
+  if (node.kind === "foreign" && node.href && diagrams[node.href]) return diagrams[node.href].short;
+  return node.title;
+}
+
+function explanation(node) {
+  const detail = (node.detail || "").trim();
+  const summary = (node.summary || "").trim();
+  if (!detail) return summary;
+  if (!summary) return detail;
+  if (detail.includes(summary)) return detail;
+  if (summary.includes(detail)) return summary;
+  return summary.length > detail.length ? summary : detail;
+}
+
+function crossLinks(thenText) {
+  if (!thenText) return [];
+  const found = [];
+  const pattern = /`(standalone-pr|sub-pr|ticket|epic):([a-z0-9-]+)`/g;
+  let match = pattern.exec(thenText);
+  while (match) {
+    const diagram = DATA.diagrams.find((item) => item.id === match[1] || item.id.startsWith(`${match[1]}-`));
+    const node = diagram && diagram.nodes.find((item) => item.title === match[2] && item.kind !== "ask" && item.kind !== "ended");
+    if (diagram && node) found.push({ diagramId: diagram.id, nodeId: node.id, label: `${diagram.short} / ${node.title}` });
+    match = pattern.exec(thenText);
+  }
+  return found;
+}
+
+function limitRows(node) {
+  return (node.rows || []).filter((row) => row.guard || row.limit || crossLinks(row.then).length);
+}
+
+function openTarget(diagram, node) {
+  if (node.href && node.href !== diagram.id && diagrams[node.href]) return diagrams[node.href];
+  if (node.kind === "job") {
+    return DATA.diagrams.find((item) => item.group === "job" && item.id === node.title && item.id !== diagram.id) || null;
+  }
+  return null;
+}
+
+function hashFor(trail) {
+  const frame = trail[trail.length - 1];
+  return frame.via ? `#${frame.diagramId}/${frame.via}` : `#${frame.diagramId}`;
+}
+
+function syncHash(push) {
+  const url = hashFor(state.trail);
+  const snapshot = JSON.parse(JSON.stringify(state.trail));
+  if (push) history.pushState({ trail: snapshot }, "", url);
+  else history.replaceState({ trail: snapshot }, "", url);
+}
+
+function go(trail, options = {}) {
+  state.trail = trail;
+  syncHash(options.push !== false);
+  render(options);
+}
+
+function onSelect(id) {
+  currentFrame().via = id;
+  syncHash(false);
+  const diagram = currentDiagram();
+  const host = document.querySelector(".diagram");
+  const layout = document.querySelector(".layout");
+  const path = document.querySelector(".path");
+  if (host) markSelected(host, id);
+  if (layout) {
+    const old = layout.querySelector(".inspector");
+    old?.replaceWith(renderInspector(diagram));
+  }
+  if (path) path.replaceWith(renderPath());
+}
+
+function onOpen(diagram, node) {
+  const target = openTarget(diagram, node);
+  if (!target) return;
+  const trail = state.trail.map((frame) => ({ ...frame }));
+  trail[trail.length - 1] = { ...trail[trail.length - 1], via: node.id };
+  trail.push({ diagramId: target.id, via: null });
+  go(trail, { push: true, scrollTop: true });
+}
+
+function onJump(diagramId) {
+  go([{ diagramId, via: null }], { push: true, scrollTop: true });
+}
+
+function onCrumb(index, via) {
+  const trail = state.trail.slice(0, index + 1).map((frame) => ({ ...frame }));
+  trail[index] = { ...trail[index], via };
+  go(trail, { push: true, scrollTop: !via });
+}
+
+function jumpTo(link) {
+  const trail = state.trail.map((frame) => ({ ...frame }));
+  trail.push({ diagramId: link.diagramId, via: link.nodeId });
+  go(trail, { push: true });
+}
+
+function crumbs(trail) {
+  const items = [];
+  trail.forEach((frame, index) => {
+    const diagram = diagrams[frame.diagramId];
+    const next = trail[index + 1];
+    const lastLabel = items.length ? items[items.length - 1].label : "";
+    if (lastLabel !== diagram.short) items.push({ label: diagram.short, index, via: null });
+    if (!frame.via) return;
+    const node = byId(diagram, frame.via);
+    if (!node) return;
+    const label = chipName(diagram, node);
+    const nextSame = next && diagrams[next.diagramId].short === label;
+    if (nextSame) return;
+    if (items[items.length - 1].label === label) return;
+    items.push({ label, index, via: frame.via });
+  });
+  return items;
+}
+
+function usedKinds() {
+  const used = new Set(DATA.diagrams.flatMap((diagram) => diagram.nodes.map((node) => node.kind)));
+  return KIND_ORDER.filter((kind) => used.has(kind));
+}
+
+function nodeIdFromSvgGroup(groupId, nodeIds) {
+  const match = /^(?:flowchart|state)-(.+)-\d+$/.exec(groupId);
+  if (match && nodeIds.includes(match[1])) return match[1];
+  let best = "";
+  for (const id of nodeIds) {
+    if (groupId.includes(`-${id}-`) && id.length >= best.length) best = id;
+  }
+  return best || null;
+}
+
+const SVG_NS = "http://www.w3.org/2000/svg";
+
+function raiseNodes(svg) {
+  const nodes = svg.querySelector("g.nodes");
+  if (nodes) nodes.parentNode.appendChild(nodes);
+}
+
+function addEdgeHitPaths(svg) {
+  for (const path of [...svg.querySelectorAll("path.flowchart-link")]) {
+    if (path.previousElementSibling?.classList.contains("edge-hit")) continue;
+    const hit = path.cloneNode(false);
+    hit.removeAttribute("marker-end");
+    hit.removeAttribute("marker-start");
+    hit.setAttribute("class", "edge-hit");
+    hit.setAttribute("fill", "none");
+    hit.setAttribute("stroke", "transparent");
+    hit.setAttribute("stroke-width", "18");
+    hit.setAttribute("pointer-events", "stroke");
+    path.parentNode.insertBefore(hit, path);
+  }
+}
+
+function wrapNodes(svg) {
+  for (const group of svg.querySelectorAll("g.node")) {
+    if (group.querySelector(":scope > g.node-scale")) continue;
+    const inner = document.createElementNS(SVG_NS, "g");
+    inner.setAttribute("class", "node-scale");
+    while (group.firstChild) inner.appendChild(group.firstChild);
+    group.appendChild(inner);
+  }
+}
+
+function retargetClassDefs(svg) {
+  const style = svg.querySelector("style");
+  if (!style) return;
+  style.textContent = style.textContent.replace(
+    /\.(state|ask|job|agent|abschluss|waits|foreign|ticket|ended)\s*>\s*\*/g,
+    ".$1 .node-scale > *",
+  );
+}
+
+function wireEdgeHover(svg) {
+  for (const path of svg.querySelectorAll("path.flowchart-link")) {
+    const hit = path.previousElementSibling?.classList.contains("edge-hit") ? path.previousElementSibling : null;
+    const label = path.nextElementSibling;
+    const labelGroup = label && label.classList.contains("edgeLabel") ? label : null;
+    const on = () => {
+      path.classList.add("is-hot");
+      hit?.classList.add("is-hot");
+      labelGroup?.classList.add("is-hot");
+    };
+    const off = () => {
+      path.classList.remove("is-hot");
+      hit?.classList.remove("is-hot");
+      labelGroup?.classList.remove("is-hot");
+    };
+    path.addEventListener("pointerenter", on);
+    path.addEventListener("pointerleave", off);
+    if (hit) {
+      hit.addEventListener("pointerenter", on);
+      hit.addEventListener("pointerleave", off);
+    }
+    if (labelGroup) {
+      labelGroup.addEventListener("pointerenter", on);
+      labelGroup.addEventListener("pointerleave", off);
+    }
+  }
+}
+
+function markSelected(host, nodeId) {
+  for (const group of host.querySelectorAll("svg g.node")) {
+    group.classList.toggle("is-selected", Boolean(nodeId) && group.id.includes(`-${nodeId}-`));
+  }
+}
+
+function svgSize(svg) {
+  const vb = svg.viewBox && svg.viewBox.baseVal;
+  if (vb && vb.width && vb.height) return { width: vb.width, height: vb.height };
+  try {
+    const box = svg.getBBox();
+    if (box.width && box.height) return { width: box.width, height: box.height };
+  } catch (_) {
+    /* empty svg */
+  }
+  return { width: svg.clientWidth || 800, height: svg.clientHeight || 600 };
+}
+
+function normalizeSvg(svg) {
+  const size = svgSize(svg);
+  svg.removeAttribute("style");
+  svg.setAttribute("width", String(size.width));
+  svg.setAttribute("height", String(size.height));
+  return size;
+}
+
+function cameraOf(diagramId) {
+  return state.camera[diagramId] || null;
+}
+
+function saveCamera(diagramId, camera) {
+  state.camera[diagramId] = { x: camera.x, y: camera.y, scale: camera.scale };
+}
+
+function applyCamera(world, camera) {
+  world.style.transform = `translate(${camera.x}px, ${camera.y}px) scale(${camera.scale})`;
+}
+
+function fitCamera(viewport, size) {
+  const pad = 28;
+  const vw = Math.max(viewport.clientWidth - pad * 2, 40);
+  const vh = Math.max(viewport.clientHeight - pad * 2, 40);
+  const scale = Math.min(vw / size.width, vh / size.height, 1);
+  return {
+    scale,
+    x: (viewport.clientWidth - size.width * scale) / 2,
+    y: (viewport.clientHeight - size.height * scale) / 2,
+  };
+}
+
+function zoomAt(viewport, camera, clientX, clientY, nextScale) {
+  const rect = viewport.getBoundingClientRect();
+  const mx = clientX - rect.left;
+  const my = clientY - rect.top;
+  const scale = Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, nextScale));
+  const worldX = (mx - camera.x) / camera.scale;
+  const worldY = (my - camera.y) / camera.scale;
+  return {
+    scale,
+    x: mx - worldX * scale,
+    y: my - worldY * scale,
+  };
+}
+
+function attachPanZoom(viewport, world, diagramId, size) {
+  let camera = cameraOf(diagramId) || fitCamera(viewport, size);
+  applyCamera(world, camera);
+  saveCamera(diagramId, camera);
+
+  const setCamera = (next) => {
+    camera = next;
+    applyCamera(world, camera);
+    saveCamera(diagramId, camera);
+  };
+
+  const zoomBar = el("div", { class: "zoom-bar", "aria-label": "Zoom" }, [
+    el("button", { type: "button", title: "Herauszoomen", on: () => {
+      const rect = viewport.getBoundingClientRect();
+      setCamera(zoomAt(viewport, camera, rect.left + rect.width / 2, rect.top + rect.height / 2, camera.scale / ZOOM_STEP));
+    } }, "−"),
+    el("button", { type: "button", title: "Einpassen", on: () => setCamera(fitCamera(viewport, size)) }, "⤢"),
+    el("button", { type: "button", title: "Hineinzoomen", on: () => {
+      const rect = viewport.getBoundingClientRect();
+      setCamera(zoomAt(viewport, camera, rect.left + rect.width / 2, rect.top + rect.height / 2, camera.scale * ZOOM_STEP));
+    } }, "+"),
+  ]);
+  viewport.append(zoomBar);
+
+  viewport.addEventListener("wheel", (event) => {
+    event.preventDefault();
+    const factor = event.deltaY < 0 ? ZOOM_STEP : 1 / ZOOM_STEP;
+    setCamera(zoomAt(viewport, camera, event.clientX, event.clientY, camera.scale * factor));
+  }, { passive: false });
+
+  let drag = null;
+  viewport.addEventListener("pointerdown", (event) => {
+    if (event.button !== 0 && event.button !== 1) return;
+    drag = {
+      pointerId: event.pointerId,
+      startX: event.clientX,
+      startY: event.clientY,
+      originX: camera.x,
+      originY: camera.y,
+      moved: false,
+      target: event.target,
+    };
+    try {
+      viewport.setPointerCapture(event.pointerId);
+    } catch (_) {
+      /* synthetic events have no real pointer */
+    }
+  });
+
+  viewport.addEventListener("pointermove", (event) => {
+    if (!drag || event.pointerId !== drag.pointerId) return;
+    const dx = event.clientX - drag.startX;
+    const dy = event.clientY - drag.startY;
+    if (!drag.moved && Math.hypot(dx, dy) < 4) return;
+    if (!drag.moved) {
+      drag.moved = true;
+      viewport.classList.add("is-panning");
+      window.getSelection()?.removeAllRanges();
+    }
+    event.preventDefault();
+    setCamera({ scale: camera.scale, x: drag.originX + dx, y: drag.originY + dy });
+  });
+
+  viewport.addEventListener("selectstart", (event) => {
+    event.preventDefault();
+  });
+
+  const endDrag = (event) => {
+    if (!drag || event.pointerId !== drag.pointerId) return;
+    const wasPan = drag.moved;
+    const target = drag.target;
+    drag = null;
+    viewport.classList.remove("is-panning");
+    if (wasPan) return;
+    const group = target && target.closest ? target.closest("svg g.node") : null;
+    if (!group) return;
+    const diagram = diagrams[diagramId];
+    const nodeId = nodeIdFromSvgGroup(group.id, diagram.nodes.map((node) => node.id));
+    if (nodeId) onSelect(nodeId);
+  };
+
+  viewport.addEventListener("pointerup", endDrag);
+  viewport.addEventListener("pointercancel", endDrag);
+}
+
+async function drawMermaid(host, diagram, selectedId, token) {
+  const holder = document.createElement("pre");
+  holder.className = "mermaid";
+  holder.textContent = diagram.mermaid;
+  host.replaceChildren(holder);
+  try {
+    mermaidFor(diagram.layout || "elk");
+    await mermaid.run({ nodes: [holder] });
+    if (token !== state.renderToken) return;
+    const svg = host.querySelector("svg");
+    if (!svg) throw new Error("Kein SVG vom Diagramm");
+    const size = normalizeSvg(svg);
+    raiseNodes(svg);
+    addEdgeHitPaths(svg);
+    wrapNodes(svg);
+    retargetClassDefs(svg);
+    wireEdgeHover(svg);
+    const world = el("div", { class: "diagram-world" });
+    world.append(svg);
+    host.replaceChildren(world);
+    markSelected(host, selectedId);
+    requestAnimationFrame(() => {
+      if (token !== state.renderToken) return;
+      attachPanZoom(host, world, diagram.id, size);
+      markSelected(host, selectedId);
+    });
+  } catch (error) {
+    if (token !== state.renderToken) return;
+    host.replaceChildren(el("p", { class: "invite" }, String(error.message || error)));
+    console.error(error);
+  }
+}
+
+function renderInspector(diagram) {
+  const box = el("aside", { class: "inspector" });
+  const node = diagram && currentFrame().via ? byId(diagram, currentFrame().via) : null;
+  if (!node) {
+    box.append(el("p", { class: "invite" }, "Klick auf eine Node im Diagramm. Rechts stehen Bedingung und nächste Schritte."));
+    return box;
+  }
+  box.append(el("p", { class: "kindline" }, [
+    el("span", { class: "swatch", "data-kind": node.kind }),
+    KIND[node.kind] || node.kind,
+  ]));
+  box.append(el("h2", {}, node.kind === "foreign" ? node.title : chipName(diagram, node)));
+  const text = explanation(node);
+  if (text) box.append(el("p", {}, text));
+  if (node.outside) box.append(el("p", {}, [el("span", { class: "k" }, "Von außen. "), node.outside]));
+  if (node.note && (!text || !text.includes(node.note))) box.append(el("p", {}, node.note));
+  const target = openTarget(diagram, node);
+  if (node.does === "host") box.append(el("p", {}, "Der Host entscheidet, kein Agent."));
+  if (node.limit) box.append(el("p", { class: "limit" }, [el("span", { class: "k" }, "Limit. "), node.limit]));
+  for (const row of limitRows(node)) {
+    const bits = [row.guard, row.limit].filter(Boolean).join(", ");
+    if (bits) box.append(el("p", { class: "limit" }, bits));
+    for (const link of crossLinks(row.then)) {
+      box.append(el("button", { type: "button", class: "next", on: () => jumpTo(link) }, link.label));
+    }
+  }
+  if (target) {
+    box.append(el("button", { type: "button", class: "open", "data-kind": node.kind, on: () => onOpen(diagram, node) }, `${target.short} öffnen`));
+  }
+  for (const edge of outgoing(diagram, node.id)) {
+    const targetNode = byId(diagram, edge.to);
+    if (!targetNode) continue;
+    const name = chipName(diagram, targetNode);
+    const label = edge.label ? `${edge.label} → ${name}` : name;
+    box.append(el("button", { type: "button", class: "next", on: () => onSelect(edge.to) }, label));
+  }
+  return box;
+}
+
+function renderStage(diagram, token) {
+  const stage = el("section", { class: "stage", "aria-label": diagram.title });
+  const head = el("div", { class: "stage-head" });
+  head.append(el("h2", {}, diagram.title));
+  stage.append(head);
+  const diagramBox = el("div", { class: "diagram", "aria-label": "Diagramm" });
+  stage.append(diagramBox);
+  drawMermaid(diagramBox, diagram, currentFrame().via, token);
+  return stage;
+}
+
+const SIDE_GROUPS = [
+  ["tick", "Tick"],
+  ["lifecycle", "Lifecycles"],
+  ["job", "Jobs"],
+];
+
+function renderSide() {
+  const side = el("nav", { class: "side", "aria-label": "Abläufe" });
+  const here = currentFrame().diagramId;
+  for (const [group, label] of SIDE_GROUPS) {
+    const items = DATA.diagrams.filter((item) => item.group === group);
+    if (!items.length) continue;
+    side.append(el("div", { class: "group" }, label));
+    for (const diagram of items) {
+      side.append(el("button", {
+        type: "button",
+        "aria-current": diagram.id === here ? "page" : false,
+        title: diagram.title,
+        on: () => onJump(diagram.id),
+      }, diagram.short));
+    }
+  }
+  return side;
+}
+
+function renderPath() {
+  const nav = el("nav", { class: "path", "aria-label": "Pfad" });
+  const items = crumbs(state.trail);
+  items.forEach((item, position) => {
+    if (position) nav.append(el("span", { class: "sep" }, "/"));
+    const last = position === items.length - 1;
+    if (last) {
+      nav.append(el("span", { "aria-current": "page" }, item.label));
+      return;
+    }
+    nav.append(el("button", { type: "button", on: () => onCrumb(item.index, item.via) }, item.label));
+  });
+  return nav;
+}
+
+function renderTop() {
+  const top = el("header", { class: "top" });
+  top.append(el("div", { class: "brand" }, [
+    el("h1", {}, DATA.title || "flows"),
+    el("p", { class: "sub" }, "Agent loop"),
+    el("a", { href: "FLOWS.md" }, "FLOWS.md"),
+  ]));
+  const legend = el("ul", { class: "legend" });
+  for (const kind of usedKinds()) {
+    legend.append(el("li", {}, [el("span", { class: "swatch", "data-kind": kind }), KIND[kind]]));
+  }
+  top.append(legend);
+  return top;
+}
+
+function render(options = {}) {
+  const diagram = currentDiagram();
+  const token = ++state.renderToken;
+  const root = el("div", { id: "app" });
+  root.append(renderTop());
+  const layout = el("div", { class: "layout" });
+  layout.append(renderSide());
+  layout.append(renderStage(diagram, token));
+  layout.append(renderInspector(diagram));
+  root.append(layout);
+  root.append(renderPath());
+  document.body.replaceChildren(root);
+  const stage = document.querySelector(".stage");
+  if (options.scrollTop && stage) stage.scrollTop = 0;
+}
+
+function trailFromHash() {
+  const raw = location.hash.replace(/^#/, "");
+  const fallback = DATA.diagrams.find((item) => item.group === "tick")?.id
+    || DATA.diagrams.find((item) => item.group === "lifecycle")?.id
+    || DATA.diagrams[0]?.id;
+  if (!raw) return [{ diagramId: fallback, via: null }];
+  const slash = raw.indexOf("/");
+  const diagramId = slash === -1 ? raw : raw.slice(0, slash);
+  const nodeId = slash === -1 ? "" : raw.slice(slash + 1);
+  if (!diagrams[diagramId]) return [{ diagramId: fallback, via: null }];
+  const via = nodeId && byId(diagrams[diagramId], nodeId) ? nodeId : null;
+  return [{ diagramId, via }];
+}
+
+window.addEventListener("popstate", (event) => {
+  if (!event.state || !event.state.trail) return;
+  state.trail = event.state.trail;
+  render({ scrollTop: !currentFrame().via });
+});
+
+state.trail = trailFromHash();
+history.replaceState({ trail: JSON.parse(JSON.stringify(state.trail)) }, "", hashFor(state.trail));
+render();
+
+  </script>
+</body>
+</html>

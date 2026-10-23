@@ -116,8 +116,9 @@ def _snapshot(core: config_module.CoreConfig, name: str, out: Path | None) -> in
 
 def _graph(args: argparse.Namespace) -> int:
     """The flow pictures: the core's, or one project's (from the registry or a local configuration)."""
-    from ticketloop import graph
+    from ticketloop import flows_html, graph
 
+    cfg = None
     if args.config is not None:
         file = args.config / ".ticketloop" / "project.yaml" if (args.config / ".ticketloop").is_dir() else args.config
         file = file / "project.yaml" if file.is_dir() else file
@@ -139,20 +140,35 @@ def _graph(args: argparse.Namespace) -> int:
         )
         text = graph.render(cfg)
     elif args.project:
-        text = graph.render(projects.load_one(config_module.load_core(), args.project, fetch=False))
+        cfg = projects.load_one(config_module.load_core(), args.project, fetch=False)
+        text = graph.render(cfg)
     else:
         text = graph.render(source_link=args.source_link)
     if args.out is None:
+        if args.html is not None:
+            print("--html needs --out", file=sys.stderr)
+            return 2
         print(text, end="")
         return 0
+    html: str | None = None
+    if args.html is not None:
+        if cfg is None:
+            print("--html needs --config or --project", file=sys.stderr)
+            return 2
+        html = flows_html.render(cfg, markdown=text)
     if args.check:
         current = args.out.read_text(encoding="utf-8") if args.out.is_file() else ""
-        if current != text:
-            print(f"{args.out} is not current: run `ticketloop graph{' --out ' + str(args.out)}`", file=sys.stderr)
+        current_html = args.html.read_text(encoding="utf-8") if args.html is not None and args.html.is_file() else ""
+        if current != text or (html is not None and current_html != html):
+            print(f"{args.out} is not current: rerun `ticketloop graph` with the same flags", file=sys.stderr)
             return 1
         return 0
     args.out.parent.mkdir(parents=True, exist_ok=True)
     args.out.write_text(text, encoding="utf-8")
+    if args.html is not None:
+        args.html.parent.mkdir(parents=True, exist_ok=True)
+        args.html.write_text(html or "", encoding="utf-8")
+        (args.html.parent / "mermaid.min.js").write_bytes(flows_html.mermaid_bytes())
     print(f"written: {args.out}")
     return 0
 
@@ -278,6 +294,7 @@ def main(argv: list[str] | None = None) -> None:
     graph_parser.add_argument("--name", help="with --config: the project's name in the title")
     graph_parser.add_argument("--out", type=Path, help="file to write (default: stdout)")
     graph_parser.add_argument("--check", action="store_true", help="with --out: fail if the file is not current")
+    graph_parser.add_argument("--html", type=Path, help="with --config or --project: write the interactive HTML too (mermaid.min.js next to it)")
     graph_parser.add_argument("--source-link", help="core picture: link prefix for source lines (e.g. ../../ticketloop/lifecycles.py)")
     validate_parser = commands.add_parser("validate", help="check a project's .ticketloop/project.yaml")
     validate_parser.add_argument("path", nargs="?", type=Path, default=Path("."), help="project directory or project.yaml (default: .)")
