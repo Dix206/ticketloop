@@ -126,10 +126,12 @@ class Models:
 
 @dataclass(frozen=True)
 class Limits:
-    review_rounds: int = 2
+    # Rounds of fixing a PR's open review comments (review and human threads alike).
+    comment_rounds: int = 4
     resolver_attempts: int = 2
     restarts: int = 1
-    pr_fix_rounds: int = 5
+    # Fix attempts for one red check; a check still red after them goes to a human.
+    check_fix_attempts: int = 2
     pr_fix_local_rounds: int = 2
     infra_retries: int = 1
     agent_timeout_sec: int = 3 * 3600
@@ -427,10 +429,10 @@ def parse(data: Any, source: str = "project.yaml") -> ProjectSpec:
     limits_reader = top.sub("limits")
     base = Limits()
     limits = Limits(
-        review_rounds=limits_reader.int_("review_rounds", base.review_rounds),
+        comment_rounds=limits_reader.int_("comment_rounds", base.comment_rounds, minimum=1),
         resolver_attempts=limits_reader.int_("resolver_attempts", base.resolver_attempts),
         restarts=limits_reader.int_("restarts", base.restarts),
-        pr_fix_rounds=limits_reader.int_("pr_fix_rounds", base.pr_fix_rounds, minimum=1),
+        check_fix_attempts=limits_reader.int_("check_fix_attempts", base.check_fix_attempts, minimum=1),
         pr_fix_local_rounds=limits_reader.int_("pr_fix_local_rounds", base.pr_fix_local_rounds),
         infra_retries=limits_reader.int_("infra_retries", base.infra_retries),
         agent_timeout_sec=limits_reader.int_("agent_timeout_sec", base.agent_timeout_sec, minimum=60),

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import dataclasses
 import fcntl
 import time
 from collections.abc import Iterator, Sequence
@@ -9,11 +10,11 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 
-from ticketloop import deploy, housekeeping, jobs, metrics, observe, picture, pool, prices, projects, sandbox, snapshot
+from ticketloop import deploy, housekeeping, jobs, metrics, observe, picture, pool, prices, projects, sandbox, snapshot, workspace
 from ticketloop.config import Config, CoreConfig
-from ticketloop.decide import candidates
+from ticketloop.engine import candidates
 from ticketloop.github import GitHub
-from ticketloop.model import BLOCKED, JOB_KINDS, LIVE_CONTEXT, NEEDS_HUMAN, READY, RUNNING, Action, Snapshot
+from ticketloop.model import JOB_KINDS, LIVE_CONTEXT, NEEDS_HUMAN, READY, READY_FOR_MERGE, RUNNING, Action, Snapshot
 from ticketloop.shell import CommandError, log
 
 
@@ -77,13 +78,11 @@ def run_tick(
     plans: list[_Plan] = []
     for config in configs:
         github = GitHub(config.repo, config.token)
-        if not dry_run and config.flows_pr:
-            try:
-                picture.propose(config, github)
-            except (CommandError, OSError) as error:
-                log(f"{config.project}: flows PR skipped: {error}")
         try:
             snap = snapshot.build(github, config, live[config.project])
+            if config.flows_pr:
+                # `workflowChanges`: whether the drawn workflow differs from the one on the integration branch.
+                snap = dataclasses.replace(snap, flows_outdated=_flows_outdated(config, github))
         except CommandError as error:
             log(f"{config.project}: snapshot failed, skipped this tick: {error}")
             continue
@@ -154,12 +153,21 @@ def _write_metrics(core: CoreConfig, configs: Sequence[Config], plans: Sequence[
         log(f"metrics not written: {error!r}")
 
 
+def _flows_outdated(config: Config, github: GitHub) -> bool:
+    try:
+        return picture.outdated(config, github)
+    except (CommandError, OSError) as error:
+        log(f"{config.project}: flow picture not compared: {error}")
+        return False
+
+
 def execute(action: Action, github: GitHub, config: Config, snap: Snapshot) -> None:
     if action.kind in JOB_KINDS:
         jobs.launch(action, config)
         return
     handler = {
-        "close-merged": _close_merged,
+        "update-workflow-chart": _update_workflow_chart,
+        "close-issue": _close_issue,
         "mark-flows-pr": _mark_flows_pr,
         "recover-crashed": _recover_crashed,
         "reject-contract": _reject_contract,
@@ -167,15 +175,33 @@ def execute(action: Action, github: GitHub, config: Config, snap: Snapshot) -> N
         "update-branch": _update_branch,
         "merge-sub-pr": _merge_sub_pr,
         "discard": _discard,
-        "close-epic": _close_epic,
+        "mark-ready": _mark_ready,
+        "unmark-ready": _unmark_ready,
     }[action.kind]
     handler(action, github, config, snap)
 
 
-def _close_merged(action: Action, github: GitHub, config: Config, snap: Snapshot) -> None:
+def _update_workflow_chart(action: Action, github: GitHub, config: Config, snap: Snapshot) -> None:
+    """Keep the bot PR in line with the drawing (picture.py); never a reason to stop the loop."""
+    try:
+        picture.propose(config, github)
+    except (CommandError, OSError) as error:
+        log(f"{config.project}: flows PR skipped: {error}")
+
+
+def _close_issue(action: Action, github: GitHub, config: Config, snap: Snapshot) -> None:
+    """A human merged the PR of a task or of an epic: close the issue. The loop ends here for it."""
+    epic = next((e for e in snap.epics if e.number == action.target), None)
     for label in (RUNNING, READY):
         github.remove_label(action.target, label)
-    github.close_issue(action.target, "✅ PR merged, ticket done (ticketloop).")
+    if epic is None:
+        github.close_issue(action.target, "✅ PR merged, ticket done (ticketloop).")
+        return
+    github.update_marker(action.target, merged=True)
+    github.close_issue(
+        action.target,
+        f"✅ Epic PR merged into `{config.develop}`. The loop ends here; releasing `{config.develop}` stays a human decision.",
+    )
 
 
 def _mark_flows_pr(action: Action, github: GitHub, config: Config, snap: Snapshot) -> None:
@@ -194,21 +220,24 @@ def _recover_crashed(action: Action, github: GitHub, config: Config, snap: Snaps
 
 def _reject_contract(action: Action, github: GitHub, config: Config, snap: Snapshot) -> None:
     github.remove_label(action.target, READY)
-    github.add_labels(action.target, BLOCKED)
+    github.add_labels(action.target, NEEDS_HUMAN)
     github.comment(
         action.target,
         f"🛑 Ticket contract violated: {action.detail}\n\n"
         + (f"Format: `{config.spec.contract_doc}`. " if config.spec.contract_doc else "")
-        + f"After fixing it, remove `{BLOCKED}` and set `{READY}`.",
+        + f"After fixing it, remove `{NEEDS_HUMAN}` and set `{READY}`.",
     )
 
 
 def _needs_human(action: Action, github: GitHub, config: Config, snap: Snapshot) -> None:
+    """The label on the target and on what it belongs to (a PR's issue, an epic's PR), and one comment that says why."""
     github.add_labels(action.target, NEEDS_HUMAN)
     github.comment(action.target, f"🙋 `{NEEDS_HUMAN}`: {action.detail}")
     pr = next((p for p in snap.pull_requests if p.number == action.target), None)
-    if pr is not None and pr.issue_number is not None:
-        github.add_labels(pr.issue_number, NEEDS_HUMAN)
+    if pr is not None:
+        owner = pr.issue_number if pr.issue_number is not None else pr.epic_number
+        if owner is not None:
+            github.add_labels(owner, NEEDS_HUMAN)
     epic = next((e for e in snap.epics if e.number == action.target), None)
     if epic is not None and epic.pr is not None:
         github.add_labels(epic.pr.number, NEEDS_HUMAN)
@@ -217,7 +246,11 @@ def _needs_human(action: Action, github: GitHub, config: Config, snap: Snapshot)
 def _update_branch(action: Action, github: GitHub, config: Config, snap: Snapshot) -> None:
     pr = next(p for p in snap.pull_requests if p.number == action.target)
     try:
-        github.update_branch(pr.number, head_sha=pr.head_sha)
+        if pr.kind == "epic":
+            # The epic branch is protected: the supervisor merges the integration branch into it itself.
+            workspace.merge_into_protected(config, github, branch=pr.head, base=config.develop)
+        else:
+            github.update_branch(pr.number, head_sha=pr.head_sha)
     except CommandError as error:
         # A conflict shows up as `dirty` in the next snapshot and goes to the resolver.
         log(f"update-branch #{pr.number} failed: {error.output[-300:]}")
@@ -240,15 +273,18 @@ def _discard(action: Action, github: GitHub, config: Config, snap: Snapshot) -> 
     if pr.issue_number is not None:
         _, state = github.read_marker(pr.issue_number)
         github.write_marker(pr.issue_number, {**state, "restarts": pr.marker.get("restarts", 0) + 1})
-        for label in (RUNNING, BLOCKED):
+        for label in (RUNNING, NEEDS_HUMAN):
             github.remove_label(pr.issue_number, label)
         github.add_labels(pr.issue_number, READY)
 
 
-def _close_epic(action: Action, github: GitHub, config: Config, snap: Snapshot) -> None:
-    """A human merged the epic PR: close the epic. The loop ends here."""
-    github.update_marker(action.target, merged=True)
-    github.close_issue(
-        action.target,
-        f"✅ Epic PR merged into `{config.develop}`. The loop ends here; releasing `{config.develop}` stays a human decision.",
-    )
+def _mark_ready(action: Action, github: GitHub, config: Config, snap: Snapshot) -> None:
+    """Pipeline, review and live review are green on this head: label it for the human who decides about the merge."""
+    github.add_labels(action.target, READY_FOR_MERGE)
+    github.update_marker(action.target, ready_sha=str(action.extra["sha"]))
+    github.comment(action.target, f"✅ Ready for merge: pipeline, review and live review are green on `{str(action.extra['sha'])[:8]}`.")
+
+
+def _unmark_ready(action: Action, github: GitHub, config: Config, snap: Snapshot) -> None:
+    github.remove_label(action.target, READY_FOR_MERGE)
+    github.update_marker(action.target, ready_sha=None)

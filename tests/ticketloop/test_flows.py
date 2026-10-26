@@ -8,8 +8,9 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from tests.ticketloop.test_decide import CONFIG
+from tests.ticketloop.fixtures import CONFIG
 from ticketloop import evidence, flows, jobs, sandbox
+from ticketloop.model import Action
 from ticketloop.shell import CommandError
 
 
@@ -84,19 +85,19 @@ class ImplementChain(unittest.TestCase):
             mock.patch.object(flows, "run_step", side_effect=run_step),
             mock.patch.object(flows, "log"),
         ):
-            flows.implement(ctx, 7)
+            (flows.implement_subissue if epic_branch else flows.implement_issue)(ctx, 7)
         return opened, steps
 
     def test_sync_and_implement_share_one_container(self):
         with tempfile.TemporaryDirectory() as tmp:
             opened, steps = self.run_implement(Path(tmp), [""])
-        self.assertEqual(opened, ["implement.issue7"])
+        self.assertEqual(opened, ["implement-subissue.issue7"])
         self.assertEqual(steps, [("c1", "sync"), ("c1", "implement")])
 
     def test_an_infra_failure_retries_sync_and_implement_in_a_fresh_container(self):
         with tempfile.TemporaryDirectory() as tmp:
             opened, steps = self.run_implement(Path(tmp), ["infra", ""])
-        self.assertEqual(opened, ["implement.issue7", "implement.issue7"])
+        self.assertEqual(opened, ["implement-subissue.issue7", "implement-subissue.issue7"])
         self.assertEqual(steps, [("c1", "sync"), ("c1", "implement"), ("c2", "sync"), ("c2", "implement")])
 
     def test_auto_merge_is_armed_only_where_rulesets_merge(self):
@@ -106,17 +107,30 @@ class ImplementChain(unittest.TestCase):
             self.run_implement(Path(tmp), [""], merge="supervisor")
             self.ctx.github.merge.assert_not_called()
 
-    def test_without_an_epic_there_is_nothing_to_sync(self):
+    def test_a_standalone_task_is_refactored_in_the_same_container_before_its_pr(self):
         with tempfile.TemporaryDirectory() as tmp:
-            opened, steps = self.run_implement(Path(tmp), [""], epic_branch=None)
-        self.assertEqual(steps, [("c1", "implement")])
+            opened, steps = self.run_implement(Path(tmp), ["", ""], epic_branch=None)
+            self.ctx.github.create_pull_request.assert_not_called()  # found one already (mock): no new PR
+        self.assertEqual(opened, ["implement-issue.issue7"])
+        self.assertEqual(steps, [("c1", "implement"), ("c1", "finish")])
+
+    def test_a_standalone_task_whose_refactoring_fails_gets_no_pr_and_a_human(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            self.run_implement(Path(tmp), ["", "red"], epic_branch=None)
+            self.ctx.github.add_labels.assert_any_call(7, "needs-human")
+            self.ctx.github.find_pull_request.assert_not_called()
+
+    def test_a_subissue_is_not_refactored(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            opened, steps = self.run_implement(Path(tmp), [""])
+        self.assertNotIn(("c1", "finish"), steps)
 
 
 class Continue(unittest.TestCase):
-    def go(self, ctx, *, action="review-fix", then=None, read=None):
+    def go(self, ctx, *, action="fix-comments", then=None, read=None):
         ran = []
         with (
-            mock.patch.object(flows.decide, "next_step", return_value=flows.decide.Action(action, 12) if action else None) as next_step,
+            mock.patch.object(flows.engine, "next_step", return_value=Action(action, 12) if action else None) as next_step,
             mock.patch.object(flows, "log"),
         ):
             flows._continue(ctx, "review", read or (lambda: "pr"), then or (lambda: ran.append("fix")))
@@ -133,7 +147,7 @@ class Continue(unittest.TestCase):
             self.go(ctx, then=fix)
         self.assertEqual(ctx.result, "❌ rot → ✅ umgesetzt")
 
-    def test_nothing_runs_when_decide_would_start_something_else(self):
+    def test_nothing_runs_when_the_tick_would_start_something_else(self):
         with tempfile.TemporaryDirectory() as tmp:
             ran, _ = self.go(_ctx(Path(tmp)), action=None)
         self.assertEqual(ran, [])
@@ -160,7 +174,7 @@ class Continue(unittest.TestCase):
             ctx = _ctx(Path(tmp))
             ctx.result = "❌ rot"
             self.go(ctx, then=broken)
-        self.assertEqual(ctx.result, "❌ rot → ⚠️ review-fix aborted, runs again")
+        self.assertEqual(ctx.result, "❌ rot → ⚠️ fix-comments aborted, runs again")
 
 
 class ChainedFlows(unittest.TestCase):
@@ -180,25 +194,25 @@ class ChainedFlows(unittest.TestCase):
             ctx = _ctx(Path(tmp))
             with (
                 mock.patch.object(flows, "_review", side_effect=lambda c, n, box: calls.append(("review", box.name))),
-                mock.patch.object(flows, "review_fix", side_effect=lambda c, n, box: calls.append(("review-fix", box.name))),
+                mock.patch.object(flows, "fix_comments", side_effect=lambda c, n, box: calls.append(("fix-comments", box.name))),
                 mock.patch.object(flows.snapshot, "pull_request", return_value="fresh pr") as read,
-                mock.patch.object(flows.decide, "next_step", return_value=flows.decide.Action("review-fix", 12)) as next_step,
+                mock.patch.object(flows.engine, "next_step", return_value=Action("fix-comments", 12)) as next_step,
             ):
                 flows.review(ctx, 12)
         self.assertEqual(opened, ["review.pr12"])
-        self.assertEqual(calls, [("review", "ticketloop-shop-run-review.pr12"), ("review-fix", "ticketloop-shop-run-review.pr12")])
+        self.assertEqual(calls, [("review", "ticketloop-shop-run-review.pr12"), ("fix-comments", "ticketloop-shop-run-review.pr12")])
         read.assert_called_once_with(ctx.github, ctx.config, 12)
         self.assertEqual(next_step.call_args.args[:2], ("review", "fresh pr"))
 
-    def test_describe_then_live_verification_in_one_container(self):
+    def test_describe_then_live_review_in_one_container(self):
         opened, calls = [], []
         with tempfile.TemporaryDirectory() as tmp, self.one_container(opened):
             ctx = _ctx(Path(tmp))
             with (
                 mock.patch.object(flows, "_pr_describe", side_effect=lambda c, box, n: calls.append(("describe", box.name))),
-                mock.patch.object(flows, "pr_live_verify", side_effect=lambda c, n, box: calls.append(("live", box.name))),
+                mock.patch.object(flows, "live_review", side_effect=lambda c, n, box: calls.append(("live", box.name))),
                 mock.patch.object(flows.snapshot, "pull_request"),
-                mock.patch.object(flows.decide, "next_step", return_value=flows.decide.Action("pr-live-verify", 12)),
+                mock.patch.object(flows.engine, "next_step", return_value=Action("live-review", 12)),
             ):
                 flows.pr_describe(ctx, 12)
         self.assertEqual(opened, ["pr-describe.pr12"])
@@ -209,20 +223,22 @@ class ChainedFlows(unittest.TestCase):
             ctx = _ctx(Path(tmp))
             with mock.patch.object(flows, "run_in_container", return_value="x") as own, mock.patch.object(flows, "run_step") as shared:
                 flows._run(
-                    ctx, None, job_id="review-fix.pr12", step="review-fix", kind="review-fix", key="k", inputs={}, log_path=Path(tmp)
+                    ctx, None, job_id="fix-comments.pr12", step="review-fix", kind="review-fix", key="k", inputs={}, log_path=Path(tmp)
                 )
             own.assert_called_once()
-            self.assertEqual(own.call_args.kwargs["job_id"], "review-fix.pr12")
+            self.assertEqual(own.call_args.kwargs["job_id"], "fix-comments.pr12")
             shared.assert_not_called()
 
 
-class ReviewFixRound(unittest.TestCase):
+class CommentRound(unittest.TestCase):
     def run_fix(self, tmp: Path, run):
         ctx = _ctx(tmp)
-        marker = {"review_rounds": 1}
+        marker = {"comment_rounds": 1}
         ctx.github.read_marker.return_value = (None, marker)
         ctx.github.update_marker.side_effect = lambda number, **kw: marker.update(kw)
-        ctx.github.pull_request.return_value = {"head": {"ref": "issue-7-x"}, "base": {"ref": "epic/x"}}
+        ctx.github.pull_request.return_value = {"head": {"ref": "issue-7-x", "sha": "s"}, "base": {"ref": "epic/x"}}
+        ctx.github.trusted_threads.return_value = []
+        ctx.github.status_of.return_value = None
         with (
             mock.patch.object(flows, "workspace"),
             mock.patch.object(flows, "_claims_of", return_value=""),
@@ -230,9 +246,10 @@ class ReviewFixRound(unittest.TestCase):
             mock.patch.object(flows, "_run", side_effect=run),
         ):
             try:
-                flows.review_fix(ctx, 12, box=sandbox.Box(name="c", job_id="review.pr12", slot=1))
+                flows.fix_comments(ctx, 12, box=sandbox.Box(name="c", job_id="review.pr12", slot=1))
             except CommandError:
                 pass
+        self.ctx = ctx
         return marker
 
     def test_an_infrastructure_failure_gives_the_round_back(self):
@@ -240,14 +257,14 @@ class ReviewFixRound(unittest.TestCase):
             raise CommandError(["docker"], 1, "boom")
 
         with tempfile.TemporaryDirectory() as tmp:
-            self.assertEqual(self.run_fix(Path(tmp), run)["review_rounds"], 1)
+            self.assertEqual(self.run_fix(Path(tmp), run)["comment_rounds"], 1)
 
     def test_a_round_that_ran_is_counted(self):
         def run(*a, **k):
             return flows.Outcome(ok=False, kind="test", detail="", commits=0, gate_ok=False, verdict=None, sha=None, job_dir=Path("/x"))
 
         with tempfile.TemporaryDirectory() as tmp, mock.patch.object(flows, "_fence", return_value=""):
-            self.assertEqual(self.run_fix(Path(tmp), run)["review_rounds"], 2)
+            self.assertEqual(self.run_fix(Path(tmp), run)["comment_rounds"], 2)
 
 
 class Deadline(unittest.TestCase):
@@ -263,7 +280,8 @@ class Deadline(unittest.TestCase):
         step = CONFIG.agent_timeout_sec * 3
         self.assertEqual(jobs.runtime_max_sec("review", CONFIG), 2 * step)
         self.assertEqual(jobs.runtime_max_sec("pr-describe", CONFIG), 2 * step)
-        self.assertEqual(jobs.runtime_max_sec("implement", CONFIG), step)
+        self.assertEqual(jobs.runtime_max_sec("implement-subissue", CONFIG), step)
+        self.assertEqual(jobs.runtime_max_sec("implement-issue", CONFIG), 2 * step)
 
 
 class CollectCi(unittest.TestCase):
@@ -356,9 +374,7 @@ class LiveScreenshots(unittest.TestCase):
         (job_dir / "evidence" / "REQ-X-001-S1-1.png").write_bytes(evidence.PNG_MAGIC)
         outcome = flows.normalise({"ok": True, "verdict": verdict, "detail": detail}, exit_code=0, log_path=tmp / "log", job_dir=job_dir)
         with mock.patch.object(flows, "_run", return_value=outcome), mock.patch.object(flows.workspace, "fetch"):
-            flows._live(
-                ctx, marker_number=12, pr_number=12, subject="PR #12", key="pr12", deliverables=[], plan="", labelled=[12], box=None
-            )
+            flows._live(ctx, marker_number=12, pr_number=12, subject="PR #12", key="pr12", deliverables=[], plan="", box=None)
         return github
 
     def test_screenshots_inline_in_comment_and_description(self):
@@ -389,6 +405,8 @@ class LiveScreenshots(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             github = self.live(Path(tmp), {}, detail="Traceback: the verifier crashed\n")
         github.set_pull_request_body.assert_not_called()
+        # A failed live review is a red check; the PR workflow sends it on, nobody is called in here.
+        github.add_labels.assert_not_called()
         self.assertIn("NO VERDICT", github.comment.call_args.args[1])
         self.assertIn("Traceback: the verifier crashed", github.comment.call_args.args[1])
         github.set_status.assert_called_once_with(

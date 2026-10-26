@@ -6,7 +6,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from tests.ticketloop.test_decide import CONFIG
+from tests.ticketloop.fixtures import CONFIG
 from ticketloop import jobs, pool, tick
 from ticketloop.config import CoreConfig
 from ticketloop.model import Action
@@ -136,17 +136,17 @@ class Harness:
 class RunTick(unittest.TestCase):
     def test_in_flight_work_of_any_project_comes_before_new_tickets(self):
         harness = Harness(self, slots=1)
-        harness.run({"a": ([], [], [Action("implement", 1)]), "b": ([], [Action("review", 20)], [])})
+        harness.run({"a": ([], [], [Action("implement-issue", 1)]), "b": ([], [Action("review", 20)], [])})
         self.assertEqual(harness.executed, [("b", "review", 20)])
 
     def test_jobs_of_every_project_take_from_the_same_slots(self):
         harness = Harness(self, slots=2, live={"a": {"review.pr5"}})
-        harness.run({"a": ([], [], [Action("implement", 1)]), "b": ([], [], [Action("implement", 2)])})
+        harness.run({"a": ([], [], [Action("implement-issue", 1)]), "b": ([], [], [Action("implement-issue", 2)])})
         self.assertEqual(len(harness.executed), 1)
 
     def test_new_tickets_go_round_robin(self):
         harness = Harness(self, slots=1)
-        wants = {"a": ([], [], [Action("implement", 1)]), "b": ([], [], [Action("implement", 2)])}
+        wants = {"a": ([], [], [Action("implement-issue", 1)]), "b": ([], [], [Action("implement-issue", 2)])}
         harness.run(wants)
         first = harness.executed
         harness.run(wants)
@@ -154,30 +154,30 @@ class RunTick(unittest.TestCase):
 
     def test_non_job_actions_run_without_a_slot(self):
         harness = Harness(self, slots=0)
-        harness.run({"a": ([Action("close-merged", 4)], [], [Action("implement", 1)])})
-        self.assertEqual(harness.executed, [("a", "close-merged", 4)])
+        harness.run({"a": ([Action("close-issue", 4)], [], [Action("implement-issue", 1)])})
+        self.assertEqual(harness.executed, [("a", "close-issue", 4)])
 
     def test_a_project_held_for_deploy_starts_no_job_but_does_the_rest(self):
         harness = Harness(self, slots=2, held=frozenset({"a"}))
-        harness.run({"a": ([Action("close-merged", 4)], [Action("review", 20)], []), "b": ([], [], [Action("implement", 2)])})
-        self.assertEqual(harness.executed, [("a", "close-merged", 4), ("b", "implement", 2)])
+        harness.run({"a": ([Action("close-issue", 4)], [Action("review", 20)], []), "b": ([], [], [Action("implement-issue", 2)])})
+        self.assertEqual(harness.executed, [("a", "close-issue", 4), ("b", "implement-issue", 2)])
 
     def test_a_job_that_needs_a_paused_model_waits(self):
         harness = Harness(self, slots=2, paused=("impl-model",))
-        harness.run({"a": ([], [Action("review", 20)], [Action("implement", 1)])})
+        harness.run({"a": ([], [Action("review", 20)], [Action("implement-issue", 1)])})
         self.assertEqual(harness.executed, [("a", "review", 20)])
 
     def test_a_project_without_work_keeps_no_warm_container(self):
         harness = Harness(self, slots=1)
-        harness.run({"a": ([], [], [Action("implement", 1)]), "b": ([], [], [])})
+        harness.run({"a": ([], [], [Action("implement-issue", 1)]), "b": ([], [], [])})
         self.assertEqual(harness.prewarmed, ["a"])
         self.assertEqual(harness.discarded, ["b"])
 
     def test_dry_run_changes_nothing(self):
         harness = Harness(self, slots=1)
-        done = harness.run({"a": ([], [], [Action("implement", 1)])}, dry_run=True)
+        done = harness.run({"a": ([], [], [Action("implement-issue", 1)])}, dry_run=True)
         self.assertEqual(harness.executed, [])
-        self.assertEqual([action.kind for action in done["a"]], ["implement"])
+        self.assertEqual([action.kind for action in done["a"]], ["implement-issue"])
         self.assertFalse((harness.core.state_dir / pool.POOL_FILE).exists())
 
 

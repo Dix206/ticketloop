@@ -6,6 +6,11 @@ the workspace a runner primitive in the container (runner/: prompts, roles, chec
 reads GitHub, hands the container a context.json, runs its flow, takes the commits out as a
 bundle, pushes them and writes the outcome back to GitHub (labels, statuses, the marker
 comment). A job that dies half-way leaves state the next tick can recover from.
+
+The jobs the tick starts (workflows/tick.md, workflows/pull-request.md): `implement-subissue`,
+`implement-issue`, `epic-finish`, `resolve`, `pipeline-error-fix`, `fix-comments`, `review`,
+`pr-describe`, `live-review`. Every job that fails for a reason a human has to look at sets
+`needs-human` and says why; what the tick does with that is in the workflows.
 """
 
 from __future__ import annotations
@@ -18,11 +23,10 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from ticketloop import contract, decide, evidence, jobflows, jobs, observe, pool, provenance, sandbox, segment, snapshot, workspace
+from ticketloop import contract, engine, evidence, jobflows, jobs, observe, pool, provenance, sandbox, segment, snapshot, workspace
 from ticketloop.config import FIXER_AGENT, Config
 from ticketloop.github import GitHub
 from ticketloop.model import (
-    BLOCKED,
     LIVE_CONTEXT,
     NEEDS_HUMAN,
     READY,
@@ -36,6 +40,9 @@ from ticketloop.shell import CommandError, log, run, tail
 
 REVIEW_HEADER_FAIL = "**agent-review: red**"
 REVIEW_HEADER_PASS = "**agent-review: green**"
+# A job killed from outside (OOM, RuntimeMaxSec) leaves no result; without a cap the next tick
+# would start the same expensive run again, forever.
+MAX_JOB_ATTEMPTS = 2
 
 
 @dataclass
@@ -259,9 +266,9 @@ def _run(ctx: Context, box: sandbox.Box | None, *, job_id: str, step: str, **kw:
 
 
 def _continue(ctx: Context, after: str, read: Callable[[], Any], then: Callable[[], None]) -> None:
-    """Run the step chained to `after` in the job's container, if decide() would start exactly it next.
+    """Run the step chained to `after` in the job's container, if the tick would start exactly it next.
 
-    `read` reads the target afresh (snapshot.pull_request / snapshot.epic), `then` runs the step.
+    `read` reads the PR afresh (snapshot.pull_request), `then` runs the step.
     A chain is only a shortcut: whatever stops it here, the next tick starts
     the step on its own, in a fresh container.
 
@@ -274,7 +281,7 @@ def _continue(ctx: Context, after: str, read: Callable[[], Any], then: Callable[
         log(f"no time left for the step after {after}; the next tick starts it")
         return
     try:
-        action = decide.next_step(after, read(), ctx.config, now=time.time())
+        action = engine.next_step(after, read(), ctx.config, now=time.time())
     except Exception as error:  # noqa: BLE001 - the next tick reads the target again
         log(f"step after {after} not chained: {error!r}")
         return
@@ -306,16 +313,59 @@ def _ticket_of(
     return raw, parsed, epic_branch, epic
 
 
+# ── helpers ──────────────────────────────────────────────────────────────────
+
+
+def _push(ctx: Context, sha: str, branch: str, *, reason: str, force: bool = False) -> None:
+    """Push a job's commits to the branch they belong to. An epic branch is protected: workspace.push_protected."""
+    if branch.startswith("epic/"):
+        workspace.push_protected(ctx.config, sha, branch, ctx.github, reason)
+    else:
+        workspace.push(ctx.config, sha, branch, force=force)
+
+
+def _needs_human(ctx: Context, targets: list[int | None], text: str) -> None:
+    """`needs-human` on every target (an issue, a PR, an epic), and one comment that says why, on the first."""
+    numbers = [number for number in dict.fromkeys(targets) if number is not None]
+    for number in numbers:
+        ctx.github.add_labels(number, NEEDS_HUMAN)
+    ctx.github.comment(numbers[0], f"🙋 `{NEEDS_HUMAN}`: {text}")
+
+
+def _pr_owner(github: GitHub, head: str, number: int) -> int | None:
+    """The issue a PR belongs to: its ticket, or (for the epic's own PR) the epic named in the PR's marker."""
+    issue = contract.issue_number_of_branch(head)
+    if issue is not None:
+        return issue
+    return github.read_marker(number)[1].get("epic") if head.startswith("epic/") else None
+
+
 # ── implement ────────────────────────────────────────────────────────────────
 
 
-def implement(ctx: Context, number: int) -> None:
+def implement_subissue(ctx: Context, number: int) -> None:
+    """A task of an epic: branch off the epic, PR into it. Reviewed and refactored later, with the whole epic."""
+    _implement(ctx, number, subissue=True)
+
+
+def implement_issue(ctx: Context, number: int) -> None:
+    """A standalone task: branch off develop, refactored (branch-review and gate) before its PR into develop is opened."""
+    _implement(ctx, number, subissue=False)
+
+
+def _implement(ctx: Context, number: int, *, subissue: bool) -> None:
     config, github = ctx.config, ctx.github
-    raw, parsed, epic_branch, epic = _ticket_of(config, github, number)
+    raw, parsed, parent_branch, epic = _ticket_of(config, github, number)
+    epic_branch = parent_branch if subissue else None
+    if subissue and epic_branch is None:
+        raise CommandError(["implement-subissue", str(number)], 1, f"#{number} has no epic with a branch")
+    if not subissue:
+        epic = None
     base = epic_branch or config.develop
     branch = contract.task_branch(number, raw["title"], parsed.type, epic_branch)
+    kind = "implement-subissue" if subissue else "implement-issue"
     key = issue_key(number)
-    job_id = f"implement.{key}"
+    job_id = f"{kind}.{key}"
     log_path = ctx.log_path(key)
     _, issue_state = github.read_marker(number)
 
@@ -349,13 +399,29 @@ def implement(ctx: Context, number: int) -> None:
         }
 
         def attempt_in_container() -> Outcome:
-            # A chain: sync (a git merge, no agent) and implement share one container. Every
-            # attempt syncs: a retry after the container failed to start would otherwise branch
-            # off an epic without develop. A second sync after a pushed one merges nothing.
+            # A chain: sync (a git merge, no agent), implement and, for a standalone task, the refactoring
+            # share one container. Every attempt syncs: a retry after the container failed to start would
+            # otherwise branch off an epic without develop. A second sync after a pushed one merges nothing.
             with sandbox.container(config, job_id) as box:
                 if epic_branch:
                     _sync_with_develop(ctx, box, epic_branch)
-                return run_step(ctx, box, kind="implement", key=key, inputs=inputs, log_path=log_path)
+                first = run_step(ctx, box, kind="implement", key=key, inputs=inputs, log_path=log_path)
+                if subissue or not first.ok or first.sha is None:
+                    return first
+                # No epic reviews it later: refactor before the PR exists. The step starts from the pushed
+                # branch, which the trusted clone shares with the container as /mirror.
+                workspace.push(config, first.sha, branch, force=True)
+                workspace.fetch(config)
+                finish_key = f"finish-{key}"
+                return run_step(
+                    ctx,
+                    box,
+                    kind="branch-review",
+                    key=finish_key,
+                    step="finish",
+                    inputs={"branch": branch, "subject": f"ticket #{number}", "slug": branch.split("/", 1)[-1]},
+                    log_path=ctx.log_path(finish_key),
+                )
 
         for attempt in range(config.infra_retries + 1):
             # Infrastructure: restart the run in a fresh container, do not re-prompt.
@@ -371,10 +437,15 @@ def implement(ctx: Context, number: int) -> None:
 
         assert outcome is not None
         if outcome.kind == "rate-limit":
-            _pause_for_rate_limit(ctx, number, outcome=outcome, log_path=log_path)
+            _pause_for_rate_limit(ctx, number, kind=kind, outcome=outcome, log_path=log_path)
+            return
+        if outcome.kind == "conflict":
+            github.remove_label(number, RUNNING)
+            _needs_human(ctx, [number], f"`{config.develop}` does not merge into `{branch}` without conflicts. Log: `{log_path}`")
+            ctx.result = f"🛑 conflict with `{config.develop}`"
             return
         if not outcome.ok:
-            _block(ctx, number, outcome=outcome, log_path=log_path, branch=branch)
+            _park(ctx, number, outcome=outcome, log_path=log_path, branch=branch)
             return
 
         assert outcome.sha is not None
@@ -387,13 +458,13 @@ def implement(ctx: Context, number: int) -> None:
         )
         github.write_marker(pr, {"run_id": ctx.run_id, "restarts": issue_state.get("restarts", 0)})
         if epic_branch and config.spec.sub_pr_merge == "auto-merge":
-            # Strategy `merge.sub_pr: supervisor` merges in the tick instead (decide: merge-sub-pr).
+            # Strategy `merge.sub_pr: supervisor` merges in the tick instead (workflows/pull-request.md: mergeSub).
             github.merge(pr, method="squash", auto=True)
         github.remove_label(number, RUNNING)
         ctx.result = f"✅ gate green, PR #{pr} into `{base}`"
         _note_flaky(github, pr, outcome)
     except Exception as error:
-        _block(
+        _park(
             ctx,
             number,
             outcome=normalise(
@@ -457,13 +528,13 @@ def _merge_develop_into(ctx: Context, box: sandbox.Box, epic_branch: str) -> boo
     return True
 
 
-def _pause_for_rate_limit(ctx: Context, number: int, *, outcome: Outcome, log_path: Path) -> None:
+def _pause_for_rate_limit(ctx: Context, number: int, *, kind: str, outcome: Outcome, log_path: Path) -> None:
     """Model quota exhausted: not the ticket's fault. Back to the queue, pulled again after a pause."""
     github = ctx.github
     retry_after = int(time.time()) + ctx.config.rate_limit_pause_sec
     if ctx.config.core_state_dir is not None:
         # The quota is the model's, not the ticket's: no project starts a job that needs it meanwhile.
-        pool.pause(ctx.config.core_state_dir, pool.models_of("implement", ctx.config), seconds=ctx.config.rate_limit_pause_sec)
+        pool.pause(ctx.config.core_state_dir, pool.models_of(kind, ctx.config), seconds=ctx.config.rate_limit_pause_sec)
     github.update_marker(number, retry_after=retry_after)
     github.remove_label(number, RUNNING)
     github.add_labels(number, READY)
@@ -475,8 +546,8 @@ def _pause_for_rate_limit(ctx: Context, number: int, *, outcome: Outcome, log_pa
     )
 
 
-def _block(ctx: Context, number: int, *, outcome: Outcome, log_path: Path, branch: str) -> None:
-    """Postmortem. The blocked run's state is pushed when the runner left commits worth looking at."""
+def _park(ctx: Context, number: int, *, outcome: Outcome, log_path: Path, branch: str) -> None:
+    """Postmortem. The failed run's state is pushed when the runner left commits worth looking at."""
     github = ctx.github
     pushed = ""
     if outcome.sha is not None:
@@ -486,14 +557,14 @@ def _block(ctx: Context, number: int, *, outcome: Outcome, log_path: Path, branc
         except CommandError:
             pass
     github.remove_label(number, RUNNING)
-    github.add_labels(number, BLOCKED)
-    ctx.result = f"🛑 blocked (`{outcome.kind}`)"
+    github.add_labels(number, NEEDS_HUMAN)
+    ctx.result = f"🛑 needs a human (`{outcome.kind}`)"
     github.comment(
         number,
         f"🛑 **Postmortem** run `{ctx.run_id}`: self-repair exhausted (`{outcome.kind}`).{pushed} "
         "Every step with its time and the agents' transcripts: the run's trace (Grafana › ticketloop · History › Recent jobs).\n\n"
         f"Log on the agent server: `{log_path}` (output: `{outcome.job_dir}`)\n\n{_fence(outcome.detail)}\n\n"
-        f"It continues once a human removes `{BLOCKED}` and sets `{READY}`.",
+        f"It continues once a human removes `{NEEDS_HUMAN}` and sets `{READY}`.",
     )
 
 
@@ -527,14 +598,14 @@ def _review_subject(config: Config, github: GitHub, issue: int | None) -> tuple[
 
 
 def review(ctx: Context, number: int) -> None:
-    """The review, and on a red verdict with rounds left the fix, in one container: the reviewer runs first."""
+    """The review, and when it leaves comments to fix, the fix, in one container: the reviewer runs first."""
     with sandbox.container(ctx.config, f"review.{pr_key(number)}") as box:
         _review(ctx, number, box)
         _continue(
             ctx,
             "review",
             lambda: snapshot.pull_request(ctx.github, ctx.config, number),
-            lambda: review_fix(ctx, number, box=box),
+            lambda: fix_comments(ctx, number, box=box),
         )
 
 
@@ -542,7 +613,7 @@ def _review(ctx: Context, number: int, box: sandbox.Box) -> None:
     config, github = ctx.config, ctx.github
     pr = github.pull_request(number)
     sha, head, base = pr["head"]["sha"], pr["head"]["ref"], pr["base"]["ref"]
-    issue = contract.issue_number_of_branch(head)
+    issue = _pr_owner(github, head, number)
     key = f"review-{pr_key(number)}"
     log_path = ctx.log_path(key)
     github.set_status(sha, context=REVIEW_CONTEXT, state="pending", description="Reviewer running")
@@ -573,8 +644,7 @@ def _review(ctx: Context, number: int, box: sandbox.Box) -> None:
     verdict = outcome.verdict
     if verdict is None or verdict.get("verdict") not in ("pass", "fail"):
         github.set_status(sha, context=REVIEW_CONTEXT, state="error", description="Reviewer gave no verdict")
-        github.add_labels(number, NEEDS_HUMAN)
-        github.comment(number, f"⚠️ The reviewer gave no usable verdict twice. Log: `{log_path}`")
+        _needs_human(ctx, [number, issue], f"The reviewer gave no usable verdict twice. Log: `{log_path}`")
         ctx.result = "⚠️ no verdict"
         return
 
@@ -584,12 +654,9 @@ def _review(ctx: Context, number: int, box: sandbox.Box) -> None:
         github.set_status(sha, context=REVIEW_CONTEXT, state="success", description=passed)
         github.post_review(number, sha=sha, body=f"{REVIEW_HEADER_PASS}\n\n{verdict.get('summary', '')}", comments=[])
         ctx.result = f"✅ green (PR #{number})"
-        if base == config.develop:
-            # Into develop the verdict belongs to the ticket: branch-review and CI fixes after it
-            # are not judged again (decide._decide_standalone).
-            github.update_marker(number, review="pass")
         return
 
+    # The findings become review threads on the diff: the next step of the PR workflow fixes what is open.
     comments = [{"path": str(f["path"]), "line": _line(f.get("line")), "side": "RIGHT", "body": str(f["body"])} for f in findings]
     github.post_review(number, sha=sha, body=f"{REVIEW_HEADER_FAIL}\n\n{verdict.get('summary', '')}", comments=comments)
     github.set_status(sha, context=REVIEW_CONTEXT, state="failure", description=f"{len(findings)} findings")
@@ -605,7 +672,10 @@ def _line(value: Any) -> int:
 
 def _latest_findings(github: GitHub, number: int) -> str:
     reviews = github.api(f"repos/{{repo}}/pulls/{number}/reviews?per_page=100", paginate=True) or []
-    failed = [r for r in reviews if (r.get("body") or "").startswith(REVIEW_HEADER_FAIL)]
+    # Only the supervisor's own review: anyone can post a text that starts with the header.
+    failed = [
+        r for r in reviews if (r.get("body") or "").startswith(REVIEW_HEADER_FAIL) and (r.get("user") or {}).get("login") == github.me()
+    ]
     if not failed:
         return "(no findings recorded)"
     latest = failed[-1]
@@ -619,62 +689,100 @@ def _claims_of(config: Config, github: GitHub, issue: int | None) -> str:
     """The REQ-IDs a ticket claims (req-ids); acceptance criteria travel with the findings' issue."""
     if issue is None:
         return ""
-    return ", ".join(_parse(config, github.issue(issue).get("body") or "").scenarios)
+    try:
+        return ", ".join(_parse(config, github.issue(issue).get("body") or "").scenarios)
+    except contract.ContractError:
+        return ""  # an epic is no ticket: it claims nothing of its own
 
 
-# ── review-fix ───────────────────────────────────────────────────────────────
+# ── fix-comments ─────────────────────────────────────────────────────────────
 
 
-def review_fix(ctx: Context, number: int, *, box: sandbox.Box | None = None) -> None:
-    """`box`: the container of the review before it (a chain), else one of its own."""
+def _comment_findings(github: GitHub, number: int, threads: list[dict[str, Any]], *, review_red: bool) -> str:
+    """What the fixer has to work off: every open thread (with its id, so it can answer each), and a red review's text."""
+    lines: list[str] = []
+    for thread in threads:
+        where = f"`{thread['path']}:{thread['line']}`" if thread["path"] else "the PR"
+        first, *replies = thread["comments"] or [{"author": "?", "body": ""}]
+        lines.append(f"- thread `{thread['id']}` at {where}, by {first['author'] or '?'}: {first['body'].strip()}")
+        lines += [f"  - reply by {reply['author'] or '?'}: {reply['body'].strip()}" for reply in replies]
+    if review_red:
+        lines.append(f"\nThe reviewer's last verdict, in full:\n{_latest_findings(github, number)}")
+    return "\n".join(lines) or "(no findings recorded)"
+
+
+def fix_comments(ctx: Context, number: int, *, box: sandbox.Box | None = None) -> None:
+    """Work off every open review thread, whoever wrote it, and say per thread what became of it.
+
+    `box`: the container of the review before it (a chain), else one of its own."""
     config, github = ctx.config, ctx.github
     state = github.read_marker(number)[1]
-    rounds = state.get("review_rounds", 0)
+    rounds = state.get("comment_rounds", 0)
     # Counted before the run: a job killed from outside still used its round.
-    github.update_marker(number, review_rounds=rounds + 1)
+    github.update_marker(number, comment_rounds=rounds + 1)
     pr = github.pull_request(number)
-    head, base = pr["head"]["ref"], pr["base"]["ref"]
-    issue = contract.issue_number_of_branch(head)
+    head, base, sha = pr["head"]["ref"], pr["base"]["ref"], pr["head"]["sha"]
+    issue = _pr_owner(github, head, number)
     key = pr_key(number)
-    log_path = ctx.log_path(f"review-fix-{key}")
+    log_path = ctx.log_path(f"fix-comments-{key}")
+    threads = github.trusted_threads(number)
+    review_red = github.status_of(sha, REVIEW_CONTEXT) == "failure"
 
     workspace.fetch(config)
     try:
         outcome = _run(
             ctx,
             box,
-            job_id=f"review-fix.{key}",
+            job_id=f"fix-comments.{key}",
             step="review-fix",
             kind="review-fix",
-            key=f"review-fix-{key}",
+            key=f"fix-comments-{key}",
             inputs={
                 "pr": number,
                 "issue": issue,
                 "head": head,
                 "base": base,
                 "claims": _claims_of(config, github, issue),
-                "findings": _latest_findings(github, number),
+                "findings": _comment_findings(github, number, threads, review_red=review_red),
             },
             log_path=log_path,
         )
     except CommandError:
         # Container or infrastructure, nothing was fixed: the round is not used up. Otherwise two
-        # such failures in a chain would end in needs-human "red after 2 review fixes".
-        github.update_marker(number, review_rounds=rounds)
+        # such failures in a chain would end in needs-human "comments not worked off".
+        github.update_marker(number, comment_rounds=rounds)
         raise
     if not outcome.ok:
-        github.add_labels(number, NEEDS_HUMAN)
-        github.comment(
-            number,
-            f"🛑 Review fix: hard gate red (`{outcome.kind}`). Log: `{log_path}`\n\n{_fence(outcome.detail)}",
+        _needs_human(
+            ctx,
+            [number, issue],
+            f"Fixing the review comments: hard gate red (`{outcome.kind}`). Log: `{log_path}`\n\n{_fence(outcome.detail)}",
         )
         ctx.result = f"🛑 gate red (`{outcome.kind}`)"
-        if issue is not None:
-            github.add_labels(issue, BLOCKED)
         return
     if outcome.sha is not None:
-        workspace.push(config, outcome.sha, head)
-    ctx.result = "✅ findings addressed, review runs again"
+        _push(ctx, outcome.sha, head, reason="comment fix")
+    _answer_threads(github, threads, outcome.extra.get("answers"), outcome.sha)
+    ctx.result = "✅ comments addressed, review runs again"
+
+
+def _answer_threads(github: GitHub, threads: list[dict[str, Any]], answers: Any, sha: str | None) -> None:
+    """Reply on every thread the fixer answered; resolve those it fixed. Never fails the job: the push is done."""
+    by_id = {str(item.get("id")): item for item in answers if isinstance(item, dict)} if isinstance(answers, list) else {}
+    for thread in threads:
+        answer = by_id.get(thread["id"])
+        if answer is None:
+            continue
+        note = str(answer.get("note") or "").strip()[:500]
+        try:
+            if answer.get("fixed") is True:
+                where = f" in `{sha[:8]}`" if sha else ""
+                github.reply_to_thread(thread["id"], f"✅ Fixed{where}. {note}".strip())
+                github.resolve_thread(thread["id"])
+            else:
+                github.reply_to_thread(thread["id"], f"⚠️ Not changed: {note or 'no reason given'}")
+        except CommandError as error:
+            log(f"thread {thread['id']} not answered: {error.output[-300:]}")
 
 
 # ── resolve ──────────────────────────────────────────────────────────────────
@@ -696,7 +804,7 @@ def resolve(ctx: Context, number: int) -> None:
         kind="resolve",
         key=f"resolve-{key}",
         job_id=f"resolve.{key}",
-        inputs={"pr": number, "issue": contract.issue_number_of_branch(head), "head": head, "base": base},
+        inputs={"pr": number, "issue": _pr_owner(github, head, number), "head": head, "base": base},
         log_path=log_path,
     )
     if outcome.kind == "unresolved":
@@ -708,10 +816,7 @@ def resolve(ctx: Context, number: int) -> None:
         ctx.result = f"⚠️ attempt {attempt}: gate red (`{outcome.kind}`)"
         return
     if outcome.sha is not None:
-        workspace.push(config, outcome.sha, head)
-    if base == config.develop:
-        # A resolved conflict can change what the ticket does: judged again, unlike CI fixes.
-        github.update_marker(number, review=None)
+        _push(ctx, outcome.sha, head, reason="conflict resolved")
     ctx.result = f"🔀 conflict with `{base}` resolved (attempt {attempt})"
 
 
@@ -723,19 +828,17 @@ def _epic(github: GitHub, number: int) -> tuple[dict[str, Any], str]:
     return raw, contract.parse_epic_branch(raw.get("body") or "")
 
 
-def _epic_pr(github: GitHub, number: int, branch: str, develop: str) -> int:
-    """The epic's PR into develop: from the marker, else found by its branch."""
-    pr = github.read_marker(number)[1].get("pr") or github.find_pull_request(head=branch, base=develop)
-    if pr is None:
-        raise CommandError(["epic-pr", str(number)], 1, f"epic #{number} has no PR from `{branch}` into `{develop}`")
-    return int(pr)
-
-
 def epic_finish(ctx: Context, number: int) -> None:
+    """All sub-issues are done: refactor the epic as a whole (branch-review, then the gate) and open its PR into develop."""
     config, github = ctx.config, ctx.github
     raw, branch = _epic(github, number)
     state = github.read_marker(number)[1]
-    github.update_marker(number, finish_attempts=state.get("finish_attempts", 0) + 1)
+    attempts = state.get("finish_attempts", 0)
+    if attempts >= MAX_JOB_ATTEMPTS:
+        _needs_human(ctx, [number], f"Finishing the epic ended {attempts} times without a PR. A human has to look at it.")
+        ctx.result = f"🙋 {attempts} attempts without a PR"
+        return
+    github.update_marker(number, finish_attempts=attempts + 1)
     slug = branch.removeprefix("epic/")
     key = epic_key(number)
     log_path = ctx.log_path(f"epic-finish-{key}")
@@ -750,9 +853,16 @@ def epic_finish(ctx: Context, number: int) -> None:
         log_path=log_path,
     )
     if outcome.kind == "conflict":
-        github.add_labels(number, NEEDS_HUMAN)
-        github.comment(number, f"🛑 `{config.develop}` does not merge into `{branch}` without conflicts.")
+        _needs_human(ctx, [number], f"`{config.develop}` does not merge into `{branch}` without conflicts.")
         ctx.result = f"🛑 conflict with `{config.develop}`"
+        return
+    if not outcome.ok and outcome.kind in ("red", "timeout"):
+        _needs_human(
+            ctx,
+            [number],
+            f"The hard gate is {outcome.kind} after the refactoring of `{branch}`. Log: `{log_path}`\n\n{_fence(outcome.detail)}",
+        )
+        ctx.result = f"🛑 gate {outcome.kind}"
         return
     if not outcome.ok:
         raise CommandError(["runner", "epic-finish"], 1, f"{outcome.kind}: {outcome.detail}")
@@ -765,12 +875,14 @@ def epic_finish(ctx: Context, number: int) -> None:
         f"Epic #{number}\n\n"
         + "\n".join(f"- #{sub['number']} {sub.get('title', '')}" for sub in subs)
         + f"\n\n## {heading}\n\n{contract.epic_plan(raw.get('body') or '', config.spec.contract) or '(none)'}\n\n"
-        "No auto-merge: a human merges after green CI, the description and the live verification."
+        "No auto-merge: a human merges once the pipeline, the review and the live review are green."
     )
     pr = github.find_pull_request(head=branch, base=config.develop) or github.create_pull_request(
         head=branch, base=config.develop, title=raw["title"], body=body
     )
-    github.update_marker(number, pr=pr, fix_rounds=[], live={})
+    # The epic's marker remembers its PR (a merged one closes the epic); the PR's names the epic, whose text its jobs read.
+    github.update_marker(number, pr=pr)
+    github.update_marker(pr, epic=number)
     ctx.result = f"📦 PR #{pr} into `{config.develop}` open"
 
 
@@ -798,56 +910,76 @@ def _collect_ci(github: GitHub, pr: int, red: list[str], ci_dir: Path) -> None:
     (ci_dir / "checks.json").write_text(json.dumps(checks, indent=2), encoding="utf-8")
 
 
-def _fix_pull_request(
-    ctx: Context,
-    *,
-    owner: int,
-    pr: int,
-    branch: str,
-    red: list[str],
-    job_key: str,
-    protected: bool,
-    humans: list[int],
-) -> None:
-    """One CI fix round on a PR into develop (the epic PR, or a standalone ticket's PR).
+def _live_report(github: GitHub, number: int) -> str:
+    """The verdict the live review left on the PR: what its failed check says, lines laid out as a failed-step log."""
+    comments = github.api(f"repos/{{repo}}/issues/{number}/comments?per_page=100", paginate=True) or []
+    # Only the supervisor's own comment: anyone can post a text that starts with the header.
+    mine = [
+        item
+        for item in comments
+        if (item.get("body") or "").startswith("🔎 **Live verification") and (item.get("user") or {}).get("login") == github.me()
+    ]
+    text = (mine[-1].get("body") if mine else "") or "The live review failed; its verdict is not on the PR."
+    return "\n".join(f"{LIVE_CONTEXT}\tlive review\t{line}" for line in text.splitlines() if line.strip())
 
-    `owner` keeps the round counter (the epic issue, or the PR itself); `humans` get
-    `needs-human` when the job finds no progress or a failure develop has too.
+
+def pipeline_error_fix(ctx: Context, number: int, red: list[str]) -> None:
+    """One fix round on every red check of a PR, whichever pipeline job failed (the live review is one of them).
+
+    The attempts are counted per check: the tick sends a PR whose check was fixed `check_fix_attempts`
+    times and is still red to a human. The round history (`fix_rounds`) is for the fixer: it is told when
+    its last round left the same findings.
     """
     config, github = ctx.config, ctx.github
-    state = github.read_marker(owner)[1]
+    pr = github.pull_request(number)
+    head, base = pr["head"]["ref"], pr["base"]["ref"]
+    issue = _pr_owner(github, head, number)
+    state = github.read_marker(number)[1]
+    attempts = {**state.get("fix_attempts", {})}
+    for name in red:
+        attempts[name] = attempts.get(name, 0) + 1
     rounds = [*state.get("fix_rounds", []), {"red": red}]
-    github.update_marker(owner, fix_rounds=rounds)
+    github.update_marker(number, fix_attempts=attempts, fix_rounds=rounds)
     history = [entry["digest"] for entry in rounds[:-1] if isinstance(entry, dict) and entry.get("digest")]
     previous_diff = ""
     if state.get("last_fix_range"):
         previous_diff = run(["git", "-C", str(config.repo_dir), "diff", state["last_fix_range"]], check=False).stdout[-20_000:]
 
-    key = f"pr-fix-{job_key}"
+    key = f"pipeline-error-fix-{pr_key(number)}"
     log_path = ctx.log_path(key)
-    _collect_ci(github, pr, red, ctx.job_dir(key) / "ci")
+    ci_dir = ctx.job_dir(key) / "ci"
+    _collect_ci(github, number, red, ci_dir)
+    if LIVE_CONTEXT in red:
+        # No CI log: the verifier's own report is the finding. Laid out as ci.py reads a failed-step log.
+        (ci_dir / "logs").mkdir(parents=True, exist_ok=True)
+        (ci_dir / "logs" / f"{LIVE_CONTEXT}.log").write_text(_live_report(github, number), encoding="utf-8")
+        checks = json.loads((ci_dir / "checks.json").read_text(encoding="utf-8"))
+        for entry in checks:
+            if entry.get("name") == LIVE_CONTEXT:
+                entry["log"] = f"logs/{LIVE_CONTEXT}.log"
+        (ci_dir / "checks.json").write_text(json.dumps(checks, indent=2), encoding="utf-8")
     workspace.fetch(config)
-    before = workspace.rev(config, f"origin/{branch}")
+    before = workspace.rev(config, f"origin/{head}")
     outcome = run_in_container(
         ctx,
         kind="pr-fix",
         key=key,
-        job_id=f"{'epic-fix' if protected else 'pr-fix'}.{job_key}",
+        job_id=f"pipeline-error-fix.{pr_key(number)}",
         inputs={
-            "pr": pr,
-            "branch": branch,
-            "base": config.develop,
+            "pr": number,
+            "branch": head,
+            "base": base,
             "round": len(rounds),
             "red": red,
             "history": history,
             "previous_diff": previous_diff,
         },
         log_path=log_path,
-        ci_dir=ctx.job_dir(key) / "ci",
+        ci_dir=ci_dir,
     )
     if outcome.extra.get("digest"):
         rounds[-1] = {**rounds[-1], "digest": str(outcome.extra["digest"])}
-        github.update_marker(owner, fix_rounds=rounds)
+        github.update_marker(number, fix_rounds=rounds)
 
     if outcome.kind in ("no-progress", "preexisting"):
         reason = (
@@ -855,9 +987,7 @@ def _fix_pull_request(
             if outcome.kind == "no-progress"
             else f"Pre-existing: these findings are red on `{config.develop}` too and do not belong in this PR."
         )
-        for number in humans:
-            github.add_labels(number, NEEDS_HUMAN)
-        github.comment(owner, f"🙋 `{NEEDS_HUMAN}`: {reason} Log: `{log_path}`\n\n{_fence(outcome.detail)}")
+        _needs_human(ctx, [number, issue], f"{reason} Log: `{log_path}`\n\n{_fence(outcome.detail)}")
         ctx.result = f"🙋 round {len(rounds)}: {'no progress' if outcome.kind == 'no-progress' else 'pre-existing'}"
         return
     if outcome.kind == "empty" or (outcome.ok and outcome.sha is None):
@@ -866,92 +996,15 @@ def _fix_pull_request(
     if not outcome.ok:
         raise CommandError(["runner", "pr-fix"], 1, f"{outcome.kind}: {outcome.detail}")
     assert outcome.sha is not None
-    if protected:
-        workspace.push_protected(config, outcome.sha, branch, github, f"fix round {len(rounds)}")
-    else:
-        workspace.push(config, outcome.sha, branch)
-    github.update_marker(owner, last_fix_range=f"{before}..{outcome.sha}")
+    _push(ctx, outcome.sha, head, reason=f"fix round {len(rounds)}")
+    github.update_marker(number, last_fix_range=f"{before}..{outcome.sha}")
     local = "green" if outcome.gate_ok else f"red (`{outcome.detail}`)"
     ctx.result = (
         f"🔧 round {len(rounds)} pushed: {outcome.extra.get('findings', '?')} findings from {', '.join(red)}, local re-check {local}"
     )
 
 
-def epic_fix(ctx: Context, number: int, red: list[str]) -> None:
-    config, github = ctx.config, ctx.github
-    _, branch = _epic(github, number)
-    pr = _epic_pr(github, number, branch, config.develop)
-    _fix_pull_request(ctx, owner=number, pr=pr, branch=branch, red=red, job_key=epic_key(number), protected=True, humans=[number, pr])
-
-
-# ── standalone ticket into develop ───────────────────────────────────────────
-
-
-def pr_finish(ctx: Context, number: int) -> None:
-    """After a green review: merge develop in and run the branch-review refactoring, once."""
-    config, github = ctx.config, ctx.github
-    state = github.read_marker(number)[1]
-    github.update_marker(number, finish_attempts=state.get("finish_attempts", 0) + 1)
-    head = github.pull_request(number)["head"]["ref"]
-    issue = contract.issue_number_of_branch(head)
-    key = pr_key(number)
-    log_path = ctx.log_path(f"pr-finish-{key}")
-
-    workspace.fetch(config)
-    outcome = run_in_container(
-        ctx,
-        kind="branch-review",
-        key=f"pr-finish-{key}",
-        job_id=f"pr-finish.{key}",
-        inputs={
-            "branch": head,
-            "subject": f"ticket #{issue}" if issue is not None else f"PR #{number}",
-            "slug": head.split("/", 1)[-1],
-        },
-        log_path=log_path,
-    )
-    if outcome.kind == "conflict":
-        for target in (number, issue):
-            if target is not None:
-                github.add_labels(target, NEEDS_HUMAN)
-        github.comment(number, f"🛑 `{config.develop}` does not merge into `{head}` without conflicts.")
-        ctx.result = f"🛑 conflict with `{config.develop}`"
-        return
-    if not outcome.ok:
-        raise CommandError(["runner", "branch-review"], 1, f"{outcome.kind}: {outcome.detail}")
-    if outcome.sha is not None:
-        workspace.push(config, outcome.sha, head)
-    github.update_marker(number, finished=True)
-    ctx.result = f"🧹 `{config.develop}` merged, refactored"
-
-
-def pr_fix(ctx: Context, number: int, red: list[str]) -> None:
-    head = ctx.github.pull_request(number)["head"]["ref"]
-    issue = contract.issue_number_of_branch(head)
-    _fix_pull_request(
-        ctx,
-        owner=number,
-        pr=number,
-        branch=head,
-        red=red,
-        job_key=pr_key(number),
-        protected=False,
-        humans=[number, *([issue] if issue is not None else [])],
-    )
-
-
-def epic_sync(ctx: Context, number: int) -> None:
-    """The epic PR fell behind develop (strict ruleset): merge develop in, so CI and live run anew."""
-    github, develop = ctx.github, ctx.config.develop
-    _, branch = _epic(github, number)
-    with sandbox.container(ctx.config, f"epic-sync.{epic_key(number)}") as box:
-        merged = _merge_develop_into(ctx, box, branch)
-    if not merged:
-        github.add_labels(number, NEEDS_HUMAN)
-        github.comment(number, f"🛑 `{develop}` moved on and does not merge into `{branch}` without conflicts.")
-        ctx.result = f"🛑 conflict with `{develop}`"
-        return
-    ctx.result = f"🔄 `{develop}` merged, CI and live verification run again"
+# ── descriptions and the live review ─────────────────────────────────────────
 
 
 def _deliverables_of_subs(config: Config, github: GitHub, epic: int) -> list[str]:
@@ -1023,36 +1076,6 @@ def _describe(
     ctx.result = f"📝 written, recommendation `{recommendation or 'unknown'}`"
 
 
-def epic_describe(ctx: Context, number: int) -> None:
-    """The description, then the live verification in the same container (describe judges nothing of it)."""
-    github = ctx.github
-    _, branch = _epic(github, number)
-    pr_number = _epic_pr(github, number, branch, ctx.config.develop)
-    with sandbox.container(ctx.config, f"epic-describe.{epic_key(number)}") as box:
-        _epic_describe(ctx, box, number, pr_number)
-        _continue(
-            ctx,
-            "epic-describe",
-            lambda: snapshot.epic(github, ctx.config, number),
-            lambda: live_verify(ctx, number, box=box),
-        )
-
-
-def _epic_describe(ctx: Context, box: sandbox.Box, number: int, pr_number: int) -> None:
-    github = ctx.github
-    _describe(
-        ctx,
-        box,
-        marker_number=number,
-        pr_number=pr_number,
-        epic=True,
-        subject=f"epic #{number}",
-        key=epic_key(number),
-        deliverables=_deliverables_of_subs(ctx.config, github, number),
-        owner=number,
-    )
-
-
 def _ticket_deliverables(config: Config, github: GitHub, issue: int | None) -> tuple[list[str], str]:
     """What the ticket behind a standalone PR had to deliver, and its body."""
     if issue is None:
@@ -1064,32 +1087,75 @@ def _ticket_deliverables(config: Config, github: GitHub, issue: int | None) -> t
         return [], body
 
 
+@dataclass(frozen=True)
+class _Subject:
+    """What a PR is about, for the description and the live review: its ticket, or (an epic's own PR) the epic."""
+
+    text: str
+    deliverables: list[str]
+    # Whose provenance block the PR text carries (the ticket, or the epic).
+    owner: int
+    epic: bool
+    # What must hold, in the text of the issue.
+    plan: str
+
+
+def _subject_of(ctx: Context, number: int) -> _Subject:
+    config, github = ctx.config, ctx.github
+    head = github.pull_request(number)["head"]["ref"]
+    epic_number = github.read_marker(number)[1].get("epic") if head.startswith("epic/") else None
+    if epic_number is not None:
+        raw = github.issue(epic_number)
+        return _Subject(
+            text=f"epic #{epic_number}",
+            deliverables=_deliverables_of_subs(config, github, epic_number),
+            owner=epic_number,
+            epic=True,
+            plan=contract.epic_plan(raw.get("body") or "", config.spec.contract),
+        )
+    issue = contract.issue_number_of_branch(head)
+    deliverables, body = _ticket_deliverables(config, github, issue)
+    return _Subject(
+        text=f"ticket #{issue}" if issue is not None else f"PR #{number}",
+        deliverables=deliverables,
+        owner=issue if issue is not None else number,
+        epic=False,
+        # A standalone ticket has no plan of its own; its whole text says what must hold.
+        plan=contract.epic_plan(body, config.spec.contract) or body,
+    )
+
+
+# ── pr-describe ──────────────────────────────────────────────────────────────
+
+
 def pr_describe(ctx: Context, number: int) -> None:
-    """The description, then the live verification in the same container (describe judges nothing of it)."""
+    """The description, then the live review in the same container (describe judges nothing of it)."""
     with sandbox.container(ctx.config, f"pr-describe.{pr_key(number)}") as box:
         _pr_describe(ctx, box, number)
         _continue(
             ctx,
             "pr-describe",
             lambda: snapshot.pull_request(ctx.github, ctx.config, number),
-            lambda: pr_live_verify(ctx, number, box=box),
+            lambda: live_review(ctx, number, box=box),
         )
 
 
 def _pr_describe(ctx: Context, box: sandbox.Box, number: int) -> None:
-    github = ctx.github
-    issue = contract.issue_number_of_branch(github.pull_request(number)["head"]["ref"])
-    deliverables, _ = _ticket_deliverables(ctx.config, github, issue)
+    subject = _subject_of(ctx, number)
     _describe(
         ctx,
         box,
         marker_number=number,
         pr_number=number,
-        subject=f"ticket #{issue}" if issue is not None else f"PR #{number}",
+        subject=subject.text,
         key=pr_key(number),
-        deliverables=deliverables,
-        owner=issue if issue is not None else number,
+        deliverables=subject.deliverables,
+        owner=subject.owner,
+        epic=subject.epic,
     )
+
+
+# ── live-review ──────────────────────────────────────────────────────────────
 
 
 def _live_row(step: dict, urls: dict[str, str] | None = None) -> str:
@@ -1153,10 +1219,12 @@ def _live(
     key: str,
     deliverables: list[str],
     plan: str,
-    labelled: list[int],
     box: sandbox.Box | None,
 ) -> None:
     """The independent live verification of one head; the verdict is a PR comment and a status.
+
+    A verification that fails or gives no verdict is a red check (`live-verification`), like any other: the PR
+    workflow sends it to the fixer, and to a human once the check's fix attempts are spent.
 
     `box`: the container of the description before it (a chain), else one of its own."""
     config, github = ctx.config, ctx.github
@@ -1172,7 +1240,7 @@ def _live(
     outcome = _run(
         ctx,
         box,
-        job_id=f"{'live-verify' if key.startswith('epic') else 'pr-live-verify'}.{key}",
+        job_id=f"live-review.{key}",
         step="live-verify",
         kind="live-verify",
         key=f"live-verify-{key}-{sha[:8]}",
@@ -1227,42 +1295,18 @@ def _live(
     )
     github.update_marker(marker_number, live={**live, sha: "pass" if passed else "fail"})
     ctx.result = f"{'✅' if passed else '❌'} `{outcome_label or 'NO VERDICT'}` for `{sha[:8]}`"
-    if not passed:
-        for target in labelled:
-            github.add_labels(target, NEEDS_HUMAN)
 
 
-def live_verify(ctx: Context, number: int, *, box: sandbox.Box | None = None) -> None:
-    github = ctx.github
-    raw, branch = _epic(github, number)
-    pr_number = _epic_pr(github, number, branch, ctx.config.develop)
-    _live(
-        ctx,
-        marker_number=number,
-        pr_number=pr_number,
-        subject=f"epic #{number}",
-        key=epic_key(number),
-        deliverables=_deliverables_of_subs(ctx.config, github, number),
-        plan=contract.epic_plan(raw.get("body") or "", ctx.config.spec.contract),
-        labelled=[number, pr_number],
-        box=box,
-    )
-
-
-def pr_live_verify(ctx: Context, number: int, *, box: sandbox.Box | None = None) -> None:
-    """A standalone PR into develop gets the same gate as an epic PR."""
-    github = ctx.github
-    issue = contract.issue_number_of_branch(github.pull_request(number)["head"]["ref"])
-    deliverables, body = _ticket_deliverables(ctx.config, github, issue)
+def live_review(ctx: Context, number: int, *, box: sandbox.Box | None = None) -> None:
+    """The independent live verification of a main PR's head, whether a standalone task's or the epic's."""
+    subject = _subject_of(ctx, number)
     _live(
         ctx,
         marker_number=number,
         pr_number=number,
-        subject=f"ticket #{issue}" if issue is not None else f"PR #{number}",
+        subject=subject.text,
         key=pr_key(number),
-        deliverables=deliverables,
-        # A standalone ticket has no plan of its own; its whole text says what must hold.
-        plan=contract.epic_plan(body, ctx.config.spec.contract) or body,
-        labelled=[number, *([issue] if issue is not None else [])],
+        deliverables=subject.deliverables,
+        plan=subject.plan,
         box=box,
     )

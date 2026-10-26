@@ -10,24 +10,18 @@ import json
 import re
 from importlib import resources
 from pathlib import Path
+from urllib.parse import unquote
 
 from ticketloop import graph
 from ticketloop.config import Config
 
-SKIP = {"Legend", "Overview"}
-
-SHORT_TITLES = {
-    "Ticket": "Ticket",
-    "Sub-PR (task branch into its epic)": "Sub-PR",
-    "Standalone PR (a ticket straight into the integration branch)": "Standalone PR",
-    "Epic": "Epic",
-    "Issue whose PR was merged": "Issue nach Merge",
-    "Flows-PR (the generated .ticketloop/FLOWS.md)": "Flows-PR",
-}
+SKIP = {"Legend"}
+# The workflows the tick runs: a group of their own in the page.
+GROUPS = {"Tick": "tick", "Aufräumen": "tick", "PR bearbeiten": "tick"}
+SHORT_TITLES: dict[str, str] = {}
 
 KIND_PREFIXES = (
-    "andere lifecycle, ",
-    "andere lifecycle",
+    "unter-workflow",
     "job-ende",
     "zustand. ",
     "zustand",
@@ -74,62 +68,119 @@ def split_detail(raw: str) -> tuple[str, str]:
     return text, outside
 
 
+def _unescape(value: str) -> str:
+    return (
+        value.replace("#quot;", '"')
+        .replace("#lt;", "<")
+        .replace("#gt;", ">")
+        .replace("#124;", "|")
+        .replace("#91;", "[")
+        .replace("#93;", "]")
+        .replace("#58;", ":")
+        .replace("#45;", "-")
+    )
+
+
+def _split_label(label: str) -> tuple[str, str]:
+    title, marker, tail = label.partition("<br/><small>")
+    detail = ""
+    if marker:
+        small = re.match(r"^(.*)</small>$", tail.strip(), flags=re.S)
+        detail = small.group(1) if small else tail.strip()
+    return _unescape(title).replace("<br/>", " ").replace("<br>", " "), _unescape(detail)
+
+
+_SHAPES = (
+    r'\(\("(.*)"\)\)',
+    r'\[\["(.*)"\]\]',
+    r'\{\{"(.*)"\}\}',
+    r'\{"(.*)"\}',
+    r'\[\("(.*)"\)\]',
+    r'\("(.*)"\)',
+    r'\["(.*)"\]',
+)
+# A node written into an edge line (`a --> b{"text"}`) as well as on a line of its own.
+_ENDPOINT = r'(\w+(?:\(\(".*?"\)\)|\[\[".*?"\]\]|\{\{".*?"\}\}|\{".*?"\}|\[\(".*?"\)\]|\(".*?"\)|\[".*?"\])?)'
+_EDGES = (
+    (re.compile(rf"^{_ENDPOINT} -->\|(.*)\| {_ENDPOINT}$"), 1, 3, 2),
+    (re.compile(rf"^{_ENDPOINT} -\. (.+?) \.-> {_ENDPOINT}$"), 1, 3, 2),
+    (re.compile(rf"^{_ENDPOINT} --> {_ENDPOINT}$"), 1, 2, None),
+)
+
+
+# What a node of a drawing without classes is, by its shape: a double frame is another workflow, a circle an end.
+_SHAPE_KIND = {0: "ended", 1: "foreign", 2: "agent"}
+
+
+def _declaration(text: str) -> tuple[str, str, str] | None:
+    """`id`, label and default kind of a node written as `id("text")` and so on; None if `text` is no node."""
+    for index, shape in enumerate(_SHAPES):
+        match = re.match(rf"^(\w+){shape}$", text)
+        if match:
+            return match.group(1), match.group(2), _SHAPE_KIND.get(index, "")
+    return None
+
+
 def parse_mermaid(body: str) -> tuple[list[dict], list[dict], str | None]:
     nodes: dict[str, dict] = {}
     order: list[str] = []
     edges: list[dict] = []
-    start = None
+
+    def add_node(nid: str, label: str, kind: str = "") -> None:
+        title, detail = _split_label(label)
+        body_text, outside = split_detail(detail)
+        nodes[nid] = {
+            "id": nid,
+            "title": title,
+            "kind": kind,
+            "detail": body_text,
+            "outside": outside,
+            "note": "",
+            "summary": "",
+            "does": "",
+            "limit": "",
+            "href": "",
+            "rows": [],
+            "effect": "",
+            "settings": [],
+            "jobinfo": {},
+            "job": "",
+        }
+        order.append(nid)
+
+    def endpoint(text: str) -> str:
+        declared = _declaration(text)
+        if declared is not None and declared[0] not in nodes:
+            add_node(*declared)
+        return declared[0] if declared is not None else text
+
     for raw in body.splitlines():
         line = raw.strip()
-        if (
-            not line
-            or line.startswith("%%")
-            or line.startswith("classDef")
-            or line.startswith("direction")
-            or line.startswith("stateDiagram")
-        ):
+        if not line or line.startswith("%%") or line.startswith("classDef") or line.startswith("flowchart") or line.startswith("style "):
             continue
-        state = re.match(r'^state "(.*)" as (\w+)$', line)
-        if state:
-            title, nid = state.group(1), state.group(2)
-            nodes[nid] = {
-                "id": nid,
-                "title": title,
-                "kind": "",
-                "detail": "",
-                "outside": "",
-                "note": "",
-                "summary": "",
-                "does": "",
-                "limit": "",
-                "href": "",
-                "rows": [],
-            }
-            order.append(nid)
+        declared = _declaration(line)
+        if declared is not None:
+            add_node(*declared)
             continue
-        detail = re.match(r"^(\w+) : (.+)$", line)
-        if detail and detail.group(1) in nodes:
-            body_text, outside = split_detail(detail.group(2))
-            nodes[detail.group(1)]["detail"] = body_text
-            nodes[detail.group(1)]["outside"] = outside
-            continue
-        started = re.match(r"^\[\*\] --> (\w+)$", line)
-        if started:
-            start = started.group(1)
-            continue
-        edge = re.match(r"^(\w+) --> (\w+)(?: : (.+))?$", line)
-        if edge:
-            edges.append({"from": edge.group(1), "to": edge.group(2), "label": (edge.group(3) or "").strip()})
-            continue
-        click = re.match(r'^click (\w+) "#([^"]+)"', line)
-        if click and click.group(1) in nodes:
-            nodes[click.group(1)]["href"] = click.group(2)
-            continue
-        klass = re.match(r"^class ([\w,]+) (\w+)$", line)
-        if klass:
-            for nid in klass.group(1).split(","):
-                if nid in nodes:
-                    nodes[nid]["kind"] = klass.group(2)
+        for pattern, source_group, target_group, label_group in _EDGES:
+            edge = pattern.match(line)
+            if edge:
+                source, target = endpoint(edge.group(source_group)), endpoint(edge.group(target_group))
+                label = _unescape(edge.group(label_group)) if label_group else ""
+                edges.append({"from": source, "to": target, "label": label.strip()})
+                break
+        else:
+            click = re.match(r'^click (\w+) "#([^"]+)"', line)
+            if click and click.group(1) in nodes:
+                nodes[click.group(1)]["href"] = unquote(click.group(2))
+                continue
+            klass = re.match(r"^class ([\w,]+) (\w+)$", line)
+            if klass:
+                for nid in klass.group(1).split(","):
+                    if nid in nodes:
+                        nodes[nid]["kind"] = klass.group(2)
+    targets = {edge["to"] for edge in edges}
+    start = next((nid for nid in order if nid not in targets), None)
     return [nodes[nid] for nid in order], edges, start
 
 
@@ -165,11 +216,43 @@ def find_node(nodes: list[dict], title: str) -> dict | None:
     return hits[0] if hits else None
 
 
+def _row_node(by_id: dict[str, dict], row: list[str]) -> dict | None:
+    match = re.fullmatch(r"`(\w+)`", row[0].strip()) if row else None
+    return by_id.get(match.group(1)) if match else None
+
+
+def apply_conditions(nodes: list[dict], rows: list[list[str]]) -> None:
+    """The tables a workflow's nodes are described by, keyed by node id.
+
+    `| Knoten | Bedingungen |`: what a question asks; `| Knoten | Wirkung |`: what an action or job changes;
+    `| Knoten | Einstellung | Wert | Bedeutung |`: the project setting a question depends on;
+    `| Knoten | Job | Modelle | ... |`: what is behind a job. Shown when the node is selected."""
+    by_id = {node["id"]: node for node in nodes}
+    header = [plain(cell) for cell in rows[0]]
+    for row in rows[2:]:
+        node = _row_node(by_id, row)
+        if node is None or len(row) < 2:
+            continue
+        kind = header[1].lower()
+        if kind == "bedingungen":
+            node["summary"] = plain(" | ".join(row[1:]))
+        elif kind == "wirkung":
+            node["effect"] = plain(" | ".join(row[1:]))
+        elif kind == "einstellung":
+            node["settings"].append({"key": plain(row[1]), "value": plain(row[2]), "meaning": plain(row[3]) if len(row) > 3 else ""})
+        elif kind == "job":
+            node["jobinfo"] = {column: plain(cell) for column, cell in zip(header[2:], row[2:], strict=False)}
+            node["job"] = plain(row[1])
+
+
 def apply_table(nodes: list[dict], table_lines: list[str]) -> None:
     rows = [split_row(line) for line in table_lines if line.strip()]
     if len(rows) < 2:
         return
     header = [plain(cell).lower() for cell in rows[0]]
+    if header and header[0] == "knoten":
+        apply_conditions(nodes, rows)
+        return
     last: dict | None = None
     for row in rows[2:]:
         if not any(row):
@@ -230,20 +313,21 @@ def parse_section(section: str, group: str) -> dict | None:
     if buf:
         blurbs.append(plain(" ".join(buf)))
     nodes, edges, start = parse_mermaid(mermaid)
-    table: list[str] = []
+    tables: list[list[str]] = []
     notes: list[tuple[str, str]] = []
     in_table = False
     for line in tail.splitlines():
         if line.strip().startswith("|"):
+            if not in_table:
+                tables.append([])
             in_table = True
-            table.append(line)
+            tables[-1].append(line)
             continue
-        if in_table and not line.strip():
-            in_table = False
+        in_table = False  # a table ends at the first line that is none of its rows
         note = re.match(r"^- \*\*(.+?)\*\*: (.+)$", line.strip())
         if note:
             notes.append((note.group(1).strip(), plain(note.group(2))))
-    if table:
+    for table in tables:
         apply_table(nodes, table)
     for key, text in notes:
         node = find_node(nodes, key)
@@ -256,11 +340,12 @@ def parse_section(section: str, group: str) -> dict | None:
         "id": slugify(title),
         "title": title,
         "short": SHORT_TITLES.get(title, title),
-        "group": group,
+        "group": GROUPS.get(title, group),
         "blurb": [blurb for blurb in blurbs if blurb],
         "nodes": nodes,
         "edges": edges,
         "start": start,
+        "layout": "dagre" if any(edge["from"] == edge["to"] for edge in edges) else "elk",
         "mermaid": rewrite_mermaid(mermaid),
     }
 
@@ -274,7 +359,7 @@ def parse_markdown(text: str, *, title: str) -> dict:
         if not section.strip() or section.startswith("## Jobs"):
             continue
         level = 3 if section.startswith("### ") else 2
-        diagram = parse_section(section, "job" if level == 3 else "lifecycle")
+        diagram = parse_section(section, "job" if level == 3 else "tick")
         if diagram:
             diagrams.append(diagram)
     ids = {diagram["id"] for diagram in diagrams}

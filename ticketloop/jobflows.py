@@ -474,7 +474,11 @@ def _review_fix_prepare(j: Job) -> str:
 
 
 def _review_fix_agent(j: Job) -> str:
-    _agent(j, "review-fix")
+    raw = _agent(j, "review-fix")
+    answers = raw.get("answers")
+    if isinstance(answers, list):
+        # What became of each review thread: the supervisor replies on it and resolves the fixed ones.
+        j.result["extra"]["answers"] = [item for item in answers if isinstance(item, dict)]
     j.box.call("commit", message=f"fix: address review findings (#{j.inputs['issue']})")
     return "done"
 
@@ -604,6 +608,12 @@ def _branch_review_commit(j: Job) -> str:
     return "done"
 
 
+def _branch_review_gate(j: Job) -> None:
+    i = j.inputs
+    develop = j.config.develop
+    _gate(j, base=develop, context=f"Refactoring of {i['subject']} on branch `{i['branch']}` (base `{develop}`).")
+
+
 BRANCH_REVIEW = flow(
     "branch-review",
     "branch-review",
@@ -617,8 +627,10 @@ BRANCH_REVIEW = flow(
             does=AGENT,
             label="Claude Code: the refactoring pass over the branch's diff",
         ),
-        step("commit", _branch_review_commit, {"done": end("ok")}, label="commit"),
+        step("commit", _branch_review_commit, {"done": "gate"}, label="commit"),
+        step("gate", sub(GATE, enter=_branch_review_gate, leave=_leave_gate), GATE_ENDS, label="hard gate"),
     ],
+    note="the refactoring changes code: it passes the gate again before it leaves the container",
 )
 
 
@@ -827,19 +839,15 @@ ALL_FLOWS: tuple[Flow, ...] = (*FLOWS.values(), *SUB_FLOWS)
 
 # Which flows a job (model.JOB_KINDS) runs, in order; a chained step (model.CHAINS) is its own job.
 JOB_FLOWS: dict[str, tuple[str, ...]] = {
-    "implement": ("sync", "implement"),
-    "review": ("review",),
-    "review-fix": ("review-fix",),
-    "resolve": ("resolve",),
-    "pr-finish": ("branch-review",),
-    "pr-fix": ("pr-fix",),
+    "implement-subissue": ("sync", "implement"),
+    "implement-issue": ("implement", "branch-review"),
     "epic-finish": ("branch-review",),
-    "epic-fix": ("pr-fix",),
-    "epic-sync": ("sync",),
-    "epic-describe": ("pr-describe",),
-    "live-verify": ("live-verify",),
+    "resolve": ("resolve",),
+    "pipeline-error-fix": ("pr-fix",),
+    "fix-comments": ("review-fix",),
+    "review": ("review",),
     "pr-describe": ("pr-describe",),
-    "pr-live-verify": ("live-verify",),
+    "live-review": ("live-verify",),
 }
 
 

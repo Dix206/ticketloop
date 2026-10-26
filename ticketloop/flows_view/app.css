@@ -163,14 +163,30 @@ button, a { font: inherit; color: inherit; }
   max-width: none;
   height: auto;
 }
-.diagram g[id*="-state-"] { cursor: pointer; }
+.diagram g.node { cursor: pointer; }
+.diagram g.node .node-scale {
+  transform-origin: 0 0;
+  transition: transform 120ms ease;
+}
+.diagram g.node:hover .node-scale { transform: scale(1.05); }
+.diagram path.flowchart-link { cursor: pointer; }
+.diagram path.edge-hit.is-hot {
+  stroke: rgba(37, 99, 235, 0.16) !important;
+  stroke-width: 14px !important;
+}
+.diagram path.flowchart-link:hover,
+.diagram path.flowchart-link.is-hot {
+  stroke: #2563eb !important;
+  stroke-width: 3.6px !important;
+}
+.diagram g.edgeLabel.is-hot span { color: #2563eb !important; font-weight: 700; }
 .diagram g.is-selected {
   outline: 2px solid var(--ink);
   outline-offset: 4px;
 }
-.diagram g.is-selected > rect,
-.diagram g.is-selected > path,
-.diagram g.is-selected > polygon {
+.diagram g.is-selected rect,
+.diagram g.is-selected path,
+.diagram g.is-selected polygon {
   stroke-width: 3px !important;
 }
 
@@ -198,8 +214,11 @@ button, a { font: inherit; color: inherit; }
 .zoom-bar button:hover { background: var(--paper); }
 
 .swatch[data-kind="state"] { background: #fafafa; border-color: #52525b; }
-.swatch[data-kind="ask"] { background: #fef9c3; border-color: #a16207; }
+.swatch[data-kind="ask"] { background: #fef9c3; border-color: #a16207; border-radius: 1px; transform: rotate(45deg) scale(0.82); }
 .swatch[data-kind="job"] { background: #ccfbf1; border-color: #0f766e; }
+.swatch[data-kind="action"] { background: #ffedd5; border-color: #9a3412; }
+.swatch[data-kind="handoff"] { background: #ede9fe; border-color: #6d28d9; }
+.swatch[data-kind="container"] { background: rgba(224, 242, 254, 0.45); border-color: #7dd3fc; border-style: dashed; }
 .swatch[data-kind="agent"] { background: #dbeafe; border-color: #1d4ed8; }
 .swatch[data-kind="abschluss"] { background: #ffedd5; border-color: #9a3412; }
 .swatch[data-kind="waits"] { background: #fafafa; border-color: #52525b; border-style: dashed; }
@@ -231,6 +250,8 @@ button, a { font: inherit; color: inherit; }
 .open { border: 0; font-weight: 600; padding: 10px 12px; }
 .open[data-kind="job"] { background: #0f766e; color: #f0fdfa; }
 .open[data-kind="foreign"] { background: #7e22ce; color: #faf5ff; }
+.open[data-kind="action"],
+.open[data-kind="handoff"],
 .open[data-kind="agent"],
 .open[data-kind="abschluss"],
 .open[data-kind="state"],
@@ -289,3 +310,24 @@ button, a { font: inherit; color: inherit; }
     overflow: visible;
   }
 }
+
+/* The sandbox frame of a job's drawing ("Im Container"): light and see-through, so the steps inside stay the point. */
+.diagram svg rect.subgraph {
+  fill: rgba(224, 242, 254, 0.32) !important;
+  stroke: #7dd3fc !important;
+  stroke-width: 1px !important;
+  stroke-dasharray: 4 3;
+}
+.diagram svg g.subgraph .label text,
+.diagram svg g.subgraph .label span {
+  fill: #0369a1;
+  color: #0369a1;
+}
+
+/* What is behind a node: its effect, the settings it depends on, and (a job) models, counters and limits. */
+.inspector .detail { margin-top: 14px; padding-top: 10px; border-top: 1px solid #e4e4e7; }
+.inspector .detail h3 { margin: 0 0 6px; font-size: 12px; font-weight: 600; letter-spacing: 0.04em; text-transform: uppercase; color: #52525b; }
+.inspector .detail p { margin: 0; }
+.inspector .detail dl { margin: 0; }
+.inspector .detail dt { margin-top: 8px; font-size: 12px; color: #71717a; }
+.inspector .detail dd { margin: 2px 0 0; font-size: 13.5px; line-height: 1.45; }

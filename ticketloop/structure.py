@@ -1,14 +1,4 @@
-"""Structural checks of the declared lifecycles and flows: what the pictures promise must hold.
-
-Lifecycles (`problems`):
-
-- every guard has a label and every state a unique name;
-- every transition yields a known job or action;
-- every `leads_to` names an existing state (`state`, or `lifecycle:state`);
-- every state is reachable: an entry state, the target of a job's `leads_to`, or entered from
-  outside the loop (`entered_by`);
-- every loop through jobs passes a state with a limited transition, so no item cycles forever;
-- every strategy a transition depends on is a known strategy.
+"""Structural checks of what the pictures promise: the flows inside a job, and the workflows of the tick.
 
 Flows inside a job (`flow_problems`):
 
@@ -18,35 +8,17 @@ Flows inside a job (`flow_problems`):
 - every loop passes a step with a limit;
 - a step that runs a flow has a transition for each of that flow's ends;
 - every job kind names the flows it runs, and every flow is run by a job or by another flow.
+
+The workflows (`workflow_problems`): the drawings in `ticketloop/workflows/` follow their dialect
+(workflow.py), every node has its function in rules.py and every function its node (engine.py).
 """
 
 from __future__ import annotations
 
 from collections.abc import Iterable, Mapping
 
+from ticketloop import engine, workflow
 from ticketloop.flow import AGENT, BOX, HOST, Flow, is_end
-from ticketloop.lifecycle import STRATEGIES, Lifecycle, lead_ref
-from ticketloop.model import ACTION_KINDS, JOB_KINDS
-
-
-def _resolve(ref: str, lifecycle: Lifecycle, by_name: dict[str, Lifecycle]) -> tuple[str, str] | None:
-    lc_name, _, state_name = ref.rpartition(":")
-    target = by_name.get(lc_name) if lc_name else lifecycle
-    if target is None or state_name not in {state.name for state in target.states}:
-        return None
-    return target.name, state_name
-
-
-def edges(lifecycle: Lifecycle) -> dict[str, set[str]]:
-    """state → states its jobs lead to, within the lifecycle."""
-    graph: dict[str, set[str]] = {state.name: set() for state in lifecycle.states}
-    for state in lifecycle.states:
-        for transition in state.transitions:
-            for lead in transition.then.leads_to:
-                ref = lead_ref(lead)
-                if ":" not in ref and ref in graph:  # unknown names are reported by `problems`
-                    graph[state.name].add(ref)
-    return graph
 
 
 def _groups(graph: dict[str, set[str]]) -> list[list[str]]:
@@ -87,56 +59,6 @@ def _groups(graph: dict[str, set[str]]) -> list[list[str]]:
 
 def _loops(graph: dict[str, set[str]]) -> list[list[str]]:
     return [group for group in _groups(graph) if len(group) > 1 or group[0] in graph[group[0]]]
-
-
-def _cycles_without_limit(lifecycle: Lifecycle) -> list[list[str]]:
-    """Loops of states none of whose states has a limited transition."""
-    bad = []
-    for group in _loops(edges(lifecycle)):
-        if not any(t.limit for name in group for t in lifecycle.state(name).transitions):
-            bad.append(sorted(group))
-    return bad
-
-
-def problems(lifecycles: Iterable[Lifecycle]) -> list[str]:
-    lifecycles = tuple(lifecycles)
-    by_name = {lc.name: lc for lc in lifecycles}
-    found: list[str] = []
-    reached: set[tuple[str, str]] = set()
-    for lc in lifecycles:
-        names = [state.name for state in lc.states]
-        if len(names) != len(set(names)):
-            found.append(f"{lc.name}: duplicate state names")
-        for entry in lc.entry:
-            if entry not in names:
-                found.append(f"{lc.name}: entry state {entry!r} does not exist")
-        for state in lc.states:
-            where = f"{lc.name}:{state.name}"
-            if not state.when.label:
-                found.append(f"{where}: state condition has no label")
-            for transition in state.transitions:
-                if not transition.guard.label:
-                    found.append(f"{where}: transition without a label")
-                kind = transition.then.kind
-                if kind and kind not in JOB_KINDS and kind not in ACTION_KINDS:
-                    found.append(f"{where}: unknown job or action {kind!r}")
-                if transition.strategy is not None and transition.strategy[0] not in STRATEGIES:
-                    found.append(f"{where}: unknown strategy {transition.strategy[0]!r}")
-                for lead in transition.then.leads_to:
-                    ref = lead_ref(lead)
-                    target = _resolve(ref, lc, by_name)
-                    if target is None:
-                        found.append(f"{where}: leads to unknown state {ref!r}")
-                    else:
-                        reached.add(target)
-    for lc in lifecycles:
-        for state in lc.states:
-            key = (lc.name, state.name)
-            if state.name not in lc.entry and not state.entered_by and key not in reached:
-                found.append(f"{lc.name}:{state.name}: unreachable (no entry, no job leads here, no outside event)")
-        for group in _cycles_without_limit(lc):
-            found.append(f"{lc.name}: loop {' → '.join(group)} has no limit")
-    return found
 
 
 def flow_edges(flow: Flow) -> dict[str, set[str]]:
@@ -199,3 +121,14 @@ def flow_problems(flows: Iterable[Flow], job_flows: Mapping[str, Iterable[str]],
         if flow.name not in used:
             found.append(f"{flow.name}: run by no job and no flow")
     return found
+
+
+def workflow_problems() -> list[str]:
+    """What is wrong with the workflows of the core: their drawings, and how rules.py binds them."""
+    found: list[str] = []
+    for name in workflow.WORKFLOWS:
+        try:
+            found += workflow.problems(workflow.parse(workflow.read(name), name))
+        except workflow.WorkflowError as error:
+            found.append(str(error))
+    return found + engine.binding_problems()

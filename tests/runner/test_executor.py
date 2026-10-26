@@ -21,7 +21,7 @@ from runner.checks import GateTimeout
 from runner.findings import Finding
 from runner.shell import CommandError
 from tests.runner.test_gate import LINT, SHORT, TEST_A, TEST_B, TYPES, FakeChecker
-from tests.ticketloop.test_decide import CONFIG
+from tests.ticketloop.fixtures import CONFIG
 from ticketloop import flow, jobflows
 from ticketloop.segment import PrimitiveError
 

@@ -6,7 +6,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from tests.ticketloop.test_decide import CONFIG
+from tests.ticketloop.fixtures import CONFIG
 from ticketloop import flows, workspace
 
 

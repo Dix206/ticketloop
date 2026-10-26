@@ -1,10 +1,14 @@
 from __future__ import annotations
 
+import dataclasses
+import json
 import unittest
 from unittest import mock
 
-from tests.ticketloop.test_decide import CONFIG
+from tests.ticketloop.fixtures import CONFIG, epic, pr, snap, ticket
 from ticketloop import snapshot
+from ticketloop.engine import candidates
+from ticketloop.model import LIVE_CONTEXT, NEEDS_HUMAN, READY, REVIEW_CONTEXT, RUNNING
 
 RAW_PR = {
     "number": 20,
@@ -16,6 +20,7 @@ RAW_PR = {
 }
 EPIC_PR = {"number": 30, "head": {"ref": "epic/x", "sha": "sha1"}, "base": {"ref": "develop"}, "labels": []}
 EPIC = {"number": 1, "title": "Epic", "body": "## Agent\n\n- epic: epic/x\n", "labels": []}
+SUB = {"number": 2, "title": "Sub", "body": "", "labels": [{"name": READY}]}
 
 
 def github() -> mock.Mock:
@@ -26,7 +31,9 @@ def github() -> mock.Mock:
     gh.issue.return_value = EPIC
     gh.find_pull_request.return_value = 30
     gh.read_marker.side_effect = lambda number: (None, {"described": True} if number == 1 else {"review": "pass"})
+    gh.statuses.return_value = {REVIEW_CONTEXT: "failure", LIVE_CONTEXT: "success"}
     gh.status_of.return_value = "failure"
+    gh.open_thread_count.return_value = 2
     gh.behind_by.return_value = 0
     gh.pr_checks.return_value = {"Quality": "success"}
     gh.sub_issues.return_value = [{"number": 2, "state": "closed"}]
@@ -37,41 +44,89 @@ def github() -> mock.Mock:
 
 
 class OneTarget(unittest.TestCase):
-    """next_step reads one target afresh: it must see it exactly as a tick's snapshot does."""
+    """next_step reads one PR afresh: it must see it exactly as a tick's snapshot does."""
 
     def test_a_pull_request_reads_as_in_the_full_snapshot(self):
         full = snapshot.build(github(), CONFIG, frozenset())
         self.assertEqual(snapshot.pull_request(github(), CONFIG, 20), full.pull_requests[0])
 
-    def test_an_epic_reads_as_in_the_full_snapshot(self):
+    def test_the_epics_own_pr_reads_as_a_pull_request_that_knows_its_epic(self):
         full = snapshot.build(github(), CONFIG, frozenset())
-        self.assertEqual(full.epics[0].pr.number, 30)
-        self.assertEqual(snapshot.epic(github(), CONFIG, 1), full.epics[0])
+        epic_pr = next(item for item in full.pull_requests if item.number == 30)
+        self.assertEqual((epic_pr.kind, epic_pr.epic_number), ("epic", 1))
+        self.assertEqual(full.epics[0].pr, epic_pr)
+        # Read on its own, the PR cannot tell which epic it belongs to: the PR workflow does not need it.
+        self.assertEqual(snapshot.pull_request(github(), CONFIG, 30), dataclasses.replace(epic_pr, epic_number=None))
 
 
-if __name__ == "__main__":
-    unittest.main()
+class WhatIsRead(unittest.TestCase):
+    def test_every_pull_request_reads_its_checks_threads_and_statuses(self):
+        full = snapshot.build(github(), CONFIG, frozenset())
+        task = full.pull_requests[0]
+        self.assertEqual(task.checks, {"Quality": "success"})
+        self.assertEqual((task.open_threads, task.review_state, task.live_state), (2, "failure", "success"))
+
+    def test_a_task_pr_into_an_epic_reads_its_checks_too(self):
+        gh = github()
+        into_epic = {**RAW_PR, "number": 21, "base": {"ref": "epic/x"}}
+        gh.open_pull_requests.return_value = [into_epic]
+        gh.pull_request.side_effect = lambda number: into_epic
+        read = snapshot.build(gh, CONFIG, frozenset()).pull_requests[0]
+        self.assertEqual((read.kind, read.checks), ("sub", {"Quality": "success"}))
+
+    def test_an_epic_pr_without_its_epic_is_not_a_pr_of_the_loop(self):
+        gh = github()
+        gh.open_issues.return_value = []
+        self.assertEqual(snapshot.build(gh, CONFIG, frozenset()).pull_requests[0].number, 20)
+        self.assertEqual(len(snapshot.build(gh, CONFIG, frozenset()).pull_requests), 1)
+
+    def test_an_epic_reads_its_open_blockers(self):
+        gh = github()
+        gh.blocked_by.return_value = [{"number": 9, "state": "open"}, {"number": 8, "state": "closed"}]
+        self.assertEqual(snapshot.build(gh, CONFIG, frozenset()).epics[0].open_blockers, (9,))
+
+    def test_a_subissue_knows_when_its_epic_needs_a_human(self):
+        gh = github()
+        parked = {**EPIC, "labels": [{"name": NEEDS_HUMAN}]}
+        gh.open_issues.return_value = [parked, SUB]
+        gh.parent.side_effect = lambda number: parked if number == 2 else None
+        gh.open_pull_requests.return_value = []
+        [read] = snapshot.build(gh, CONFIG, frozenset()).tickets
+        self.assertEqual((read.number, read.epic_number, read.epic_branch, read.epic_needs_human), (2, 1, "epic/x", True))
+
+    def test_an_epic_is_never_a_ticket_even_when_labelled_ready(self):
+        gh = github()
+        gh.open_issues.return_value = [{**EPIC, "labels": [{"name": READY}]}]
+        gh.open_pull_requests.return_value = []
+        self.assertEqual(snapshot.build(gh, CONFIG, frozenset()).tickets, ())
 
 
 class Recording(unittest.TestCase):
     def test_a_snapshot_survives_json_and_decides_the_same(self):
-        import json
-
-        from tests.ticketloop.test_decide import CONFIG, epic, pr, snap, ticket
-        from ticketloop.decide import candidates
-        from ticketloop.model import READY, RUNNING
-        from ticketloop.snapshot import from_json, to_json
-
         original = snap(
-            [ticket(10, READY), ticket(11, RUNNING)],
+            [ticket(10, READY), ticket(11, RUNNING, epic_needs_human=True)],
             prs=[
-                pr(20, review_state="failure"),
-                pr(21, base="develop", checks={"CI": "failure"}, marker={"review": "pass", "finished": True}),
+                pr(20, review_state="failure", open_threads=3, live_state="failure"),
+                pr(21, into_develop=True, checks={"CI": "failure"}, marker={"fix_attempts": {"CI": 1}}),
+                pr(22, epic=True, epic_number=1),
             ],
-            epics=[epic()],
+            epics=[epic(open_blockers=(4,))],
             merged=[7],
             jobs=["review.pr5"],
+            flows_outdated=True,
         )
-        restored = from_json(json.loads(json.dumps(to_json(original))))
+        restored = snapshot.from_json(json.loads(json.dumps(snapshot.to_json(original))))
         self.assertEqual(restored, original)
         self.assertEqual(candidates(restored, CONFIG), candidates(original, CONFIG))
+
+    def test_an_old_recording_without_the_new_fields_still_loads(self):
+        old = snapshot.to_json(snap([ticket(10, READY)], epics=[epic()]))
+        del old["flows_outdated"]
+        del old["tickets"][0]["epic_needs_human"]
+        del old["epics"][0]["open_blockers"]
+        loaded = snapshot.from_json(old)
+        self.assertEqual((loaded.flows_outdated, loaded.tickets[0].epic_needs_human, loaded.epics[0].open_blockers), (False, False, ()))
+
+
+if __name__ == "__main__":
+    unittest.main()

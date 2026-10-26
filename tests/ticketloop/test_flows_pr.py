@@ -8,10 +8,9 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from tests.ticketloop.test_decide import CONFIG, snap
+from tests.ticketloop.fixtures import CONFIG, snap
 from ticketloop import flows_html, graph, picture, snapshot, tick
-from ticketloop.decide import candidates
-from ticketloop.lifecycles import FLOWS_NOT_APPLICABLE
+from ticketloop.engine import candidates
 from ticketloop.model import (
     FLOWS_BRANCH,
     FLOWS_FILE,
@@ -22,6 +21,7 @@ from ticketloop.model import (
     Action,
     FlowsPullRequest,
 )
+from ticketloop.rules import FLOWS_NOT_APPLICABLE
 
 FLOWS_RAW = {"number": 40, "head": {"ref": FLOWS_BRANCH, "sha": "f1"}, "base": {"ref": "develop"}, "labels": []}
 
@@ -37,7 +37,7 @@ def with_flows(*prs: FlowsPullRequest):  # type: ignore[no-untyped-def]
     return dataclasses.replace(snap([]), flows_pull_requests=prs)
 
 
-class Lifecycle(unittest.TestCase):
+class Cleanup(unittest.TestCase):
     def test_a_flows_pr_gets_live_verification_marked_as_not_applicable(self) -> None:
         actions, in_flight, new = candidates(with_flows(flows_pr()), CONFIG)
         self.assertEqual(actions, [Action("mark-flows-pr", 40, detail=FLOWS_NOT_APPLICABLE, extra={"sha": "f1"})])
@@ -197,10 +197,22 @@ class FlowsHtml(unittest.TestCase):
         self.assertIn("flows-data", html)
         self.assertIn(CONFIG.project, html)
 
+    def test_labeled_edges_keep_their_targets_and_self_loops_use_dagre(self) -> None:
+        section = """## review
+```mermaid
+flowchart TB
+  reviewer("reviewer")
+  reviewer -->|no-verdict| reviewer
+```
+"""
+        diagram = flows_html.parse_section(section, "job")
+        self.assertEqual(diagram["layout"], "dagre")
+        self.assertEqual(diagram["edges"], [{"from": "reviewer", "to": "reviewer", "label": "no-verdict"}])
+
     def test_files_covers_the_flows_pr_paths(self) -> None:
         paths = set(flows_html.files(CONFIG))
         self.assertEqual(paths, FLOWS_FILES)
-        self.assertIn(b"stateDiagram", flows_html.files(CONFIG)[FLOWS_FILE])
+        self.assertIn(b"flowchart", flows_html.files(CONFIG)[FLOWS_FILE])
         self.assertTrue(flows_html.files(CONFIG)[FLOWS_HTML].startswith(b"<!DOCTYPE html>"))
 
 

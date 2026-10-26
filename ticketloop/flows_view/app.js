@@ -3,18 +3,20 @@ const DATA = JSON.parse(document.getElementById("flows-data").textContent);
 const diagrams = Object.fromEntries(DATA.diagrams.map((diagram) => [diagram.id, diagram]));
 
 const KIND = {
-  state: "Zustand",
-  ask: "Abfrage",
+  state: "Schritt",
+  ask: "Frage",
   job: "Job",
+  action: "Aktion (ohne Slot)",
+  handoff: "Übergabe an einen Menschen",
   agent: "Agent",
   abschluss: "Abschluss",
   waits: "wartet",
-  foreign: "andere Lifecycle",
+  foreign: "Unter-Workflow",
   ticket: "Ticket",
-  ended: "Job-Ende",
+  ended: "Ende",
 };
 
-const KIND_ORDER = ["state", "ask", "job", "agent", "abschluss", "waits", "foreign", "ended", "ticket"];
+const KIND_ORDER = ["ask", "action", "job", "handoff", "state", "agent", "abschluss", "waits", "foreign", "ended", "ticket"];
 
 const MIN_ZOOM = 0.15;
 const MAX_ZOOM = 4;
@@ -26,12 +28,23 @@ const state = {
   camera: {},
 };
 
-mermaid.initialize({
+const MERMAID_BASE = {
   startOnLoad: false,
   securityLevel: "loose",
   theme: "base",
-  themeVariables: { lineColor: "#3f3f46" },
-});
+  flowchart: { curve: "linear", htmlLabels: true },
+  themeVariables: { lineColor: "#3f3f46", clusterBkg: "#f3faff", clusterBorder: "#bae6fd" },
+};
+
+function mermaidFor(layout) {
+  mermaid.initialize({
+    ...MERMAID_BASE,
+    layout,
+    flowchart: { ...MERMAID_BASE.flowchart, defaultRenderer: layout },
+  });
+}
+
+mermaidFor("elk");
 
 function el(tag, attrs = {}, children = []) {
   const node = document.createElement(tag);
@@ -189,19 +202,87 @@ function usedKinds() {
 }
 
 function nodeIdFromSvgGroup(groupId, nodeIds) {
-  const match = /-state-([^-]+(?:[A-Z][A-Za-z0-9]*)*)-\d+$/.exec(groupId)
-    || /-state-([A-Za-z][\w]*)-\d+$/.exec(groupId);
+  const match = /^(?:flowchart|state)-(.+)-\d+$/.exec(groupId);
   if (match && nodeIds.includes(match[1])) return match[1];
   let best = "";
   for (const id of nodeIds) {
-    if (groupId.includes(`-state-${id}-`) && id.length >= best.length) best = id;
+    if (groupId.includes(`-${id}-`) && id.length >= best.length) best = id;
   }
   return best || null;
 }
 
+const SVG_NS = "http://www.w3.org/2000/svg";
+
+function raiseNodes(svg) {
+  const nodes = svg.querySelector("g.nodes");
+  if (nodes) nodes.parentNode.appendChild(nodes);
+}
+
+function addEdgeHitPaths(svg) {
+  for (const path of [...svg.querySelectorAll("path.flowchart-link")]) {
+    if (path.previousElementSibling?.classList.contains("edge-hit")) continue;
+    const hit = path.cloneNode(false);
+    hit.removeAttribute("marker-end");
+    hit.removeAttribute("marker-start");
+    hit.setAttribute("class", "edge-hit");
+    hit.setAttribute("fill", "none");
+    hit.setAttribute("stroke", "transparent");
+    hit.setAttribute("stroke-width", "18");
+    hit.setAttribute("pointer-events", "stroke");
+    path.parentNode.insertBefore(hit, path);
+  }
+}
+
+function wrapNodes(svg) {
+  for (const group of svg.querySelectorAll("g.node")) {
+    if (group.querySelector(":scope > g.node-scale")) continue;
+    const inner = document.createElementNS(SVG_NS, "g");
+    inner.setAttribute("class", "node-scale");
+    while (group.firstChild) inner.appendChild(group.firstChild);
+    group.appendChild(inner);
+  }
+}
+
+function retargetClassDefs(svg) {
+  const style = svg.querySelector("style");
+  if (!style) return;
+  style.textContent = style.textContent.replace(
+    /\.(state|ask|job|action|handoff|agent|abschluss|waits|foreign|ticket|ended)\s*>\s*\*/g,
+    ".$1 .node-scale > *",
+  );
+}
+
+function wireEdgeHover(svg) {
+  for (const path of svg.querySelectorAll("path.flowchart-link")) {
+    const hit = path.previousElementSibling?.classList.contains("edge-hit") ? path.previousElementSibling : null;
+    const label = path.nextElementSibling;
+    const labelGroup = label && label.classList.contains("edgeLabel") ? label : null;
+    const on = () => {
+      path.classList.add("is-hot");
+      hit?.classList.add("is-hot");
+      labelGroup?.classList.add("is-hot");
+    };
+    const off = () => {
+      path.classList.remove("is-hot");
+      hit?.classList.remove("is-hot");
+      labelGroup?.classList.remove("is-hot");
+    };
+    path.addEventListener("pointerenter", on);
+    path.addEventListener("pointerleave", off);
+    if (hit) {
+      hit.addEventListener("pointerenter", on);
+      hit.addEventListener("pointerleave", off);
+    }
+    if (labelGroup) {
+      labelGroup.addEventListener("pointerenter", on);
+      labelGroup.addEventListener("pointerleave", off);
+    }
+  }
+}
+
 function markSelected(host, nodeId) {
-  for (const group of host.querySelectorAll("svg g[id*='-state-']")) {
-    group.classList.toggle("is-selected", Boolean(nodeId) && group.id.includes(`-state-${nodeId}-`));
+  for (const group of host.querySelectorAll("svg g.node")) {
+    group.classList.toggle("is-selected", Boolean(nodeId) && group.id.includes(`-${nodeId}-`));
   }
 }
 
@@ -337,7 +418,7 @@ function attachPanZoom(viewport, world, diagramId, size) {
     drag = null;
     viewport.classList.remove("is-panning");
     if (wasPan) return;
-    const group = target && target.closest ? target.closest("svg g[id*='-state-']") : null;
+    const group = target && target.closest ? target.closest("svg g.node") : null;
     if (!group) return;
     const diagram = diagrams[diagramId];
     const nodeId = nodeIdFromSvgGroup(group.id, diagram.nodes.map((node) => node.id));
@@ -354,11 +435,17 @@ async function drawMermaid(host, diagram, selectedId, token) {
   holder.textContent = diagram.mermaid;
   host.replaceChildren(holder);
   try {
+    mermaidFor(diagram.layout || "elk");
     await mermaid.run({ nodes: [holder] });
     if (token !== state.renderToken) return;
     const svg = host.querySelector("svg");
     if (!svg) throw new Error("Kein SVG vom Diagramm");
     const size = normalizeSvg(svg);
+    raiseNodes(svg);
+    addEdgeHitPaths(svg);
+    wrapNodes(svg);
+    retargetClassDefs(svg);
+    wireEdgeHover(svg);
     const world = el("div", { class: "diagram-world" });
     world.append(svg);
     host.replaceChildren(world);
@@ -375,6 +462,27 @@ async function drawMermaid(host, diagram, selectedId, token) {
   }
 }
 
+function section(title, content) {
+  return el("section", { class: "detail" }, [el("h3", {}, title), content]);
+}
+
+function definitionList(entries) {
+  const list = el("dl", {});
+  for (const [name, value] of Object.entries(entries)) {
+    if (!value || value === "–") continue;
+    list.append(el("dt", {}, name), el("dd", {}, value));
+  }
+  return list;
+}
+
+function settingsList(settings) {
+  const list = el("dl", {});
+  for (const item of settings) {
+    list.append(el("dt", {}, item.key), el("dd", {}, [el("strong", {}, item.value), item.meaning ? ` · ${item.meaning}` : ""]));
+  }
+  return list;
+}
+
 function renderInspector(diagram) {
   const box = el("aside", { class: "inspector" });
   const node = diagram && currentFrame().via ? byId(diagram, currentFrame().via) : null;
@@ -389,6 +497,9 @@ function renderInspector(diagram) {
   box.append(el("h2", {}, node.kind === "foreign" ? node.title : chipName(diagram, node)));
   const text = explanation(node);
   if (text) box.append(el("p", {}, text));
+  if (node.effect) box.append(section("Wirkung", el("p", {}, node.effect)));
+  if (node.settings && node.settings.length) box.append(section("Einstellungen", settingsList(node.settings)));
+  if (node.jobinfo && Object.keys(node.jobinfo).length) box.append(section(`Job ${node.job}`, definitionList(node.jobinfo)));
   if (node.outside) box.append(el("p", {}, [el("span", { class: "k" }, "Von außen. "), node.outside]));
   if (node.note && (!text || !text.includes(node.note))) box.append(el("p", {}, node.note));
   const target = openTarget(diagram, node);
@@ -425,26 +536,26 @@ function renderStage(diagram, token) {
   return stage;
 }
 
+const SIDE_GROUPS = [
+  ["tick", "Workflows"],
+  ["job", "Jobs"],
+];
+
 function renderSide() {
   const side = el("nav", { class: "side", "aria-label": "Abläufe" });
   const here = currentFrame().diagramId;
-  side.append(el("div", { class: "group" }, "Lifecycles"));
-  for (const diagram of DATA.diagrams.filter((item) => item.group === "lifecycle")) {
-    side.append(el("button", {
-      type: "button",
-      "aria-current": diagram.id === here ? "page" : false,
-      title: diagram.title,
-      on: () => onJump(diagram.id),
-    }, diagram.short));
-  }
-  side.append(el("div", { class: "group" }, "Jobs"));
-  for (const diagram of DATA.diagrams.filter((item) => item.group === "job")) {
-    side.append(el("button", {
-      type: "button",
-      "aria-current": diagram.id === here ? "page" : false,
-      title: diagram.title,
-      on: () => onJump(diagram.id),
-    }, diagram.short));
+  for (const [group, label] of SIDE_GROUPS) {
+    const items = DATA.diagrams.filter((item) => item.group === group);
+    if (!items.length) continue;
+    side.append(el("div", { class: "group" }, label));
+    for (const diagram of items) {
+      side.append(el("button", {
+        type: "button",
+        "aria-current": diagram.id === here ? "page" : false,
+        title: diagram.title,
+        on: () => onJump(diagram.id),
+      }, diagram.short));
+    }
   }
   return side;
 }
@@ -475,6 +586,12 @@ function renderTop() {
   for (const kind of usedKinds()) {
     legend.append(el("li", {}, [el("span", { class: "swatch", "data-kind": kind }), KIND[kind]]));
   }
+  if (DATA.diagrams.some((diagram) => /subgraph container/.test(diagram.mermaid))) {
+    legend.append(el("li", { title: "Die Sandbox: der isolierte Run-Container ohne GitHub-Zugang, in dem Agent und Prüfungen laufen" }, [
+      el("span", { class: "swatch", "data-kind": "container" }),
+      "Im Container (Sandbox)",
+    ]));
+  }
   top.append(legend);
   return top;
 }
@@ -497,7 +614,8 @@ function render(options = {}) {
 
 function trailFromHash() {
   const raw = location.hash.replace(/^#/, "");
-  const fallback = DATA.diagrams.find((item) => item.group === "lifecycle")?.id || DATA.diagrams[0]?.id;
+  const fallback = DATA.diagrams.find((item) => item.group === "tick")?.id
+    || DATA.diagrams[0]?.id;
   if (!raw) return [{ diagramId: fallback, via: null }];
   const slash = raw.indexOf("/");
   const diagramId = slash === -1 ? raw : raw.slice(0, slash);

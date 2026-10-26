@@ -132,3 +132,38 @@ def ensure_branch(config: Config, github: GitHub, branch: str, *, from_ref: str)
     github.set_status(sha, context=REVIEW_CONTEXT, state="success", description=f"Base of {branch}")
     git("push", "origin", f"{sha}:refs/heads/{branch}", config=config)
     fetch(config)
+
+
+def merge_into_protected(config: Config, github: GitHub, *, branch: str, base: str) -> bool:
+    """Merge `base` into the protected `branch` and push it; False on a conflict (nothing pushed).
+
+    Done with git plumbing in the trusted clone: `merge-tree` computes the merged tree without
+    a working directory, so nothing from either branch is checked out or executed, and
+    `commit-tree` writes the merge commit. The push is `push_protected`'s: a supervisor commit
+    on a branch whose ruleset requires `agent-review`. Needs git 2.38 or newer.
+    """
+    fetch(config)
+    tip, other = rev(config, f"origin/{branch}"), rev(config, f"origin/{base}")
+    if run(["git", "-C", str(config.repo_dir), "merge-base", "--is-ancestor", other, tip], check=False).returncode == 0:
+        return True
+    merged = run(["git", "-C", str(config.repo_dir), "merge-tree", "--write-tree", tip, other], check=False)
+    if merged.returncode == 1:
+        return False
+    if merged.returncode != 0:
+        raise CommandError(["git", "merge-tree"], merged.returncode, merged.stdout + merged.stderr)
+    tree = merged.stdout.splitlines()[0].strip()
+    if not re.fullmatch(r"[0-9a-f]{40}", tree):
+        raise CommandError(["git", "merge-tree"], 1, f"unexpected tree {tree[:200]!r}")
+    identity = {
+        "GIT_AUTHOR_NAME": config.git_name,
+        "GIT_AUTHOR_EMAIL": config.git_email,
+        "GIT_COMMITTER_NAME": config.git_name,
+        "GIT_COMMITTER_EMAIL": config.git_email,
+    }
+    commit = run(
+        ["git", "-C", str(config.repo_dir), "commit-tree", tree, "-p", tip, "-p", other, "-m", f"Merge {base} into {branch}"],
+        env=identity,
+    ).stdout.strip()
+    push_protected(config, commit, branch, github, f"{base} merged")
+    fetch(config)
+    return True
