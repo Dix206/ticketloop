@@ -161,9 +161,11 @@ branch.
 | See the flow                 | open `.ticketloop/FLOWS.html` in the project (offline); Markdown twin is `FLOWS.md`; `python -m ticketloop graph --project <name>` (server) or `--config <dir>` (anywhere); the core's in `docs/flows/README.md` |
 
 What the labels mean on GitHub: `agent:ready` (queue), `agent:running` (a run works on it),
-`agent:blocked` (self-repair exhausted; a postmortem comment says why; remove it and set
-`agent:ready` to retry), `needs-human` (a negative verdict, a spent limit, or "done, please
-merge"). A run that died (`agent:running` without a live unit) is cleaned up by the next tick.
+`needs-human` (a human has to step in: a spent limit, a conflict, a broken contract or a failed
+run; a comment says why; remove it, and for an issue set `agent:ready`, to let the loop go on),
+`ready-for-merge` (on a main PR: pipeline, review and live review are green on its head; a human
+decides about the merge). An old `agent:blocked` is treated like `needs-human`. A run that died
+(`agent:running` without a live unit) is cleaned up by the next tick.
 
 ## 5. Remove a project
 

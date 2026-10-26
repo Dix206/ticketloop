@@ -1,4 +1,4 @@
-"""Read GitHub (plus the set of live jobs) into a Snapshot for decide()."""
+"""Read GitHub (plus the set of live jobs) into a Snapshot for the tick's decision (engine.py)."""
 
 from __future__ import annotations
 
@@ -12,6 +12,7 @@ from ticketloop.github import GitHub
 from ticketloop.model import (
     FLOWS_BRANCH,
     LIVE_CONTEXT,
+    NEEDS_HUMAN,
     READY,
     REVIEW_CONTEXT,
     RUNNING,
@@ -48,25 +49,30 @@ def _epic_branch(issue: Issue) -> tuple[str | None, str | None]:
         return None, str(error)
 
 
-def _pull_request(github: GitHub, config: Config, raw: dict[str, Any], detail: dict[str, Any]) -> PullRequest:
-    """A task or standalone PR; `raw` from the PR list (or the detail itself), `detail` from its own endpoint."""
-    head, base = raw["head"]["ref"], raw["base"]["ref"]
+def _pull_request(
+    github: GitHub, config: Config, raw: dict[str, Any], detail: dict[str, Any], *, epic_number: int | None = None
+) -> PullRequest:
+    """Any PR the loop works on: a task into its epic, a task or the epic into develop; `raw` from the PR list (or the detail itself)."""
+    head, base, sha = raw["head"]["ref"], raw["base"]["ref"], raw["head"]["sha"]
     _, state = github.read_marker(raw["number"])
+    statuses = github.statuses(sha)
     return PullRequest(
         number=raw["number"],
         head=head,
         base=base,
-        head_sha=raw["head"]["sha"],
+        head_sha=sha,
         mergeable_state=detail.get("mergeable_state") or "unknown",
         labels=frozenset(label["name"] for label in raw.get("labels", [])),
         auto_merge=raw.get("auto_merge") is not None,
-        review_state=github.status_of(raw["head"]["sha"], REVIEW_CONTEXT),
+        review_state=statuses.get(REVIEW_CONTEXT),
         issue_number=contract.issue_number_of_branch(head),
         marker=state,
+        # A PR into develop is behind it when its ruleset is strict, and cannot merge.
         behind_base=base == config.develop and github.behind_by(base=base, head=head) > 0,
-        # A standalone PR into develop is judged by CI like the epic PR; task PRs into
-        # an epic only by agent-review.
-        checks=github.pr_checks(raw["number"], raw["head"]["sha"]) if base == config.develop else {},
+        checks=github.pr_checks(raw["number"], sha),
+        epic_number=epic_number,
+        open_threads=github.open_thread_count(raw["number"]),
+        live_state=statuses.get(LIVE_CONTEXT),
     )
 
 
@@ -82,25 +88,10 @@ def _flows_pull_request(github: GitHub, raw: dict[str, Any]) -> FlowsPullRequest
     )
 
 
-def _epic(github: GitHub, config: Config, issue: Issue, pr_raw: dict[str, Any] | None, merged_prs: set[int] | frozenset[int]) -> Epic:
+def _epic(github: GitHub, issue: Issue, pr: PullRequest | None, merged_prs: set[int] | frozenset[int]) -> Epic:
     branch, error = _epic_branch(issue)
     subs = github.sub_issues(issue.number)
     _, state = github.read_marker(issue.number)
-    pr, checks = None, {}
-    if pr_raw is not None:
-        pr = PullRequest(
-            number=pr_raw["number"],
-            head=pr_raw["head"]["ref"],
-            base=pr_raw["base"]["ref"],
-            head_sha=pr_raw["head"]["sha"],
-            mergeable_state="unknown",
-            labels=frozenset(label["name"] for label in pr_raw.get("labels", [])),
-            auto_merge=False,
-            review_state=None,
-            issue_number=None,
-            behind_base=github.behind_by(base=config.develop, head=pr_raw["head"]["ref"]) > 0,
-        )
-        checks = github.pr_checks(pr.number, pr.head_sha)
     return Epic(
         issue=issue,
         branch=branch,
@@ -108,42 +99,42 @@ def _epic(github: GitHub, config: Config, issue: Issue, pr_raw: dict[str, Any] |
         open_sub_issues=sum(1 for sub in subs if sub.get("state") == "open"),
         total_sub_issues=len(subs),
         pr=pr,
-        checks=checks,
+        checks=pr.checks if pr is not None else {},
         marker=state,
         pr_merged=pr is None and state.get("pr") in merged_prs,
+        open_blockers=tuple(item["number"] for item in github.blocked_by(issue.number) if item.get("state") == "open"),
     )
 
 
 def pull_request(github: GitHub, config: Config, number: int) -> PullRequest:
-    """One PR as build() would see it, read afresh (decide.next_step)."""
+    """One PR as build() would see it, read afresh (engine.next_step)."""
     detail = github.pull_request(number)
     return _pull_request(github, config, detail, detail)
-
-
-def epic(github: GitHub, config: Config, number: int) -> Epic:
-    """One epic as build() would see it, read afresh (decide.next_step)."""
-    issue = _issue(github.issue(number))
-    branch, _ = _epic_branch(issue)
-    pr_number = github.find_pull_request(head=branch, base=config.develop) if branch else None
-    pr_raw = github.pull_request(pr_number) if pr_number is not None else None
-    merged = {raw["number"] for raw in github.recently_merged()} if pr_raw is None else set()
-    return _epic(github, config, issue, pr_raw, merged)
 
 
 def build(github: GitHub, config: Config, live_jobs: frozenset[str]) -> Snapshot:
     open_issues = [_issue(raw) for raw in github.open_issues()]
     open_numbers = {issue.number for issue in open_issues}
-    raw_prs = github.open_pull_requests()
+    epic_issues = [issue for issue in open_issues if _is_epic(issue)]
+    epic_by_branch: dict[str, Issue] = {}
+    for issue in epic_issues:
+        branch, _ = _epic_branch(issue)
+        if branch is not None:
+            epic_by_branch[branch] = issue
 
     pull_requests: list[PullRequest] = []
     flows_prs: list[FlowsPullRequest] = []
-    epic_prs: dict[str, dict[str, Any]] = {}
+    epic_prs: dict[str, PullRequest] = {}
     pr_issue_numbers: set[int] = set()
-    for raw in raw_prs:
+    for raw in github.open_pull_requests():
         head, base = raw["head"]["ref"], raw["base"]["ref"]
         issue_number = contract.issue_number_of_branch(head)
         if head.startswith("epic/") and base == config.develop:
-            epic_prs[head] = raw
+            owner = epic_by_branch.get(head)
+            if owner is not None:
+                pr = _pull_request(github, config, raw, github.pull_request(raw["number"]), epic_number=owner.number)
+                epic_prs[head] = pr
+                pull_requests.append(pr)
             continue
         if head == FLOWS_BRANCH and base == config.develop:
             flows_prs.append(_flows_pull_request(github, raw))
@@ -157,16 +148,14 @@ def build(github: GitHub, config: Config, live_jobs: frozenset[str]) -> Snapshot
     merged_prs = {raw["number"] for raw in recently_merged}
     epics: list[Epic] = []
     epic_branches: dict[int, str | None] = {}
-    for issue in open_issues:
-        if not _is_epic(issue):
-            continue
+    for issue in epic_issues:
         branch, _ = _epic_branch(issue)
         epic_branches[issue.number] = branch
-        epics.append(_epic(github, config, issue, epic_prs.get(branch or ""), merged_prs))
+        epics.append(_epic(github, issue, epic_prs.get(branch or ""), merged_prs))
 
     tickets: list[Ticket] = []
     for issue in open_issues:
-        if not issue.labels & {READY, RUNNING}:
+        if not issue.labels & {READY, RUNNING} or issue.number in epic_branches:
             continue
         parsed, error = None, None
         try:
@@ -174,9 +163,13 @@ def build(github: GitHub, config: Config, live_jobs: frozenset[str]) -> Snapshot
         except contract.ContractError as exc:
             error = str(exc)
         parent = github.parent(issue.number)
-        epic_number = parent["number"] if parent else None
-        if epic_number is not None and epic_number not in epic_branches:
-            epic_branches[epic_number], _ = _epic_branch(_issue(github.issue(epic_number)))
+        epic_number: int | None = parent["number"] if parent else None
+        epic_needs_human = False
+        if parent is not None and epic_number is not None:
+            parent_issue = _issue(parent)
+            epic_needs_human = NEEDS_HUMAN in parent_issue.labels
+            if epic_number not in epic_branches:
+                epic_branches[epic_number], _ = _epic_branch(parent_issue)
         blockers = tuple(item["number"] for item in github.blocked_by(issue.number) if item.get("state") == "open")
         _, state = github.read_marker(issue.number)
         tickets.append(
@@ -189,6 +182,7 @@ def build(github: GitHub, config: Config, live_jobs: frozenset[str]) -> Snapshot
                 open_blockers=blockers,
                 has_open_pr=issue.number in pr_issue_numbers,
                 marker=state,
+                epic_needs_human=epic_needs_human,
             )
         )
 
@@ -234,6 +228,7 @@ def to_json(snap: Snapshot) -> dict[str, Any]:
             "open_blockers": list(value.open_blockers),
             "has_open_pr": value.has_open_pr,
             "marker": value.marker,
+            "epic_needs_human": value.epic_needs_human,
         }
 
     def epic_(value: Epic) -> dict[str, Any]:
@@ -247,6 +242,7 @@ def to_json(snap: Snapshot) -> dict[str, Any]:
             "checks": value.checks,
             "marker": value.marker,
             "pr_merged": value.pr_merged,
+            "open_blockers": list(value.open_blockers),
         }
 
     return {
@@ -257,6 +253,7 @@ def to_json(snap: Snapshot) -> dict[str, Any]:
         "live_jobs": sorted(snap.live_jobs),
         "now": snap.now,
         "flows_pull_requests": [{**dataclasses.asdict(value), "labels": sorted(value.labels)} for value in snap.flows_pull_requests],
+        "flows_outdated": snap.flows_outdated,
     }
 
 
@@ -285,6 +282,7 @@ def from_json(data: dict[str, Any]) -> Snapshot:
             open_blockers=tuple(raw["open_blockers"]),
             has_open_pr=raw["has_open_pr"],
             marker=raw["marker"],
+            epic_needs_human=raw.get("epic_needs_human", False),
         )
 
     def epic_(raw: dict[str, Any]) -> Epic:
@@ -298,6 +296,7 @@ def from_json(data: dict[str, Any]) -> Snapshot:
             checks=raw["checks"],
             marker=raw["marker"],
             pr_merged=raw["pr_merged"],
+            open_blockers=tuple(raw.get("open_blockers", ())),
         )
 
     return Snapshot(
@@ -311,4 +310,5 @@ def from_json(data: dict[str, Any]) -> Snapshot:
             FlowsPullRequest(**{**raw, "labels": frozenset(raw["labels"]), "files": tuple(raw["files"])})
             for raw in data.get("flows_pull_requests", [])
         ),
+        flows_outdated=bool(data.get("flows_outdated", False)),
     )

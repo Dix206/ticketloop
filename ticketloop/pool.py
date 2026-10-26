@@ -16,7 +16,7 @@ from __future__ import annotations
 
 import json
 import time
-from collections.abc import Mapping, Sequence
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -99,24 +99,24 @@ def write_state(state_dir: Path, state: PoolState) -> None:
 # ── model pauses ─────────────────────────────────────────────────────────────
 
 
+# The roles of the agents a job runs (project.Models): which model it needs, whom a pause holds back.
+ROLES: dict[str, tuple[str, ...]] = {
+    "implement-issue": ("implementer", "fixer", "claude"),
+    "implement-subissue": ("implementer", "fixer"),
+    "review": ("reviewer",),
+    "fix-comments": ("implementer", "fixer"),
+    "resolve": ("resolver", "fixer"),
+    "pipeline-error-fix": ("implementer", "fixer"),
+    "epic-finish": ("claude", "fixer"),
+    "pr-describe": ("claude",),
+    "live-review": ("claude",),
+}
+
+
 def models_of(kind: str, config: Config) -> frozenset[str]:
     """The models a job of `kind` calls."""
     models = config.spec.models
-    by_kind: Mapping[str, tuple[str, ...]] = {
-        "implement": (models.implementer, models.fixer),
-        "review": (models.reviewer,),
-        "review-fix": (models.implementer, models.fixer),
-        "resolve": (models.resolver, models.fixer),
-        "pr-fix": (models.implementer, models.fixer),
-        "epic-fix": (models.implementer, models.fixer),
-        "pr-finish": (models.claude,),
-        "epic-finish": (models.claude,),
-        "pr-describe": (models.claude,),
-        "epic-describe": (models.claude,),
-        "live-verify": (models.claude,),
-        "pr-live-verify": (models.claude,),
-    }
-    return frozenset(model for model in by_kind.get(kind, ()) if model)
+    return frozenset(model for role in ROLES.get(kind, ()) if (model := getattr(models, role)))
 
 
 def pauses(state_dir: Path, now: float) -> dict[str, float]:

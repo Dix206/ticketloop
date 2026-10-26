@@ -3,18 +3,20 @@ const DATA = JSON.parse(document.getElementById("flows-data").textContent);
 const diagrams = Object.fromEntries(DATA.diagrams.map((diagram) => [diagram.id, diagram]));
 
 const KIND = {
-  state: "Zustand",
-  ask: "Question",
+  state: "Schritt",
+  ask: "Frage",
   job: "Job",
+  action: "Aktion (ohne Slot)",
+  handoff: "Übergabe an einen Menschen",
   agent: "Agent",
   abschluss: "Abschluss",
   waits: "wartet",
-  foreign: "andere Lifecycle",
+  foreign: "Unter-Workflow",
   ticket: "Ticket",
-  ended: "Job-Ende",
+  ended: "Ende",
 };
 
-const KIND_ORDER = ["state", "ask", "job", "agent", "abschluss", "waits", "foreign", "ended", "ticket"];
+const KIND_ORDER = ["ask", "action", "job", "handoff", "state", "agent", "abschluss", "waits", "foreign", "ended", "ticket"];
 
 const MIN_ZOOM = 0.15;
 const MAX_ZOOM = 4;
@@ -31,7 +33,7 @@ const MERMAID_BASE = {
   securityLevel: "loose",
   theme: "base",
   flowchart: { curve: "linear", htmlLabels: true },
-  themeVariables: { lineColor: "#3f3f46" },
+  themeVariables: { lineColor: "#3f3f46", clusterBkg: "#f3faff", clusterBorder: "#bae6fd" },
 };
 
 function mermaidFor(layout) {
@@ -245,7 +247,7 @@ function retargetClassDefs(svg) {
   const style = svg.querySelector("style");
   if (!style) return;
   style.textContent = style.textContent.replace(
-    /\.(state|ask|job|agent|abschluss|waits|foreign|ticket|ended)\s*>\s*\*/g,
+    /\.(state|ask|job|action|handoff|agent|abschluss|waits|foreign|ticket|ended)\s*>\s*\*/g,
     ".$1 .node-scale > *",
   );
 }
@@ -460,6 +462,27 @@ async function drawMermaid(host, diagram, selectedId, token) {
   }
 }
 
+function section(title, content) {
+  return el("section", { class: "detail" }, [el("h3", {}, title), content]);
+}
+
+function definitionList(entries) {
+  const list = el("dl", {});
+  for (const [name, value] of Object.entries(entries)) {
+    if (!value || value === "–") continue;
+    list.append(el("dt", {}, name), el("dd", {}, value));
+  }
+  return list;
+}
+
+function settingsList(settings) {
+  const list = el("dl", {});
+  for (const item of settings) {
+    list.append(el("dt", {}, item.key), el("dd", {}, [el("strong", {}, item.value), item.meaning ? ` · ${item.meaning}` : ""]));
+  }
+  return list;
+}
+
 function renderInspector(diagram) {
   const box = el("aside", { class: "inspector" });
   const node = diagram && currentFrame().via ? byId(diagram, currentFrame().via) : null;
@@ -474,6 +497,9 @@ function renderInspector(diagram) {
   box.append(el("h2", {}, node.kind === "foreign" ? node.title : chipName(diagram, node)));
   const text = explanation(node);
   if (text) box.append(el("p", {}, text));
+  if (node.effect) box.append(section("Wirkung", el("p", {}, node.effect)));
+  if (node.settings && node.settings.length) box.append(section("Einstellungen", settingsList(node.settings)));
+  if (node.jobinfo && Object.keys(node.jobinfo).length) box.append(section(`Job ${node.job}`, definitionList(node.jobinfo)));
   if (node.outside) box.append(el("p", {}, [el("span", { class: "k" }, "Von außen. "), node.outside]));
   if (node.note && (!text || !text.includes(node.note))) box.append(el("p", {}, node.note));
   const target = openTarget(diagram, node);
@@ -511,8 +537,7 @@ function renderStage(diagram, token) {
 }
 
 const SIDE_GROUPS = [
-  ["tick", "Tick"],
-  ["lifecycle", "Lifecycles"],
+  ["tick", "Workflows"],
   ["job", "Jobs"],
 ];
 
@@ -561,6 +586,12 @@ function renderTop() {
   for (const kind of usedKinds()) {
     legend.append(el("li", {}, [el("span", { class: "swatch", "data-kind": kind }), KIND[kind]]));
   }
+  if (DATA.diagrams.some((diagram) => /subgraph container/.test(diagram.mermaid))) {
+    legend.append(el("li", { title: "Die Sandbox: der isolierte Run-Container ohne GitHub-Zugang, in dem Agent und Prüfungen laufen" }, [
+      el("span", { class: "swatch", "data-kind": "container" }),
+      "Im Container (Sandbox)",
+    ]));
+  }
   top.append(legend);
   return top;
 }
@@ -584,7 +615,6 @@ function render(options = {}) {
 function trailFromHash() {
   const raw = location.hash.replace(/^#/, "");
   const fallback = DATA.diagrams.find((item) => item.group === "tick")?.id
-    || DATA.diagrams.find((item) => item.group === "lifecycle")?.id
     || DATA.diagrams[0]?.id;
   if (!raw) return [{ diagramId: fallback, via: null }];
   const slash = raw.indexOf("/");

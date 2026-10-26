@@ -95,7 +95,7 @@ def _status(core: config_module.CoreConfig) -> int:
 
 def _snapshot(core: config_module.CoreConfig, name: str, out: Path | None) -> int:
     """Record what the next tick would decide on, with the actions decide derives from it."""
-    from ticketloop.decide import candidates
+    from ticketloop.engine import candidates
 
     cfg = projects.load_one(core, name)
     snap = snapshot.build(GitHub(cfg.repo, cfg.token), cfg, jobs.live_jobs(cfg.project))
@@ -143,7 +143,7 @@ def _graph(args: argparse.Namespace) -> int:
         cfg = projects.load_one(config_module.load_core(), args.project, fetch=False)
         text = graph.render(cfg)
     else:
-        text = graph.render(source_link=args.source_link)
+        text = graph.render()
     if args.out is None:
         if args.html is not None:
             print("--html needs --out", file=sys.stderr)
@@ -204,19 +204,15 @@ def _job(core: config_module.CoreConfig, name: str, kind: str, target: int, extr
     )
     log(f"{name}: job {kind} #{target} run {run_id}")
     handlers = {
-        "implement": lambda: flows.implement(ctx, target),
-        "review": lambda: flows.review(ctx, target),
-        "review-fix": lambda: flows.review_fix(ctx, target),
-        "resolve": lambda: flows.resolve(ctx, target),
+        "implement-subissue": lambda: flows.implement_subissue(ctx, target),
+        "implement-issue": lambda: flows.implement_issue(ctx, target),
         "epic-finish": lambda: flows.epic_finish(ctx, target),
-        "epic-fix": lambda: flows.epic_fix(ctx, target, extra.get("red", [])),
-        "pr-finish": lambda: flows.pr_finish(ctx, target),
-        "pr-fix": lambda: flows.pr_fix(ctx, target, extra.get("red", [])),
-        "epic-sync": lambda: flows.epic_sync(ctx, target),
-        "live-verify": lambda: flows.live_verify(ctx, target),
-        "epic-describe": lambda: flows.epic_describe(ctx, target),
+        "resolve": lambda: flows.resolve(ctx, target),
+        "pipeline-error-fix": lambda: flows.pipeline_error_fix(ctx, target, extra.get("red", [])),
+        "fix-comments": lambda: flows.fix_comments(ctx, target),
+        "review": lambda: flows.review(ctx, target),
         "pr-describe": lambda: flows.pr_describe(ctx, target),
-        "pr-live-verify": lambda: flows.pr_live_verify(ctx, target),
+        "live-review": lambda: flows.live_review(ctx, target),
     }
     started, crashed = time.time(), False
     observe.emit(
@@ -233,8 +229,8 @@ def _job(core: config_module.CoreConfig, name: str, kind: str, target: int, extr
     except Exception:
         crashed = True
         # A crashed job must not be restarted by every tick: park the target for a human.
-        # implement handles its own crash (agent:blocked + postmortem) before re-raising.
-        if kind != "implement":
+        # the implement jobs handle their own crash (needs-human + postmortem) before re-raising.
+        if kind not in ("implement-issue", "implement-subissue"):
             ctx.github.add_labels(target, NEEDS_HUMAN)
             ctx.github.comment(
                 target,
@@ -288,14 +284,15 @@ def main(argv: list[str] | None = None) -> None:
     snapshot_parser = commands.add_parser("snapshot", help="record a project's snapshot and the actions decide derives from it, as JSON")
     snapshot_parser.add_argument("--project", required=True)
     snapshot_parser.add_argument("--out", type=Path, help="file to write (default: stdout)")
-    graph_parser = commands.add_parser("graph", help="draw the lifecycles as Mermaid: the core's, or one project's")
+    graph_parser = commands.add_parser("graph", help="draw the workflows and jobs as Mermaid: the core's, or one project's")
     graph_parser.add_argument("--project", help="a registered project (on the server)")
     graph_parser.add_argument("--config", type=Path, help="a project directory, .ticketloop/ or project.yaml (anywhere)")
     graph_parser.add_argument("--name", help="with --config: the project's name in the title")
     graph_parser.add_argument("--out", type=Path, help="file to write (default: stdout)")
     graph_parser.add_argument("--check", action="store_true", help="with --out: fail if the file is not current")
-    graph_parser.add_argument("--html", type=Path, help="with --config or --project: write the interactive HTML too (mermaid.min.js next to it)")
-    graph_parser.add_argument("--source-link", help="core picture: link prefix for source lines (e.g. ../../ticketloop/lifecycles.py)")
+    graph_parser.add_argument(
+        "--html", type=Path, help="with --config or --project: write the interactive HTML too (mermaid.min.js next to it)"
+    )
     validate_parser = commands.add_parser("validate", help="check a project's .ticketloop/project.yaml")
     validate_parser.add_argument("path", nargs="?", type=Path, default=Path("."), help="project directory or project.yaml (default: .)")
     job_parser = commands.add_parser("job", help="run one job in the foreground (normally via systemd-run)")

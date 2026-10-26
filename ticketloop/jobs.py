@@ -92,9 +92,26 @@ def wait_until_gone(project: str, job_id: str, *, timeout_sec: float = 120, poll
     return True
 
 
+# The counters a job keeps in the marker comment (flows.py): the tick reads them in the PR workflow's questions.
+COUNTERS: dict[str, tuple[str, ...]] = {
+    "implement-issue": (),
+    "implement-subissue": (),
+    "epic-finish": ("finish_attempts",),
+    "resolve": ("resolver_attempts",),
+    "pipeline-error-fix": ("fix_attempts", "fix_rounds"),
+    "fix-comments": ("comment_rounds",),
+    "review": (),
+    "pr-describe": ("described",),
+    "live-review": ("live", "live_attempts"),
+}
+
+# Jobs that always run a second agent step after the first: the refactoring of a standalone task.
+TWO_STEPS = frozenset({"implement-issue"})
+
+
 def runtime_max_sec(kind: str, config: Config) -> int:
-    """The unit's limit: one step's, twice for a job that may run a second step (model.CHAINS)."""
-    return config.agent_timeout_sec * 3 * (2 if kind in CHAINS else 1)
+    """The unit's limit: one step's, twice for a job that may run a second step (model.CHAINS) or always does."""
+    return config.agent_timeout_sec * 3 * (2 if kind in CHAINS or kind in TWO_STEPS else 1)
 
 
 def launch(action: Action, config: Config) -> None:

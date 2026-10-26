@@ -8,10 +8,9 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from tests.ticketloop.test_decide import CONFIG, snap
+from tests.ticketloop.fixtures import CONFIG, snap
 from ticketloop import flows_html, graph, picture, snapshot, tick
-from ticketloop.decide import candidates
-from ticketloop.lifecycles import FLOWS_NOT_APPLICABLE
+from ticketloop.engine import candidates
 from ticketloop.model import (
     FLOWS_BRANCH,
     FLOWS_FILE,
@@ -22,6 +21,7 @@ from ticketloop.model import (
     Action,
     FlowsPullRequest,
 )
+from ticketloop.rules import FLOWS_NOT_APPLICABLE
 
 FLOWS_RAW = {"number": 40, "head": {"ref": FLOWS_BRANCH, "sha": "f1"}, "base": {"ref": "develop"}, "labels": []}
 
@@ -37,7 +37,7 @@ def with_flows(*prs: FlowsPullRequest):  # type: ignore[no-untyped-def]
     return dataclasses.replace(snap([]), flows_pull_requests=prs)
 
 
-class Lifecycle(unittest.TestCase):
+class Cleanup(unittest.TestCase):
     def test_a_flows_pr_gets_live_verification_marked_as_not_applicable(self) -> None:
         actions, in_flight, new = candidates(with_flows(flows_pr()), CONFIG)
         self.assertEqual(actions, [Action("mark-flows-pr", 40, detail=FLOWS_NOT_APPLICABLE, extra={"sha": "f1"})])
@@ -201,9 +201,7 @@ class FlowsHtml(unittest.TestCase):
         section = """## review
 ```mermaid
 flowchart TB
-  startNode(( ))
   reviewer("reviewer")
-  startNode --> reviewer
   reviewer -->|no-verdict| reviewer
 ```
 """

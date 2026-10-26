@@ -138,23 +138,26 @@ def _review_claims(job: Job) -> str:
 
 
 def review_fix(job: Job, payload: dict[str, Any]) -> Ran:
+    """Work off the PR's open review comments; `answers` is what the fixer says became of each thread."""
     i = job.inputs
-    return Ran(
-        job.agents.opencode(
-            agent=job.settings["implementer_agent"],
-            prompt=prompt(
-                "review-fix",
-                repo=job.repo,
-                pr=i["pr"],
-                issue=i["issue"],
-                branch=i["head"],
-                base=i["base"],
-                claims_line=f" REQ-IDs: {i.get('claims') or '(see the issue)'}" if job.project.contract == "req-ids" else "",
-                findings=i["findings"],
-            ),
-            workspace=job.work,
-        )
+    output = job.agents.opencode(
+        agent=job.settings["implementer_agent"],
+        prompt=prompt(
+            "review-fix",
+            repo=job.repo,
+            pr=i["pr"],
+            issue_line=f" (issue #{i['issue']})" if i.get("issue") else "",
+            commit_suffix=f" ending in `(#{i['issue']})`" if i.get("issue") else "",
+            branch=i["head"],
+            base=i["base"],
+            claims_line=f" REQ-IDs: {i.get('claims') or '(see the issue)'}" if job.project.contract == "req-ids" else "",
+            findings=i["findings"],
+        ),
+        workspace=job.work,
     )
+    block = last_json_block(output.output) or {}
+    threads = block.get("threads")
+    return Ran(output, {"answers": [item for item in threads if isinstance(item, dict)] if isinstance(threads, list) else []})
 
 
 # ── resolve ──────────────────────────────────────────────────────────────────

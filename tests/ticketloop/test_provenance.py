@@ -11,7 +11,7 @@ AGENTS = [
 ]
 
 
-def item(job: str = "implement", run: str = "r1", **kw) -> dict:
+def item(job: str = "implement-issue", run: str = "r1", **kw) -> dict:
     return provenance.entry(
         kind=job,
         run_id=run,
@@ -88,7 +88,7 @@ class Render(unittest.TestCase):
 class Record(unittest.TestCase):
     def test_the_entry_goes_to_the_ticket_and_the_block_into_the_pr_that_closes_it(self):
         github = FakeGitHub()
-        provenance.record(github, kind="implement", target=482, item=item())  # type: ignore[arg-type]
+        provenance.record(github, kind="implement-issue", target=482, item=item())  # type: ignore[arg-type]
         self.assertEqual(len(github.markers[482]["provenance"]), 1)
         self.assertIn(provenance.START, github.bodies[77])
         self.assertTrue(github.bodies[77].startswith("Closes #482\n\nWhat changed."))
@@ -105,7 +105,7 @@ class Record(unittest.TestCase):
             def read_marker(self, number):
                 raise RuntimeError("GitHub down")
 
-        provenance.record(Broken(), kind="implement", target=482, item=item())  # type: ignore[arg-type]
+        provenance.record(Broken(), kind="implement-issue", target=482, item=item())  # type: ignore[arg-type]
 
 
 if __name__ == "__main__":
@@ -119,7 +119,7 @@ class Describe(unittest.TestCase):
         from pathlib import Path
         from unittest import mock
 
-        from tests.ticketloop.test_decide import CONFIG
+        from tests.ticketloop.fixtures import CONFIG
         from ticketloop import flows
 
         github = FakeGitHub()
@@ -143,3 +143,37 @@ class Describe(unittest.TestCase):
         self.assertNotIn("Old text.", body)
         self.assertEqual(body.count(provenance.START), 1)
         self.assertIn("[trace](http://g:3000/d/ticketloop-job", body)
+
+
+class EpicPr(unittest.TestCase):
+    """The epic's own PR belongs to the epic: its jobs' entries and its block are the epic's."""
+
+    def github(self) -> FakeGitHub:
+        github = FakeGitHub()
+        github.markers[900] = {"epic": 5}
+        github.bodies[900] = "Epic #5\n\nAll tasks."
+        github.pull_request = lambda number: {  # type: ignore[method-assign]
+            "number": number,
+            "body": github.bodies[number],
+            "head": {"ref": "epic/x" if number == 900 else "task/482-export"},
+        }
+        github.subs[5] = [{"number": 482, "title": "Export"}]
+        return github
+
+    def test_a_job_on_the_epic_pr_is_recorded_on_the_epic_with_the_sub_ticket_table(self):
+        github = self.github()
+        provenance.record(github, kind="pipeline-error-fix", target=900, item=item("pipeline-error-fix"))  # type: ignore[arg-type]
+        self.assertEqual(github.markers[5]["provenance"][0]["job"], "pipeline-error-fix")
+        self.assertNotIn("provenance", github.markers[900])
+        self.assertIn("| #482 | Export |", github.bodies[900])
+
+    def test_the_epic_end_writes_into_the_pr_that_names_the_epic(self):
+        github = self.github()
+        provenance.record(github, kind="epic-finish", target=5, item=item("epic-finish"))  # type: ignore[arg-type]
+        self.assertEqual(len(github.markers[5]["provenance"]), 1)
+        self.assertIn(provenance.START, github.bodies[900])
+
+    def test_every_job_the_tick_starts_has_a_label(self):
+        from ticketloop.model import JOB_KINDS
+
+        self.assertEqual(set(provenance.LABELS), set(JOB_KINDS))

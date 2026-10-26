@@ -27,22 +27,20 @@ _BLOCK = re.compile(re.escape(START) + r".*?" + re.escape(END), re.DOTALL)
 OWNER_LINE = re.compile(r"^(?:Closes|Epic) #(\d+)\b")
 
 LABELS = {
-    "implement": "Implementation",
+    "implement-issue": "Implementation",
+    "implement-subissue": "Implementation",
     "review": "Review",
-    "review-fix": "Review fix",
+    "fix-comments": "Comment fix",
     "resolve": "Conflict resolution",
-    "pr-finish": "branch-review",
-    "pr-fix": "CI fix round",
+    "pipeline-error-fix": "Pipeline fix round",
     "pr-describe": "PR description",
-    "pr-live-verify": "Live verification",
+    "live-review": "Live verification",
     "epic-finish": "branch-review",
-    "epic-fix": "CI fix round",
-    "epic-sync": "Sync with develop",
-    "epic-describe": "PR description",
-    "live-verify": "Live verification",
 }
-EPIC_KINDS = frozenset({"epic-finish", "epic-fix", "epic-sync", "epic-describe", "live-verify"})
-PR_KINDS = frozenset({"review", "review-fix", "resolve", "pr-finish", "pr-fix", "pr-describe", "pr-live-verify"})
+# Jobs whose entry belongs to an epic issue, whatever PR they leave behind.
+EPIC_KINDS = frozenset({"epic-finish"})
+# Jobs on a PR: the entry goes to the ticket behind it, or (the epic's own PR) to the epic.
+PR_KINDS = frozenset({"review", "fix-comments", "resolve", "pipeline-error-fix", "pr-describe", "live-review"})
 
 
 def duration(seconds: Any) -> str:
@@ -160,12 +158,16 @@ def with_block(body: str, block: str) -> str:
 # ── recording ────────────────────────────────────────────────────────────────
 
 
-def owner_of(github: GitHub, kind: str, target: int) -> int:
-    """The issue a job's entry belongs to: the epic, the ticket behind a PR, or the PR itself."""
+def owner_of(github: GitHub, kind: str, target: int) -> tuple[int, bool]:
+    """The issue a job's entry belongs to (the epic, the ticket behind a PR, or the PR itself), and whether it is an epic."""
     if kind in PR_KINDS:
-        issue = contract.issue_number_of_branch(github.pull_request(target)["head"]["ref"])
-        return issue if issue is not None else target
-    return target
+        head = github.pull_request(target)["head"]["ref"]
+        issue = contract.issue_number_of_branch(head)
+        if issue is not None:
+            return issue, False
+        epic = github.read_marker(target)[1].get("epic") if head.startswith("epic/") else None
+        return (int(epic), True) if epic is not None else (target, False)
+    return target, kind in EPIC_KINDS
 
 
 def pull_request_of(github: GitHub, kind: str, target: int, owner: int) -> int | None:
@@ -193,13 +195,13 @@ def block_for(github: GitHub, owner: int, *, grafana_url: str, epic: bool) -> st
 def record(github: GitHub, *, kind: str, target: int, item: dict[str, Any], grafana_url: str = "") -> None:
     """Append the job's entry to its owner's marker and rewrite the block in its PR. Never fails the job."""
     try:
-        owner = owner_of(github, kind, target)
+        owner, epic = owner_of(github, kind, target)
         state = github.read_marker(owner)[1]
         github.update_marker(owner, provenance=[*state.get("provenance", []), item])
         number = pull_request_of(github, kind, target, owner)
         if number is None:
             return
-        block = block_for(github, owner, grafana_url=grafana_url, epic=kind in EPIC_KINDS)
+        block = block_for(github, owner, grafana_url=grafana_url, epic=epic)
         github.set_pull_request_body(number, with_block(github.pull_request(number).get("body") or "", block))
     except Exception as error:  # noqa: BLE001 - provenance is a report, the job's outcome stands
         log(f"provenance for {kind} #{target} not written: {error!r}")

@@ -35,6 +35,37 @@ def _status_state(state: str) -> str:
     return {"expected": "pending", "error": "failure"}.get(state, state)
 
 
+_THREADS_QUERY = """
+query($owner: String!, $name: String!, $number: Int!, $after: String) {
+  repository(owner: $owner, name: $name) {
+    pullRequest(number: $number) {
+      reviewThreads(first: 100, after: $after) {
+        pageInfo { hasNextPage endCursor }
+        nodes {
+          id
+          isResolved
+          isOutdated
+          path
+          line
+          comments(first: 20) { nodes { author { login } body url } }
+        }
+      }
+    }
+  }
+}
+"""
+_REPLY_MUTATION = """
+mutation($id: ID!, $body: String!) {
+  addPullRequestReviewThreadReply(input: {pullRequestReviewThreadId: $id, body: $body}) { comment { id } }
+}
+"""
+_RESOLVE_MUTATION = """
+mutation($id: ID!) {
+  resolveReviewThread(input: {threadId: $id}) { thread { id isResolved } }
+}
+"""
+
+
 def _items(data: Any, key: str) -> list[dict[str, Any]]:
     """The `key` list of an object endpoint, whether `--paginate` returned one page or several."""
     pages = data if isinstance(data, list) else [data or {}]
@@ -46,6 +77,8 @@ class GitHub:
         self.repo = repo
         # One process serves several projects: the token goes with every call, never into os.environ.
         self.token = token
+        self._me = ""
+        self._trusted: dict[str, bool] = {}
 
     def _run(self, cmd: list[str], **kwargs: Any) -> Any:
         env = {"GH_TOKEN": self.token} if self.token else None
@@ -214,14 +247,97 @@ class GitHub:
                 body={"commit_id": sha, "body": f"{body}\n\n{listing}", "event": "COMMENT"},
             )
 
+    # ── review threads (GraphQL) ─────────────────────────────────────────────
+
+    def graphql(self, query: str, **variables: Any) -> dict[str, Any]:
+        data = self.api("graphql", method="POST", body={"query": query, "variables": variables}) or {}
+        if data.get("errors"):
+            raise CommandError(["gh", "api", "graphql"], 1, json.dumps(data["errors"])[:2000])
+        return data.get("data") or {}
+
+    def review_threads(self, number: int) -> list[dict[str, Any]]:
+        """Every review thread of a PR: id, whether it is resolved, where it sits, and its comments (author, text)."""
+        owner, _, name = self.repo.partition("/")
+        threads: list[dict[str, Any]] = []
+        cursor: str | None = None
+        while True:
+            data = self.graphql(_THREADS_QUERY, owner=owner, name=name, number=number, after=cursor)
+            page = ((data.get("repository") or {}).get("pullRequest") or {}).get("reviewThreads") or {}
+            for node in page.get("nodes") or []:
+                comments = [
+                    {
+                        "author": ((item.get("author") or {}).get("login") or ""),
+                        "body": item.get("body") or "",
+                        "url": item.get("url") or "",
+                    }
+                    for item in (node.get("comments") or {}).get("nodes") or []
+                ]
+                threads.append(
+                    {
+                        "id": node["id"],
+                        "resolved": bool(node.get("isResolved")),
+                        "outdated": bool(node.get("isOutdated")),
+                        "path": node.get("path") or "",
+                        "line": node.get("line") or 0,
+                        "comments": comments,
+                    }
+                )
+            info = page.get("pageInfo") or {}
+            if not info.get("hasNextPage"):
+                return threads
+            cursor = info.get("endCursor")
+
+    def me(self) -> str:
+        """The login the project's token acts as: what the supervisor's own comments and reviews are written by."""
+        if not self._me:
+            self._me = str((self.api("user") or {}).get("login") or "")
+        return self._me
+
+    def trusts(self, login: str) -> bool:
+        """Whether `login` is the supervisor itself or may write to the repository. Anyone else may comment, but is no input for an agent."""
+        if not login:
+            return False
+        if login not in self._trusted:
+            if login == self.me():
+                self._trusted[login] = True
+            else:
+                try:
+                    permission = (self.api(f"repos/{{repo}}/collaborators/{login}/permission") or {}).get("permission")
+                except CommandError:
+                    permission = None
+                self._trusted[login] = permission in ("admin", "maintain", "write")
+        return self._trusted[login]
+
+    def trusted_threads(self, number: int) -> list[dict[str, Any]]:
+        """The open review threads a trusted author started, each with only its trusted comments.
+
+        What the fixer reads and answers: text from anyone who can merely comment would be a prompt
+        for an agent that writes code into the PR."""
+        found = []
+        for thread in self.review_threads(number):
+            if thread["resolved"] or not thread["comments"] or not self.trusts(thread["comments"][0]["author"]):
+                continue
+            found.append({**thread, "comments": [c for c in thread["comments"] if self.trusts(c["author"])]})
+        return found
+
+    def open_thread_count(self, number: int) -> int:
+        return len(self.trusted_threads(number))
+
+    def reply_to_thread(self, thread_id: str, body: str) -> None:
+        self.graphql(_REPLY_MUTATION, id=thread_id, body=body)
+
+    def resolve_thread(self, thread_id: str) -> None:
+        self.graphql(_RESOLVE_MUTATION, id=thread_id)
+
     # ── statuses and checks ──────────────────────────────────────────────────
 
-    def status_of(self, sha: str, context: str) -> str | None:
+    def statuses(self, sha: str) -> dict[str, str]:
+        """Status context → state of a commit, as GitHub reports it (`pending`, `success`, `failure`, `error`)."""
         combined = self.api(f"repos/{{repo}}/commits/{sha}/status") or {}
-        for status in combined.get("statuses", []):
-            if status.get("context") == context:
-                return status.get("state")
-        return None
+        return {status.get("context", ""): status.get("state", "") for status in combined.get("statuses", [])}
+
+    def status_of(self, sha: str, context: str) -> str | None:
+        return self.statuses(sha).get(context)
 
     def set_status(self, sha: str, *, context: str, state: str, description: str) -> None:
         self.api(

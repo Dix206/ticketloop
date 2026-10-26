@@ -8,7 +8,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from tests.ticketloop.test_decide import CONFIG
+from tests.ticketloop.fixtures import CONFIG
 from tests.ticketloop.test_tick import core_config
 from ticketloop import housekeeping, metrics, prices
 

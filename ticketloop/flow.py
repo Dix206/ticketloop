@@ -7,7 +7,7 @@ outcome leads: another step, or an end of the flow (`end("green")`). A step can 
 of its own (`sub(GATE)`): its end outcomes are the step's outcomes.
 
 State lives in a plain object the steps share, for the duration of the job only. Limits are
-checked by the steps (a round counter, a budget), as in the lifecycles; `limit` names what
+checked by the steps (a round counter, a budget), as in the workflows; `limit` names what
 bounds a loop, for the pictures and the structural tests.
 
 The same declarations drive the executor (`execute`), the pictures (graph.py) and the
@@ -131,7 +131,7 @@ def execute(flow: Flow, state: Any, *, path: tuple[str, ...] = (), project: str 
 
 
 # ── declaring ────────────────────────────────────────────────────────────────
-# Constructors that remember the line they were called from, like lifecycle.py's.
+# Constructors that remember the line they were called from.
 
 
 def _caller_line() -> int:

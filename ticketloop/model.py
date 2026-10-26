@@ -9,13 +9,16 @@ from ticketloop.contract import TicketContract, task_branch
 
 READY = "agent:ready"
 RUNNING = "agent:running"
+# Legacy: issues a human parked with it before `needs-human` took its place are still left alone.
 BLOCKED = "agent:blocked"
 NEEDS_HUMAN = "needs-human"
+# A main PR (into the integration branch) the loop is done with: a human decides about the merge.
+READY_FOR_MERGE = "ready-for-merge"
 LABELS = {
     READY: ("0e8a16", "May be pulled by the agent loop"),
     RUNNING: ("fbca04", "A run works on it (a comment names the run id)"),
-    BLOCKED: ("d93f0b", "Self-repair exhausted; see the postmortem comment"),
-    NEEDS_HUMAN: ("b60205", "Negative verdict or live verification done; a human decides (merging is a human's call)"),
+    NEEDS_HUMAN: ("b60205", "A human has to step in; see the comment that says why"),
+    READY_FOR_MERGE: ("0e8a16", "Pipeline, review and live review are done on this head; merging is a human's call"),
 }
 
 REVIEW_CONTEXT = "agent-review"
@@ -47,6 +50,8 @@ class Ticket:
     open_blockers: tuple[int, ...]
     has_open_pr: bool
     marker: dict[str, Any] = field(default_factory=dict)
+    # The epic this is a task of is parked for a human (`needs-human`).
+    epic_needs_human: bool = False
 
     @property
     def number(self) -> int:
@@ -72,8 +77,25 @@ class PullRequest:
     marker: dict[str, Any] = field(default_factory=dict)
     # Only set for PRs into develop: its ruleset is strict, so a PR behind it cannot merge.
     behind_base: bool = False
-    # Only read for standalone PRs into develop: check name → conclusion (or "pending").
+    # The head's checks: check name → conclusion (or "pending"). Not `live-verification`: that is `live_state`.
     checks: dict[str, str] = field(default_factory=dict)
+    # The epic whose PR this is (head `epic/…` into the integration branch); None for task PRs.
+    epic_number: int | None = None
+    # Review threads nobody has resolved yet.
+    open_threads: int = 0
+    # The head's `live-verification` status as GitHub reports it (None: not set).
+    live_state: str | None = None
+
+    @property
+    def kind(self) -> str:
+        """`sub` (a task into its epic's branch), `epic` (the epic branch into develop) or `standalone` (a task into develop)."""
+        if self.base.startswith("epic/"):
+            return "sub"
+        return "epic" if self.head.startswith("epic/") else "standalone"
+
+    @property
+    def into_epic(self) -> bool:
+        return self.kind == "sub"
 
 
 @dataclass(frozen=True)
@@ -100,6 +122,8 @@ class Epic:
     marker: dict[str, Any] = field(default_factory=dict)
     # The epic PR was merged (by a human): the epic only needs closing.
     pr_merged: bool = False
+    # Open "blocked by" dependencies of the epic issue.
+    open_blockers: tuple[int, ...] = ()
 
     @property
     def number(self) -> int:
@@ -113,9 +137,11 @@ class Snapshot:
     epics: tuple[Epic, ...]
     merged_open_issues: tuple[int, ...]
     live_jobs: frozenset[str]
-    # Wall clock of the snapshot (epoch seconds), so decide() stays pure.
+    # Wall clock of the snapshot (epoch seconds), so the decision stays pure.
     now: float = 0.0
     flows_pull_requests: tuple[FlowsPullRequest, ...] = ()
+    # The project's drawn workflow differs from the one on the integration branch (picture.py).
+    flows_outdated: bool = False
 
     def busy(self, key: str) -> bool:
         return any(job.endswith(f".{key}") for job in self.live_jobs)
@@ -143,38 +169,31 @@ class Action:
     @property
     def job_id(self) -> str:
         key = {
-            "implement": issue_key,
-            "review": pr_key,
-            "review-fix": pr_key,
-            "resolve": pr_key,
-            "pr-finish": pr_key,
-            "pr-fix": pr_key,
+            "implement-issue": issue_key,
+            "implement-subissue": issue_key,
             "epic-finish": epic_key,
-            "epic-fix": epic_key,
-            "epic-sync": epic_key,
-            "epic-describe": epic_key,
-            "live-verify": epic_key,
+            "resolve": pr_key,
+            "pipeline-error-fix": pr_key,
+            "fix-comments": pr_key,
+            "review": pr_key,
             "pr-describe": pr_key,
-            "pr-live-verify": pr_key,
+            "live-review": pr_key,
         }[self.kind](self.target)
         return f"{self.kind}.{key}"
 
 
+# What a job is (flows.py): the tick starts it in its own unit and it holds a slot (workflows/*.md).
 JOB_KINDS = frozenset(
     {
-        "implement",
-        "review",
-        "review-fix",
-        "resolve",
-        "pr-finish",
-        "pr-fix",
+        "implement-issue",
+        "implement-subissue",
         "epic-finish",
-        "epic-fix",
-        "epic-sync",
-        "epic-describe",
-        "live-verify",
+        "resolve",
+        "pipeline-error-fix",
+        "fix-comments",
+        "review",
         "pr-describe",
-        "pr-live-verify",
+        "live-review",
     }
 )
 
@@ -182,23 +201,24 @@ JOB_KINDS = frozenset(
 # What the tick does itself, without a job and without a slot (tick.execute).
 ACTION_KINDS = frozenset(
     {
-        "close-merged",
-        "mark-flows-pr",
+        "update-workflow-chart",
         "recover-crashed",
         "reject-contract",
+        "close-issue",
         "needs-human",
         "update-branch",
         "merge-sub-pr",
         "discard",
-        "close-epic",
+        "mark-ready",
+        "unmark-ready",
+        "mark-flows-pr",
     }
 )
 
-# A job of the key's kind may run the value's step next, in its own container (flows), when
-# decide() would start exactly that step next. Which pairs may share one (ADR-0042, Nachtrag):
-# the step that judges runs first, and none waits for CI in between. review never inherits a container.
+# A job of the key's kind may run the value's step next, in its own container (flows), when the tick
+# would start exactly that step next. Which pairs may share one: the step that judges runs first,
+# and none waits for CI in between. review never inherits a container.
 CHAINS = {
-    "review": "review-fix",
-    "pr-describe": "pr-live-verify",
-    "epic-describe": "live-verify",
+    "review": "fix-comments",
+    "pr-describe": "live-review",
 }

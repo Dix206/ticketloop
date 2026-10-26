@@ -16,9 +16,9 @@ changes.
 
 1. **Extract** the supervisor and the job runner into this repo, project-agnostic, behaviour
    unchanged. Both existing projects switch over at once.
-2. **Declare the lifecycle**: the rules that decide what happens next become data (states,
-   guards, transitions, limits). `decide` evaluates them generically; the flow pictures are
-   generated from them.
+2. **Draw the workflows**: the rules that decide what happens next are drawings (Mermaid
+   flowcharts with a table of conditions) that the tick runs; the flow pictures are the same
+   files, coloured.
 3. **Run jobs through an executor**: each job becomes a declared flow of steps run by a small
    executor on the host; the container only executes single steps.
 
@@ -37,8 +37,8 @@ CLI processes (opencode, Claude Code).
 2. **Trusted host, untrusted container.** The supervisor alone talks to GitHub and pushes.
    Everything that executes repository code runs in a Sysbox run container without a GitHub
    token. Orchestration logic lives on the host; a run cannot change what judges it.
-3. **One definition, four uses.** Lifecycles and flows are declared once. From that one
-   declaration come the decisions, the job execution, the pictures and the structural tests.
+3. **One definition, four uses.** Workflows and flows are written once. From that one
+   definition come the decisions, the job execution, the pictures and the structural tests.
 4. **The core knows no project.** No project, organisation, bot or host name in this repo.
    Everything project-specific comes from the server registry or from the project's
    `.ticketloop/` directory.
@@ -61,7 +61,7 @@ flowchart LR
     subgraph Host["Agent server (trusted)"]
         T["tick (systemd timer<br/>+ after every job)"]
         R["Registry<br/>projects.d/*.yaml"]
-        D["decide<br/>(lifecycles)"]
+        D["engine<br/>(workflows)"]
         X["executor<br/>(flows)"]
         C["Trusted clone<br/>per project"]
     end
@@ -82,7 +82,7 @@ flowchart LR
 ```
 
 - **Tick:** one process for all registered projects. Reads each project's snapshot, runs
-  `decide`, applies non-job actions, launches jobs as transient systemd units within the
+  the workflows, applies non-job actions, launches jobs as transient systemd units within the
   server-wide slot pool. Runs every 5 minutes and right after every job; `flock` prevents
   overlap.
 - **Job:** one systemd unit per job (`ticketloop-job-<project>-<kind>.<target>`). Runs one
@@ -95,58 +95,52 @@ flowchart LR
 
 Two levels of statecharts.
 
-### 4.1 Lifecycle (across jobs)
+### 4.1 Workflow (across jobs)
 
-A **lifecycle** describes one kind of item: ticket, sub-PR, standalone PR, epic, flows-PR.
-Its state is never stored: each tick **derives** it from the item's snapshot as the first
-state whose condition holds. Each state has an ordered list of **transitions**; the first
-whose **guard** holds (and whose strategy, if any, the project chose) yields the action, or
-nothing (wait). The model is `ticketloop/lifecycle.py`, the declarations `ticketloop/lifecycles.py`:
+What the tick does for a project is a set of **workflows**: Markdown files in
+`ticketloop/workflows/` (`tick.md`, `cleanup.md`, `pull-request.md`). Each holds one Mermaid
+flowchart, the specification the tick runs, and a table `| Knoten | Bedingungen |` with what
+each question asks. Nothing is stored about an item: each tick derives everything from a fresh
+snapshot (§2).
 
-```python
-SUB_PR = lifecycle(
-    "sub-pr",
-    "Sub-PR (task branch into its epic)",
-    [
-        state("parked", Guard("needs-human, or a job runs on it", _parked_pr), always(WAIT), entered_by=PARKED),
-        _conflicted(),  # resolve (limit resolver_attempts) → discard (limit restarts) → needs-human
-        state("unreviewed", Guard("no agent-review on the head", ...), always(Then("review", leads_to=("review-red", "review-green")))),
-        state(
-            "review-red",
-            Guard("agent-review red", ...),
-            on(Guard("review rounds left", _review_rounds_left), Then("review-fix", leads_to=("unreviewed",)), limit="review_rounds"),
-            always(Then("needs-human", detail=_review_exhausted, leads_to=("parked",))),
-        ),
-        state(
-            "review-green",
-            Guard("agent-review green", ...),
-            on(Guard("mergeable", ...), Then("merge-sub-pr", ...), strategy=("merge.sub_pr", "supervisor")),
-            always(WAIT),
-        ),
-        ...,
-    ],
-    target=lambda pr: pr.number,
-    entry=("unreviewed",),
-)
+```mermaid
+flowchart LR
+    openPR{"Offener PR ohne needs-human und ohne aktiven Runner?"}
+    workPR[["PR bearbeiten"]]
+    openPR -. ja .-> workPR
+    openPR -. nein .-> epicToFinish
 ```
 
-- **Guard** carries a human-readable label; the label is what the picture shows.
-- **`limit`** names the `Config` value that bounds a loop (a project's picture shows its value)
-  or a fixed text (`2 attempts`); the transition after it says what happens once it is spent.
-- **`Then(kind)`**: a **job** (starts a flow, costs a slot) or an **action** the tick takes
-  itself (labels, comments, merges, branch updates, statuses); `needs-human` is an action with
-  a reason. An empty `Then` (`WAIT`) means: nothing to do this tick.
-- **`strategy=(name, value)`**: the transition exists only for projects that chose that value
-  (e.g. `merge.sub_pr: supervisor` → action `merge-sub-pr`; with `auto-merge` GitHub merges).
-- **`leads_to`** and **`entered_by`** are documentation: where a job's outcome usually leads,
-  and what outside the loop moves an item into a state. They feed the pictures and the
-  reachability check, never `decide`.
-- Every declaration records its source line; the core picture links to it.
-- **Chains** (a job running the next step in its own container) stay: the job asks the
-  lifecycle whether the next tick would start exactly that step (`next_step`), and runs it if so.
+The dialect is small and checked on load (`ticketloop/workflow.py`):
 
-`decide(snapshot, config)` is generic: evaluate each item in its lifecycle, then sort (non-job
-actions, in-flight jobs, new tickets); the slot pool shares the slots across projects (§8).
+- `id{"text"}` a **question**, with one `ja` and one `nein` edge;
+- `id("text")` an **action** or a **job** (a node whose text says `Job <kind>` starts that job);
+- `id[["text"]]` another **workflow**, run as a step; `id(("text"))` an **end**;
+- `a -. ja .-> b` an outcome of a question, `a --> b` the way on after an action or a step,
+  `a -. nichts zu tun .-> b` the way on after a step that found nothing to do.
+
+The drawing fixes the structure: which questions, in which order, where `ja` and `nein` lead.
+`ticketloop/rules.py` binds a function to every node id: for a question the condition over the
+snapshot (the text of the node is documentation and changes nothing), for an action the
+`Action` it yields. `ticketloop/engine.py` walks the graph and has fixed rules, written down
+once and not drawn in each picture:
+
+- A question about **several items** (`rules.each`: open PRs, epics, issues) runs its `ja` path
+  once for each matching item, in order (smallest number first); then the walk goes on along
+  `nein`. A yes/no question (`rules.when`) takes one item inside a workflow run for it.
+- An **action** or **step** ends the path of the item it ran for. Outside an item an action
+  goes on along its `-->` edge. An end ends the path.
+- The result is sorted: **actions without a slot** (always taken), **jobs on work under way**
+  (in the order asked), **jobs on new work** (implementing a ticket, smallest first). The slot
+  pool (§8) decides which jobs start; with one slot the tick ends with the first.
+- **Chains** (a job running the next step in its own container) stay: the job asks the engine
+  whether the next tick would start exactly that step (`engine.next_step`: the PR workflow run on
+  the PR read afresh), and runs it if so.
+
+Every question has a function and a row in its table, every function a node; both are checked
+(`structure.workflow_problems`, tests derived from the drawings: every path of the PR workflow
+is run through the engine). To change what the loop does, change the drawing and the function
+that answers a question; to change a limit, the project's `limits`.
 
 ### 4.2 Flow (inside a job)
 
@@ -187,7 +181,7 @@ GATE = flow(
 - Flows nest: `implement`, `review-fix` and `resolve` run `GATE` as a step (`sub(GATE, enter=…,
   leave=…)`); its end outcomes are that step's outcomes. `pr-fix` runs `pr-fix-recheck`, the
   gate's loop after a CI fix.
-- `limit` names what bounds a loop, as in the lifecycles; the step checks it (the round
+- `limit` names what bounds a loop; the step checks it (the round
   counter, the budget), the pictures and the structural tests read it.
 - One flow per kind of container run; a job runs one or two of them (`JOB_FLOWS`: `implement`
   runs `sync`, then `implement`, in one container). What a job writes to GitHub before and after
@@ -233,14 +227,11 @@ timeline comment.
 
 ### 4.5 Structural tests and pictures
 
-**Structural tests** (`ticketloop/structure.py`, run in CI). For every lifecycle:
-
-- every state and guard has a label, state names are unique;
-- every transition yields a known job or action, every strategy is a known one;
-- every `leads_to` names an existing state (`state` or `lifecycle:state`);
-- every state is reachable: an entry state, the target of a `leads_to`, or entered from outside
-  the loop (`entered_by`);
-- every loop through `leads_to` passes a transition with a `limit`.
+**Structural tests** (`ticketloop/structure.py`, run in CI). For every workflow: the drawing
+follows its dialect (questions with `ja` and `nein`, ends lead nowhere, one entry, every node
+reachable, every question has a row in the conditions table); every node has a function in
+`rules.py` and every function a node; the `ja` path of a question about items is one action or
+step that leads on consistently.
 
 For every flow inside a job: every step has a label and a unique name; every outcome leads to
 an existing step or an end; every step is reachable from the start; every loop passes a step
@@ -249,18 +240,14 @@ kind names its flows, and every flow is run by a job or another flow.
 
 **Pictures**, generated from the same declarations by `ticketloop graph`:
 
-- **Core picture** ([`docs/flows/README.md`](flows/README.md)): the tick first (its phases from
-  `tickflow.py`, drawn for one project: a chain of questions that ends in the lifecycle whose
-  conditions hold; the item kinds link into their lifecycles), then an overview of how the
-  lifecycles hand items to each other, then per lifecycle a Mermaid diagram and a table (state,
-  condition, guard, what it starts, limit, strategy, source line), then under "Jobs" which flows
-  each job runs and per flow a diagram and a table (step, what it does, outcome → next, limit,
-  source line). The server-wide slot pool is left out of the tick picture. Every job in a
-  lifecycle table links to its flow (drill-down). Every strategy variant is drawn, marked
-  `[strategy = value]`; limits by the name of their setting. CI fails when it is not current.
-- **Project picture**: the same, resolved with a project's `project.yaml`: only the transitions
-  of its strategies, limits with its values, no core source lines (they would churn with every
-  core edit, and not every reader of a project can open the core). The supervisor proposes it as
+- **Core picture** ([`docs/flows/README.md`](flows/README.md)): a legend, then the workflows (the
+  drawing as written, coloured by what its nodes are, a click on a job opens its drawing, a click
+  on a workflow its section) each with the conditions of its questions, then under "Jobs" the
+  hand-drawn flows inside the jobs (`ticketloop/workflows/jobs.md`: what the supervisor and the
+  container do, the hard gate, the actions without a slot). The server-wide slot pool is left
+  out. CI fails when the picture is not current.
+- **Project picture**: the same, with a project's facts (contract, strategies, limits) in its
+  header. The supervisor proposes it as
   `.ticketloop/FLOWS.md` plus an interactive `.ticketloop/FLOWS.html` (and vendored
   `mermaid.min.js`) via `ticketloop/picture.py`: each tick it draws the picture with the running
   core and the configuration from the integration branch; when that differs from the files there,
@@ -268,59 +255,57 @@ kind names its flows, and every flow is run by a job or another flow.
   commit and one PR is kept open (also redone when the integration branch changed a picture file
   meanwhile). Nothing is stored, so a core deploy and a change to `.ticketloop/` both simply make
   the drawing differ. Once the integration branch carries the current picture, an open PR is
-  closed and the branch removed. The `flows-pr` lifecycle sets `live-verification` to `success`
+  closed and the branch removed. The cleanup workflow sets `live-verification` to `success`
   ("not applicable: generated flow diagram only") while the PR changes only those picture files,
-  so rulesets that require it do not block. A human merges it. Off with `TICKETLOOP_FLOWS_PR=0`,
+  so rulesets that require it do not block, and hands a PR that changes more to a human. A human
+  merges it. Off with `TICKETLOOP_FLOWS_PR=0`,
   and always off for a project whose registry entry sets `config_dir`.
 - Locally: `ticketloop graph --config <project dir>` draws any configuration, also before it is
   merged.
 
-Lifecycle shapes: rounded box a state, double-sided box a job, parallelogram an action,
-hexagon `needs-human`; dotted arrows for `leads_to` and outside events. Flow shapes: rectangle a
-primitive, hexagon an agent, rounded box a decision of the supervisor's, double-sided box a flow
-run as a step, stadium an end.
+Workflow shapes: diamond a question (yellow), box an action without a slot (orange), a job
+(turquoise) or a hand-over to a human (violet, `needs-human`), double frame another workflow,
+circle an end. Flow shapes (inside a job): rectangle a primitive, hexagon an agent, rounded box a
+decision of the supervisor's, double-sided box a flow run as a step, stadium an end.
 
-## 5. Lifecycles (current behaviour)
+## 5. Workflows (current behaviour)
 
-What `decide` does today, expressed as states. Step 2 turns these tables into declarations;
-the behaviour must not change (§12).
+What the tick does, in the order it asks (`ticketloop/workflows/*.md`; the pictures are
+generated from them).
 
-**Ticket** (an issue with `## Agent`, not an epic)
+**Tick**: the workflow chart (when the drawn picture differs from the one on the integration
+branch: action `update-workflow-chart`) → **cleanup** → every open PR without `needs-human` and
+without a live job runs the **PR workflow** → every epic whose sub-issues are all done and that
+has no PR gets `epic-finish` → every ready sub-issue gets `implement-subissue` → every ready
+issue without parent gets `implement-issue`. "Ready for the agent": `agent:ready`, valid
+contract, no open "blocked by", no open PR, no `needs-human`, no live job, the model not paused,
+`retry_after` reached; a sub-issue also needs an epic with a valid branch name that does not
+need a human.
 
-| State             | Derived from                                                                 | Transition                       |
-| ----------------- | ---------------------------------------------------------------------------- | -------------------------------- |
-| `crashed`         | label `agent:running`, no live job                                           | action `recover-crashed`         |
-| `contract-invalid`| label `agent:ready`, contract error                                          | action `reject-contract`         |
-| `waiting`         | ready, but open blocker, open PR, epic branch missing, rate-limit pause or busy | –                             |
-| `pullable`        | ready, valid, none of the above                                              | job `implement` (new work)       |
-| `merged`          | its PR merged, issue open                                                     | action `close-merged`            |
-| `blocked`, `needs-human` | labels                                                                | – (a human acts)                 |
+**Cleanup** (no slot, for every matching item): a ticket labelled `agent:running` without a live
+job is recovered (branch discarded, back to `agent:ready`); a ready ticket with a broken contract
+is rejected with the reason (`needs-human`); an epic without a valid branch name needs a human;
+a merged task PR or epic PR closes its issue; `ready-for-merge` is removed when the head changed;
+a flows-PR with foreign files needs a human, one with only the picture files gets its
+`live-verification` status.
 
-**Sub-PR** (into `epic/*`): `conflicted` → `resolve` (≤ `resolver_attempts`), then `discard`
-(≤ `restarts`), then needs-human · `unreviewed` → `review` · `review-red` → `review-fix`
-(≤ `review_rounds`), then needs-human · `review-green` → strategy `merge.sub_pr`.
+**PR workflow** (for every PR: a sub-PR into an epic branch, a standalone PR or the epic's own PR
+into the integration branch): conflict → `resolve` (≤ `resolver_attempts`), then `discard`
+(≤ `restarts`; never for the epic PR), then `needs-human` · behind the integration branch →
+action `update-branch` (the protected epic branch is merged by the supervisor itself) · pipeline
+running → nothing · a red check, the live review counted, → `pipeline-error-fix` (≤
+`check_fix_attempts` per check), then `needs-human` · open review threads, or a red review →
+`fix-comments` (≤ `comment_rounds`), then `needs-human` · no `agent-review` status on the head →
+`review` (for every PR, every new head) · a sub-PR → action `merge-sub-pr` (strategy
+`merge.sub_pr: supervisor`, review green and mergeable) · a main PR without description →
+`pr-describe` · no live review on the head → `live-review` · else action `mark-ready`
+(`ready-for-merge`, a human merges).
 
-**Standalone PR** (into the integration branch): `conflicted` as above · `unreviewed` →
-`review` · `review-red` → `review-fix`/needs-human (the verdict belongs to the ticket, stored
-as `review: pass` in the marker; a resolved conflict clears it) · `unfinished` → `pr-finish`
-(branch-review, ≤ 2 attempts) · `behind` → `update-branch` · `ci-pending` → wait · `ci-red` →
-`pr-fix` (≤ `pr_fix_rounds`) · `undescribed` → `pr-describe` · `live` → `pr-live-verify`
-(≤ 2 attempts per head SHA) · `verified` (pass or fail) → needs-human.
-
-**Epic**: `merged` → `close-epic` · `contract-invalid` → needs-human · `in-progress` (open or
-no sub-issues) → wait · `unfinished` (no PR) → `epic-finish` (≤ 2 attempts) · `behind` →
-`epic-sync` · `ci-pending` → wait · `ci-red` → `epic-fix` (≤ `pr_fix_rounds`) ·
-`undescribed` → `epic-describe` · `live` → `live-verify` · `verified` → needs-human.
-
-**Flows-PR** (new, §4.5): `parked` (needs-human) → wait · `foreign-changes` (more than
-the flow picture files) → needs-human · `unmarked` (`live-verification` not set on the
-head) → action `mark-flows-pr` · `ready` → wait (a human merges).
-
-**Across all:** a job killed from outside counts as an attempt; two attempts of the same job
-on the same item end in needs-human. Items with `needs-human` or a live job are skipped.
-
-The legacy standalone-PR branch for "auto-merge armed before the fix loop existed" was
-dropped in step 2 (nothing was in flight at the cutover).
+**Across all:** items with `needs-human` or a live job are skipped. A job killed from outside
+counts as an attempt (counters rise before the run). A failed live review is a red check like
+any other; the label for "a human has to step in" is `needs-human` alone, dependencies run through
+GitHub's "blocked by". Counters live in the marker comment of the PR (`resolver_attempts`,
+`restarts`, `fix_attempts` per check, `comment_rounds`) or of the epic (`finish_attempts`).
 
 ## 6. Jobs
 
@@ -328,20 +313,20 @@ dropped in step 2 (nothing was in flight at the cutover).
 
 | Job              | Item          | Flow (summary)                                                                                              |
 | ---------------- | ------------- | ----------------------------------------------------------------------------------------------------------- |
-| `implement`      | ticket        | sync epic with integration branch → prepare → implementer → gate → bundle → push, open PR (+ strategy merge) |
-| `review`         | PR            | prepare at head → reviewer (read-only) → parse verdict → status `agent-review` + PR review                   |
-| `review-fix`     | PR            | prepare → implementer on findings → gate → push                                                              |
+| `implement-subissue` | sub-issue | create the epic branch if missing → sync epic with integration branch → prepare → implementer → gate → push, open PR into the epic (+ strategy merge) |
+| `implement-issue` | issue         | prepare → implementer → gate → push → branch-review (Claude) → gate → push, open PR into the integration branch |
+| `epic-finish`    | epic          | merge integration branch → branch-review → gate → push → open the epic PR (≤ 2 attempts without a PR)       |
 | `resolve`        | PR            | prepare → merge base → resolver → merge checks (no lost commits, no markers) → gate → push                   |
-| `pr-finish`      | standalone PR | merge integration branch → branch-review (Claude) → push                                                     |
-| `pr-fix`/`epic-fix` | PR / epic  | collect red checks' logs and `*-test-report` artifacts → findings → pre-existing check on a develop worktree → implementer → local recheck (≤ `pr_fix_local_rounds`) → push |
-| `epic-finish`    | epic          | merge integration branch → branch-review → push → open epic PR                                               |
-| `epic-sync`      | epic          | merge integration branch → staged push                                                                       |
-| `pr-describe`/`epic-describe` | PR / epic | Claude with the project's `pr` skill → PR body (link line and provenance block kept)                |
-| `pr-live-verify`/`live-verify` | PR / epic | Claude + Playwright MCP with the project's verify skill → verdict table, UI coverage, screenshots to the evidence repo, status `live-verification` |
+| `pipeline-error-fix` | PR        | collect every red check's log (the live review's report counts as one) and `*-test-report` artifacts → findings → pre-existing check on a develop worktree → implementer → local recheck (≤ `pr_fix_local_rounds`) → push |
+| `fix-comments`   | PR            | open review threads (and a red review's text) → implementer → gate → push → reply on every thread, resolve the fixed ones |
+| `review`         | PR            | prepare at head → reviewer (read-only) → parse verdict → status `agent-review` + PR review whose findings are review threads |
+| `pr-describe`    | main PR       | Claude with the project's `pr` skill → PR body (link line and provenance block kept)                         |
+| `live-review`    | main PR       | Claude + Playwright MCP with the project's verify skill → verdict table, UI coverage, screenshots to the evidence repo, status `live-verification` (failure is a red check) |
 
-Chains (same container, only if the lifecycle would start exactly that step next):
-`review → review-fix`, `pr-describe → pr-live-verify`, `epic-describe → live-verify`;
-`review` never inherits a container (it is the only job that does not execute the author's code).
+Chains (same container, only if the next tick would start exactly that step):
+`review → fix-comments`, `pr-describe → live-review`; `review` never inherits a container (it is
+the only job that does not execute the author's code). `implement-issue` always runs two agent
+steps in its container.
 
 ### 6.2 The gate
 
@@ -447,7 +432,7 @@ ci: {check_apps: {backend: backend}, check_scripts: {}, test_step: '\btests?\b',
 journeys: {app: "", glob: ""}            # the journey ticket's app and files
 live: {skill: verify-shop, ui_paths: [apps/web-app/src]}
 models: {implementer: …, reviewer: …, resolver: …, fixer: …, claude: opus}
-limits: {review_rounds: 2, resolver_attempts: 2, restarts: 1, pr_fix_rounds: 5, pr_fix_local_rounds: 2, infra_retries: 1, agent_timeout_sec: 10800}
+limits: {comment_rounds: 4, resolver_attempts: 2, restarts: 1, check_fix_attempts: 2, pr_fix_local_rounds: 2, infra_retries: 1, agent_timeout_sec: 10800}
 run: {memory: 4g, cpus: 3, pids: 4096}
 image: {inputs: [.ticketloop, ":(glob)**/pnpm-lock.yaml"], build_args: []}
 ```
@@ -474,11 +459,11 @@ its feature map, `journey`), `AGENTS.md`, project scripts referenced by name
 ### 7.5 Contracts with the project's CI and GitHub
 
 - CI uploads JSON test results as artifacts named `*-test-report` (Jest, Vitest or
-  Playwright JSON); `pr-fix` reads them.
+  Playwright JSON); `pipeline-error-fix` reads them.
 - CI ignores pushes to `supervisor-staging/**` (the staging push that lets the supervisor set
   `agent-review` before moving `epic/**`).
 - Status contexts `agent-review` and `live-verification`; rulesets may require them.
-- Labels `agent:ready`, `agent:running`, `agent:blocked`, `needs-human`.
+- Labels `agent:ready`, `agent:running`, `needs-human`, `ready-for-merge`.
 - The bot PAT needs Contents, Pull requests, Issues: write, Actions: read (and Contents:
   write on the evidence repo).
 
@@ -549,7 +534,8 @@ this repo, free of host-specific values; how to use it: [operations.md](operatio
 
 ```
 ticketloop/
-  ticketloop/           supervisor: tick, snapshot, decide, lifecycles, jobflows, flow (executor), observe,
+  ticketloop/           supervisor: tick, snapshot, engine + rules (the workflows' functions), workflow (parser),
+                        workflows/ (the drawings the tick runs), jobflows, flow (executor), observe,
                         strategies, github, sandbox, deploy, registry, config schema, graph
   runner/               job runner, gate primitives, prompts, roles, contract texts, base Dockerfile
   server/               provisioning, firewall, isolation check, systemd units
@@ -577,15 +563,17 @@ images, merge each project's prepared switch PR (adds `.ticketloop/`, removes th
 supervisor, runner, gate scripts and their CI jobs), start `ticketloop.timer`. The server
 steps live in a temporary runbook outside this repo.
 
-**Step 2 — declarative lifecycle.**
-Replace `decide`'s code by the lifecycle declarations of §5, generic evaluation, structural
-tests, generated pictures (core and per project, `flows-pr` lifecycle).
+**Step 2 — declarative decisions.**
+Replace `decide`'s code by declarations of what happens next, generic evaluation, structural
+tests, generated pictures (core and per project). First as lifecycles (states, guards,
+transitions); since the loop's rules were redrawn as workflows (§4.1, §5: the drawings are the
+program, an engine runs them), the lifecycles, `decide` and the tick's own picture are gone. The
+tests derived from the drawings (`tests/ticketloop/test_engine.py`) pin the behaviour.
 *Accepted when:* the recorded snapshots produce the same actions before and after; structural
 tests pass; the generated pictures match §5.
 *Proof (done):* a differential test ran the step-1 `decide` and the declarations side by side
 on generated snapshots of every shape and both merge strategies, and the recorded snapshots of
-both projects gave the same actions. The frozen copy and that test were removed afterwards;
-`test_decide.py` keeps the behaviour pinned.
+both projects gave the same actions. The frozen copy and that test were removed afterwards.
 
 **Step 3 — executor.**
 Flows of §6 as declarations, executor on the host, runner reduced to primitives, observer hook.
@@ -601,7 +589,7 @@ with live verification run on a real project; the timeline comment showed the sa
 
 | Later                     | Plugs in as                                                                                   |
 | ------------------------- | --------------------------------------------------------------------------------------------- |
-| Bugfix flow               | ticket type `bug` → flow: reproduce → failing test → gate step "red on base" → fix → gate "green" → standalone lifecycle; `agent:blocked` "not reproducible" when the test cannot be red |
+| Bugfix flow               | ticket type `bug` → flow: reproduce → failing test → gate step "red on base" → fix → gate "green" → standalone PR workflow; `needs-human` "not reproducible" when the test cannot be red |
 | Vulnerability fix         | issues created by a scan (`type: vuln`), flow: scan red → upgrade → scan green + gate → PR; `agent:ready` set by the scan for patch/minor |
 | New triggers              | items the tick already reads: issues opened by other systems, comment commands (`/ticketloop retry`) |
 | Other toolchains          | `apps.<app>.toolchain` with its commands and output parsers (e.g. `flutter`: `dart analyze --format=machine`, `flutter test --machine`, lcov) |

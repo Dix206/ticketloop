@@ -9,7 +9,7 @@ Terms as ticketloop uses them in code, docs and pictures. One term per concept; 
 | ------------------ | --------------------------------------------------------------------------------------------------------- | -------------- |
 | **Project**        | A repository the loop works on, registered on the server and configured by its `.ticketloop/`.            | tenant, app    |
 | **App**            | A part of a project with its own toolchain, checks and tests (e.g. `apps/backend`), declared in `project.yaml`. | package, module |
-| **Item**           | Anything with a lifecycle: ticket, epic, sub-PR, standalone PR, flows-PR.                                 | entity         |
+| **Item**           | Anything a workflow asks about: ticket, epic, PR (sub-PR, standalone PR, epic PR), flows-PR.                                 | entity         |
 | **Ticket**         | An issue the loop may implement: has a `## Agent` section and a type; pulled when labelled `agent:ready`.  | task (as noun for the issue) |
 | **Epic**           | An issue that groups tickets (native sub-issues) and names an epic branch `epic/<slug>`; never pulled itself. | story       |
 | **Sub-PR**         | A PR from a ticket's `task/*` branch into its epic branch; merged by the loop.                            |                |
@@ -24,11 +24,9 @@ Terms as ticketloop uses them in code, docs and pictures. One term per concept; 
 
 | Term            | Meaning                                                                                                     | Not              |
 | --------------- | ----------------------------------------------------------------------------------------------------------- | ---------------- |
-| **Lifecycle**   | The declared states and transitions of one kind of item, across jobs.                                       | workflow         |
-| **State**       | A named condition of an item, **derived** from the GitHub snapshot on every tick; never stored.             | status (that is GitHub's commit status) |
-| **Derive**      | Finding an item's state: the first state of its lifecycle whose condition holds on the snapshot.            |                  |
-| **Guard**       | A labelled condition on a transition; its label is what the picture shows.                                  | rule             |
-| **Transition**  | Guard plus what follows: a job, an action, needs-human, or a strategy.                                      | edge (in code)   |
+| **Workflow**    | A drawing the tick runs: a flowchart of questions and the actions or jobs they lead to, with a table of the questions' conditions (`ticketloop/workflows/`). | lifecycle        |
+| **Question**    | A diamond of a workflow: a condition over the GitHub snapshot (or over one item of it), answered `ja` or `nein`; never stored. | state, status (that is GitHub's commit status) |
+| **Binding**     | The function in `rules.py` that answers a question or yields an action; the drawing fixes the structure, the binding the meaning. |                  |
 | **Limit**       | A configured bound on a loop (rounds, attempts, wall clock) and what happens once it is spent.              | budget (except for wall clock) |
 | **Action**      | A non-job step the tick performs itself: labels, comments, merges, branch updates. Costs no slot.           |                  |
 | **Job**         | One systemd unit that runs one flow for one item. Costs a slot.                                             | run (a run is one container execution) |
@@ -39,8 +37,8 @@ Terms as ticketloop uses them in code, docs and pictures. One term per concept; 
 | **Primitive**   | A single step the run container offers (`python3 -m runner <primitive>`): `prepare`, `agent`, `verify`, …; no control flow of its own. | command |
 | **Container run** | One context in a run container: the flow of one kind (`implement`, the `sync` before it), primitive by primitive. | segment (only in code) |
 | **Strategy**    | A core-defined choice with fixed values that a project selects (`contract`, `merge.sub_pr`, …).             | plugin, override |
-| **Chain**       | A job running the next job's step in its own container when the lifecycle would start exactly that step.    |                  |
-| **Observer**    | A receiver of events from `decide` and the executor (log, live state, traces, transcripts; ADR-0009).        | hook (in docs)   |
+| **Chain**       | A job running the next job's step in its own container when the next tick would start exactly that step.    |                  |
+| **Observer**    | A receiver of events from the tick and the executor (log, live state, traces, transcripts; ADR-0009).        | hook (in docs)   |
 
 ## Runtime
 

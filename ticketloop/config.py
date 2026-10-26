@@ -126,12 +126,9 @@ class Config:
     # Run containers are slower than CI: every test timeout is multiplied by this.
     test_timeout_factor: int
     infra_retries: int
-    review_rounds: int
     resolver_attempts: int
     restarts: int
-    # Red CI on a PR into develop (epic or standalone ticket): fix rounds, and the local
-    # fixer rounds each of them may spend before it pushes.
-    pr_fix_rounds: int
+    # The local fixer rounds one CI fix may spend before it pushes.
     pr_fix_local_rounds: int
     agent_timeout_sec: int
     # How long a ticket whose run hit a model rate limit waits before it is pulled again.
@@ -168,6 +165,9 @@ class Config:
     core_state_dir: Path | None = None
     # Keep the flow picture files current via a bot PR; off where the configuration is local.
     flows_pr: bool = False
+    # Rounds of fixing a PR's open review comments, and fix attempts for one red check (project.Limits).
+    comment_rounds: int = 4
+    check_fix_attempts: int = 2
 
 
 def for_project(
@@ -201,10 +201,8 @@ def for_project(
         gate_timeout_sec=spec.gate.timeout_sec,
         test_timeout_factor=spec.gate.test_timeout_factor,
         infra_retries=spec.limits.infra_retries,
-        review_rounds=spec.limits.review_rounds,
         resolver_attempts=spec.limits.resolver_attempts,
         restarts=spec.limits.restarts,
-        pr_fix_rounds=spec.limits.pr_fix_rounds,
         pr_fix_local_rounds=spec.limits.pr_fix_local_rounds,
         agent_timeout_sec=spec.limits.agent_timeout_sec,
         rate_limit_pause_sec=core.rate_limit_pause_sec,
@@ -232,4 +230,6 @@ def for_project(
         core_state_dir=core.state_dir,
         # A picture drawn from a local configuration must not land in the project.
         flows_pr=core.flows_pr and not local_config,
+        comment_rounds=spec.limits.comment_rounds,
+        check_fix_attempts=spec.limits.check_fix_attempts,
     )

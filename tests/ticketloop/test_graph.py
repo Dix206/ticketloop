@@ -1,227 +1,255 @@
 from __future__ import annotations
 
 import dataclasses
+import re
 import subprocess
 import sys
 import unittest
 from pathlib import Path
 
-from ticketloop import graph
-from ticketloop.jobflows import GATE, IMPLEMENT, REVIEW
-from ticketloop.lifecycles import LIFECYCLES, STANDALONE_PR, SUB_PR
-
-from .test_decide import CONFIG
+from tests.ticketloop.fixtures import CONFIG
+from ticketloop import engine, flows_html, graph, jobs, pool, rules, workflow
+from ticketloop.model import ACTION_KINDS, JOB_KINDS
+from ticketloop.workflow import ACTION, END, QUESTION, SUBFLOW
 
 ROOT = Path(__file__).resolve().parents[2]
-SUPERVISOR = dataclasses.replace(CONFIG, spec=dataclasses.replace(CONFIG.spec, sub_pr_merge="supervisor"))
-AUTO_MERGE = dataclasses.replace(CONFIG, spec=dataclasses.replace(CONFIG.spec, sub_pr_merge="auto-merge"))
 
 
-class DiagramTest(unittest.TestCase):
-    def test_every_lifecycle_is_one_mermaid_flowchart(self) -> None:
-        for lc in LIFECYCLES:
-            text = graph.diagram(lc)
-            self.assertIn("```mermaid\n" + graph.INIT, text, lc.name)
-            self.assertIn("flowchart TB", text, lc.name)
-            self.assertIn("classDef state fill:#fafafa", text, lc.name)
-            self.assertTrue(text.endswith("\n```"), lc.name)
+class WorkflowPictureTest(unittest.TestCase):
+    def test_a_picture_is_the_drawing_as_written_with_classes_and_clicks(self) -> None:
+        tick = workflow.load("tick")
+        text = graph.workflow_picture(tick)
+        self.assertTrue(text.startswith("```mermaid\n" + graph.INIT + "\nflowchart LR"))
+        self.assertTrue(text.endswith("```"))
+        for line in tick.mermaid.splitlines()[2:-1]:
+            self.assertIn(graph.wrap_questions(line), text)
 
-    def test_shapes_follow_the_kind(self) -> None:
-        text = graph.diagram(SUB_PR)
-        self.assertIn('resolve[["resolve<br/><small>Job</small>"]]', text)  # a job: subprocess
-        self.assertIn('subPr[["Sub-PR', graph.diagram(LIFECYCLES[0]))  # another lifecycle: subprocess
-        self.assertIn('discard("discard<br/><small>Abschluss</small>")', text)  # an action
-        self.assertIn('needsHuman("needs-human<br/><small>Abschluss</small>")', text)
-        self.assertIn('qParked{"Does it need a human, or is a<br/>job running?"}', text)  # a question: diamond
-        self.assertIn("class resolve", text)
+    def test_the_node_kind_decides_the_colour(self) -> None:
+        pr = workflow.load("pull-request")
+        classes = {node.id: graph.node_class(node) for node in pr.nodes.values()}
+        self.assertEqual(classes["conflict"], "ask")
+        self.assertEqual(classes["resolve"], "job")
+        self.assertEqual(classes["human"], "handoff")
+        self.assertEqual(classes["updateBranch"], "action")
+        self.assertEqual(classes["idle"], "ended")
+        self.assertEqual(graph.node_class(workflow.load("tick").nodes["cleanup"]), "foreign")
 
-    def test_the_start_is_a_chain_of_questions(self) -> None:
-        text = graph.diagram(SUB_PR)
-        self.assertIn("startNode --> qParked", text)
-        self.assertIn("qParked -->|yes| parked", text)
-        self.assertIn("qParked -->|no| qConflicted", text)
+    def test_every_job_node_names_a_job_the_tick_can_start_and_links_to_its_drawing(self) -> None:
+        for flow in workflow.load_all().values():
+            picture = graph.workflow_picture(flow)
+            for node in flow.nodes.values():
+                job = graph.job_of(node)
+                if job is None:
+                    self.assertNotRegex(node.text, r"\bJob [a-z]", f"{flow.name}:{node.id} names no known job")
+                    continue
+                self.assertIn(f'click {node.id} "#{job}"', picture)
 
-    def test_the_core_picture_names_limits_and_strategies(self) -> None:
-        text = graph.diagram(SUB_PR)
-        self.assertIn('qReviewRedG1{"Are review rounds left?<br/><small>limit: review_rounds</small>"}', text)
-        self.assertIn("reviewGreen -->|mergeable, #91;merge.sub_pr = supervisor#93;| mergeSubPr", text)
+    def test_every_job_is_started_by_a_workflow_and_has_a_drawing(self) -> None:
+        started = {graph.job_of(node) for flow in workflow.load_all().values() for node in flow.nodes.values()}
+        self.assertEqual(started - {None}, set(JOB_KINDS))
+        jobs = graph.jobs_section()
+        for kind in JOB_KINDS:
+            self.assertIn(f"### {kind}\n", jobs)
 
-    def test_a_project_picture_keeps_only_its_strategy_with_its_values(self) -> None:
-        supervisor = graph.diagram(SUB_PR, SUPERVISOR)
-        self.assertIn("merge-sub-pr", supervisor)
-        self.assertIn(
-            f'qReviewRedG1{{"Are review rounds left?<br/><small>max {SUPERVISOR.review_rounds}</small>"}}',
-            supervisor,
-        )
-        self.assertNotIn("mergeable, #91;merge.sub_pr", supervisor)
-        self.assertNotIn("mergeSubPr", graph.diagram(SUB_PR, AUTO_MERGE))
+    def test_a_job_node_starts_the_job_its_text_names(self) -> None:
+        """The words in the drawing and the function in rules.py say the same."""
+        for name, flow in workflow.load_all().items():
+            for node in flow.nodes.values():
+                if node.kind != ACTION:
+                    continue
+                if graph.job_of(node):
+                    self.assertIn(graph.job_of(node), JOB_KINDS)
+                function = rules.ACTIONS[(name, node.id)]
+                self.assertTrue(callable(function), f"{name}:{node.id}")
 
-    def test_the_rest_state_other_is_not_drawn(self) -> None:
-        text = graph.diagram(SUB_PR)
-        self.assertNotIn('other("', text)
+    def test_every_action_the_rules_produce_is_a_kind_the_tick_knows(self) -> None:
+        from tests.ticketloop.fixtures import SUPERVISOR, snap
+        from tests.ticketloop.test_engine import PR_FLOW, paths, pr_for
 
-    def test_outside_events_sit_in_the_state_line(self) -> None:
-        text = graph.diagram(STANDALONE_PR)
-        self.assertIn("von außen", text)
-        self.assertNotIn("outside the loop", text)
+        flow = engine.flows()[PR_FLOW]
+        produced = set()
+        for path, _ in paths(flow):
+            produced |= {action.kind for action in engine.run_tick(snap(prs=[pr_for(path)]), SUPERVISOR).out}
+        self.assertTrue(produced <= JOB_KINDS | ACTION_KINDS, produced - JOB_KINDS - ACTION_KINDS)
 
-    def test_a_jobs_outcome_edges_carry_the_words_from_the_declaration(self) -> None:
-        text = graph.diagram(SUB_PR)
-        self.assertIn("resolve -->|fixed| unreviewed", text)
-        self.assertIn("resolve -->|still dirty| conflicted", text)
-        self.assertIn("review -->|red| reviewRed", text)
 
-    def test_long_questions_wrap_onto_a_second_line(self) -> None:
-        self.assertIn(
-            'qPullable{"Is the ticket ready and valid,<br/>with no open PR or blocker, and<br/>not paused?"}',
-            graph.diagram(LIFECYCLES[0]),
-        )
+class LookTest(unittest.TestCase):
+    def test_a_long_question_breaks_early_so_its_diamond_stays_small(self) -> None:
+        picture = graph.workflow_picture(workflow.load("tick"))
+        question = next(line for line in picture.splitlines() if "epicToFinish{" in line)
+        lines = question.split('"')[1].split("<br/>")
+        self.assertGreater(len(lines), 3)
+        for line in lines:
+            self.assertLessEqual(len(line), graph.QUESTION_WIDTH + 12, line)  # a long word may stand alone
+        self.assertEqual(" ".join(lines), workflow.load("tick").nodes["epicToFinish"].text)
 
-    def test_every_guard_has_a_question(self) -> None:
-        labels = set()
-        for lifecycle in LIFECYCLES:
-            for state in lifecycle.states:
-                labels.add(state.when.label)
-                for transition in state.transitions:
-                    labels.add(transition.guard.label)
-        for label in labels:
-            self.assertIn(label, graph.QUESTIONS, label)
-            self.assertTrue(graph.QUESTIONS[label].endswith("?"), label)
+    def test_the_source_of_a_question_stays_in_one_line(self) -> None:
+        self.assertNotIn("<br/>", workflow.read("tick"))
+        self.assertNotIn("<br/>", workflow.read("jobs"))
 
-    def test_labels_cannot_break_the_mermaid_syntax(self) -> None:
+    def test_the_questions_of_the_jobs_break_too(self) -> None:
+        jobs = graph.jobs_section()
+        self.assertIn('committed{"Hat der Agent etwas<br/>committet?"}', jobs)
+
+    def test_the_nodes_of_the_jobs_stay_short_and_the_detail_sits_in_the_panel(self) -> None:
+        jobs = workflow.read("jobs")
+        for label in re.findall(r'(?:\{\{|\()"([^"]+)"', jobs.split("## Aktionen")[0]):
+            if "Job " not in label:
+                self.assertLessEqual(len(label), 80, label)
+        self.assertIn("| `reply` | Der Supervisor antwortet auf jedem Thread.", jobs)
+
+    def test_what_an_agent_does_is_a_blue_hexagon(self) -> None:
+        jobs = graph.jobs_section()
+        self.assertIn('implementer{{"Implementer-Agent"}}', jobs)
+        self.assertRegex(jobs, r"class [\w,]*implementer[\w,]* agent")
+        self.assertIn("classDef agent", jobs)
+        for agent in ("Reviewer-Agent", "Resolver-Agent", "Verifier-Agent", "Describer-Agent", "Fixer-Agent", "Refactoring-Agent"):
+            self.assertRegex(jobs, rf'\{{\{{"[^"]*{agent}')
+
+    def test_every_agent_step_of_the_jobs_is_a_hexagon(self) -> None:
+        text = workflow.read("jobs")
+        for line in text.splitlines():
+            if re.match(r'^\s+\w+\("[^"]*Agent', line) and "kein Agent" not in line:
+                self.fail(f"an agent step drawn as a plain box: {line.strip()}")
+
+    def test_the_container_frame_is_light_and_in_the_legend(self) -> None:
+        jobs = graph.jobs_section()
+        self.assertEqual(jobs.count(graph.CONTAINER_STYLE), jobs.count('subgraph container["Im Container"]'))
+        self.assertIn("fill-opacity:0.28", graph.CONTAINER_STYLE)
+        self.assertIn('"clusterBkg": "#f3faff"', graph.INIT)
+        legend = graph.legend_diagram()
+        self.assertIn('subgraph container["Im Container (Sandbox)"]', legend)
+        self.assertIn(graph.CONTAINER_STYLE, legend)
+        self.assertIn("sandbox", graph.LEGEND_TEXT)
+
+    def test_the_page_styles_the_container_frame_itself(self) -> None:
+        css = (ROOT / "ticketloop" / "flows_view" / "app.css").read_text(encoding="utf-8")
+        self.assertIn("rect.subgraph", css)
+        self.assertIn("rgba(224, 242, 254", css)
+
+    def test_the_page_legend_knows_the_container(self) -> None:
+        js = (ROOT / "ticketloop" / "flows_view" / "app.js").read_text(encoding="utf-8")
+        self.assertIn("Im Container (Sandbox)", js)
+
+    def test_the_legend_shows_the_agent_shape(self) -> None:
+        self.assertIn('agentNode{{"Implementer-Agent', graph.legend_diagram())
+
+
+class DetailTest(unittest.TestCase):
+    """What a selected node shows besides its text: effect, settings with the project's value, and what is behind a job."""
+
+    def test_no_number_that_bounds_a_loop_stands_in_a_node(self) -> None:
+        for flow in workflow.load_all().values():
+            for node in flow.nodes.values():
+                self.assertNotRegex(node.text, r"\bmax \d|\(max|\b\d+ (Fix-)?Versuche|\bmerge\.sub_pr =", f"{flow.name}:{node.id}")
+
+    def test_every_setting_belongs_to_a_question_and_reads_the_project(self) -> None:
+        for (name, node), setting in rules.SETTINGS.items():
+            self.assertIn(node, workflow.load(name).conditions, node)
+            self.assertIsNotNone(setting.value(CONFIG), node)
+            self.assertTrue(setting.key and setting.meaning)
+
+    def test_the_settings_table_shows_the_value_of_the_project_or_the_default(self) -> None:
+        flow = workflow.load("pull-request")
+        custom = dataclasses.replace(CONFIG, resolver_attempts=7, comment_rounds=9)
+        project = graph.settings_table(flow, custom)
+        self.assertIn("| `resolverLeft` | `limits.resolver_attempts` | 7 |", project)
+        self.assertIn("| `commentRoundsLeft` | `limits.comment_rounds` | 9 |", project)
+        self.assertIn("| `subMergeable` | `merge.sub_pr` | auto-merge |", project)
+        core = graph.settings_table(flow, None)
+        self.assertIn("| `resolverLeft` | `limits.resolver_attempts` | Standard 2 |", core)
+        self.assertIn("| `commentRoundsLeft` | `limits.comment_rounds` | Standard 4 |", core)
+
+    def test_a_job_shows_its_models_counters_limit_and_chain(self) -> None:
+        info = graph.job_info("resolve", CONFIG)
+        self.assertEqual(info["Modelle"], "resolver `m-resolve`, fixer `m`")
+        self.assertEqual(info["Zähler"], "`resolver_attempts`")
+        self.assertEqual(info["Container"], "`resolve`")
+        self.assertIn("`fix-comments`", graph.job_info("review", CONFIG)["Verkettung"])
+        self.assertIn("nach `review`", graph.job_info("fix-comments", CONFIG)["Verkettung"])
+        self.assertIn("zwei Agent-Schritte", graph.job_info("implement-issue", CONFIG)["Verkettung"])
+        self.assertEqual(graph.job_info("resolve", CONFIG)["Zeitlimit"], f"{jobs.runtime_max_sec('resolve', CONFIG) // 60} min")
+
+    def test_the_core_names_roles_and_the_formula_not_models(self) -> None:
+        info = graph.job_info("review", None)
+        self.assertEqual(info["Modelle"], "reviewer")
+        self.assertEqual(info["Zeitlimit"], "`agent_timeout_sec` × 3 × 2")
+
+    def test_the_roles_of_a_job_are_the_models_the_pool_pauses(self) -> None:
+        for kind in JOB_KINDS:
+            roles = pool.ROLES[kind]
+            self.assertEqual(
+                pool.models_of(kind, CONFIG),
+                frozenset(getattr(CONFIG.spec.models, role) for role in roles if getattr(CONFIG.spec.models, role)),
+            )
+
+    def test_every_job_has_roles_counters_and_flows(self) -> None:
+        self.assertEqual(set(pool.ROLES), set(JOB_KINDS))
+        self.assertEqual(set(jobs.COUNTERS), set(JOB_KINDS))
+
+    def test_every_counter_a_job_names_is_written_by_the_supervisor(self) -> None:
+        source = (ROOT / "ticketloop" / "flows.py").read_text(encoding="utf-8")
+        for kind, counters in jobs.COUNTERS.items():
+            for counter in counters:
+                self.assertRegex(source, rf"\b{counter}\b", f"{kind}: {counter}")
+
+    def test_the_markdown_carries_the_tables_the_page_reads(self) -> None:
+        text = graph.render(CONFIG)
+        self.assertIn("| Knoten | Einstellung | Wert | Bedeutung |", text)
+        self.assertIn("| Knoten | Job | Modelle | Zähler | Zeitlimit | Verkettung | Container |", text)
+        self.assertIn("| Knoten | Wirkung |", text)
+
+    def test_the_page_shows_effect_settings_and_job_behind_a_node(self) -> None:
+        sections = {diagram["title"]: diagram for diagram in flows_html.parse_markdown(graph.render(CONFIG), title="shop")["diagrams"]}
+        nodes = {node["id"]: node for node in sections["PR bearbeiten"]["nodes"]}
+        self.assertIn("Schließt den PR", nodes["discard"]["effect"])
         self.assertEqual(
-            graph._text('a "b" <c> | d: e [f]'),
-            "a #quot;b#quot; #lt;c#gt; #124; d: e #91;f#93;",
+            nodes["resolverLeft"]["settings"], [{"key": "limits.resolver_attempts", "value": "2", "meaning": "Resolver-Versuche pro PR"}]
         )
+        self.assertEqual((nodes["resolve"]["job"], nodes["resolve"]["jobinfo"]["Modelle"]), ("resolve", "resolver m-resolve, fixer m"))
+        self.assertIn("Konflikt", nodes["conflict"]["summary"])
+        tick = {node["id"]: node for node in sections["Tick"]["nodes"]}
+        self.assertIn("epic-finish", tick["finishEpic"]["effect"])
 
-    def test_descriptions_stay_in_their_node(self) -> None:
-        text = graph.diagram(SUB_PR)
-        self.assertIn("wartet: otherwise", text)
-        self.assertIn("<br/><small>", text)
-
-    def test_click_targets_and_labels_survive_hyphens(self) -> None:
-        text = graph.diagram(SUB_PR)
-        self.assertIn('click reviewFix "#review-fix" "review-fix"', text)
-
-
-class OverviewTest(unittest.TestCase):
-    def test_lifecycles_are_nodes_with_the_switches_as_edges(self) -> None:
-        text = graph.overview(LIFECYCLES)
-        self.assertIn("flowchart LR", text)
-        self.assertIn('ticket("Ticket")', text)
-        self.assertIn("ticket -->|implement, unreviewed| subPr", text)
-        self.assertIn("subPr -->|merge-sub-pr, in-progress| epic", text)
-        self.assertIn("class ticket ticket", text)
-
-    def test_lifecycles_without_incoming_edges_say_von_außen(self) -> None:
-        text = graph.overview(LIFECYCLES)
-        self.assertIn("mergedIssue(\"Issue whose PR was merged<br/><small>von außen", text)
-        self.assertIn("flowsPr(\"Flows-PR", text)
-        self.assertIn("von außen", text)
-
-
-class TableTest(unittest.TestCase):
-    def test_every_transition_has_a_row_with_its_source_line(self) -> None:
-        text = graph.table(SUB_PR)
-        rows = [line for line in text.splitlines() if line.startswith("| ") and "lifecycles.py:" in line]
-        self.assertEqual(len(rows), sum(len(state.transitions) for state in SUB_PR.states))
-        first = SUB_PR.states[0].transitions[0].line
-        self.assertIn(f"`ticketloop/lifecycles.py:{first}`", text)
-
-    def test_source_lines_can_link(self) -> None:
-        line = SUB_PR.states[0].transitions[0].line
-        self.assertIn(f"](../x.py#L{line})", graph.table(SUB_PR, source_link="../x.py"))
-
-
-class FlowPictureTest(unittest.TestCase):
-    def test_a_flow_is_one_mermaid_flowchart_with_its_ends(self) -> None:
-        text = graph.flow_diagram(GATE)
-        self.assertIn("```mermaid\n" + graph.INIT, text)
-        self.assertIn("flowchart TB", text)
-        for outcome in GATE.ends():
-            self.assertIn(f'{graph._end_id(outcome)}("{outcome}<br/><small>Job-Ende</small>")', text)
-
-    def test_a_self_loop_uses_dagre_because_elk_cannot_draw_it(self) -> None:
-        text = graph.flow_diagram(REVIEW)
-        self.assertIn(graph.INIT_DAGRE, text)
-        self.assertNotIn(graph.INIT, text)
-        self.assertIn("reviewer -->|no-verdict, 2 attempts| reviewer", text)
-
-    def test_shapes_follow_what_a_step_does(self) -> None:
-        self.assertIn('fix{{"fix<br/><small>Agent</small>"}}', graph.flow_diagram(GATE))  # an agent: hexagon
-        self.assertIn(
-            'round("round<br/><small>rounds left, progress made?</small>")',
-            graph.flow_diagram(GATE),
-        )  # the supervisor's own
-        self.assertIn('gate[["gate<br/><small>Job</small>"]]', graph.flow_diagram(IMPLEMENT))  # a flow as a step
-
-    def test_limits_by_name_in_the_core_by_value_in_a_project(self) -> None:
-        self.assertIn("fix, limit: gate_rounds", graph.flow_diagram(GATE))
-        self.assertIn(f"fix, max {CONFIG.gate_rounds}", graph.flow_diagram(GATE, CONFIG))
-
-    def test_lifecycle_tables_link_jobs_to_their_flow(self) -> None:
-        self.assertIn("[`review`](#review)", graph.table(SUB_PR))
-        text = graph.render()
-        self.assertNotIn("<a id=", text)
-        self.assertIn("### review", text)
-        self.assertIn("| `epic-finish`, `pr-finish` | [branch-review](#branch-review) |", text)
-
-    def test_a_project_picture_names_no_core_source_lines(self) -> None:
-        self.assertNotIn("jobflows.py:", graph.render(SUPERVISOR))
-        self.assertIn("jobflows.py:", graph.render())
-
-
-class TickPictureTest(unittest.TestCase):
-    def test_every_lifecycle_is_an_item_kind(self) -> None:
-        text = graph.tick_diagram()
-        for lc in LIFECYCLES:
-            self.assertIn(graph._split_title(lc.title), text, lc.name)
-            self.assertIn(graph._camel(lc.name), text, lc.name)
-
-    def test_the_pass_starts_at_the_trigger(self) -> None:
-        self.assertIn("startNode --> trigger", graph.tick_diagram())
-
-    def test_the_questions_follow_the_order_the_tick_walks_the_snapshot(self) -> None:
-        text = graph.tick_diagram()
-        self.assertIn("askMerged -->|no| askTickets", text)
-        self.assertIn("askTickets -->|no| askPulls", text)
-        self.assertIn("askPullsWhere -->|into its epic| subPr", text)
-        self.assertIn("askPullsWhere -->|into the integration branch| standalonePr", text)
-        self.assertIn("askEpics -->|no| askFlows", text)
-        self.assertIn("askFlows -->|no| nothing", text)
-
-    def test_a_yes_ends_the_walk_in_the_lifecycle(self) -> None:
-        text = graph.tick_diagram()
-        for node in ("mergedIssue", "ticket", "epic", "flowsPr"):
-            self.assertIn(f"-->|yes| {node}", text, node)
-        self.assertIn("-->|into its epic| subPr", text)
-        self.assertIn("-->|into the integration branch| standalonePr", text)
-        for node in ("mergedIssue", "ticket", "subPr", "standalonePr", "epic", "flowsPr"):
-            self.assertNotIn(f"{node} -->", text, node)
-
-    def test_the_tick_section_comes_before_the_overview(self) -> None:
-        text = graph.render()
-        self.assertLess(text.index("## Tick"), text.index("## Overview"))
-        self.assertIn(graph.TICK.note, text)
+    def test_every_action_and_job_has_an_effect_in_the_page(self) -> None:
+        for diagram in flows_html.parse_markdown(graph.render(CONFIG), title="shop")["diagrams"]:
+            if diagram["group"] != "tick":
+                continue
+            for node in diagram["nodes"]:
+                if node["kind"] in ("action", "job", "handoff"):
+                    self.assertTrue(node["effect"], f"{diagram['title']}:{node['id']}")
 
 
 class RenderTest(unittest.TestCase):
-    def test_a_project_picture_states_its_strategies(self) -> None:
-        text = graph.render(SUPERVISOR, core_version="0123456789abcdef")
+    def test_the_picture_has_a_section_for_every_workflow_and_every_job(self) -> None:
+        text = graph.render(CONFIG)
         self.assertTrue(text.startswith(graph.HEADER))
         self.assertIn("# Agent loop flows: shop", text)
-        self.assertIn("(0123456789ab)", text)
-        self.assertIn("merged by: `supervisor`", text)
         self.assertIn("## Legend", text)
-        self.assertIn("## Tick", text)
-        self.assertIn("## Overview", text)
-        for lc in LIFECYCLES:
-            self.assertIn(f"## {lc.title}", text)
+        for flow in workflow.load_all().values():
+            self.assertIn(f"## {flow.title}\n", text)
+        for kind in JOB_KINDS:
+            self.assertIn(f"### {kind}\n", text)
+
+    def test_a_project_picture_names_its_strategies_and_limits(self) -> None:
+        text = graph.render(CONFIG, core_version="0123456789abcdef")
+        self.assertIn("(0123456789ab)", text)
+        self.assertIn("Sub-PRs into an epic are merged by: `auto-merge`", text)
+        self.assertIn("comment rounds 4", text)
+
+    def test_the_conditions_of_every_question_are_in_the_picture(self) -> None:
+        text = graph.render(CONFIG)
+        for flow in workflow.load_all().values():
+            for node in flow.questions():
+                self.assertIn(f"| `{node.id}` |", text, f"{flow.name}:{node.id}")
+
+    def test_every_node_kind_is_drawn(self) -> None:
+        kinds = {node.kind for flow in workflow.load_all().values() for node in flow.nodes.values()}
+        self.assertEqual(kinds, {QUESTION, ACTION, SUBFLOW, END})
 
     def test_the_committed_core_picture_is_current(self) -> None:
         result = subprocess.run(
-            [sys.executable, "-m", "ticketloop", "graph", "--source-link", "../../ticketloop/lifecycles.py",
-             "--out", "docs/flows/README.md", "--check"],
+            [sys.executable, "-m", "ticketloop", "graph", "--out", "docs/flows/README.md", "--check"],
             cwd=ROOT, capture_output=True, text=True, check=False,
         )  # fmt: skip
         self.assertEqual(result.returncode, 0, result.stderr)
@@ -240,6 +268,52 @@ class RenderTest(unittest.TestCase):
             cwd=ROOT, capture_output=True, text=True, check=True,
         )  # fmt: skip
         self.assertIn("# Agent loop flows: criteria-driven", result.stdout)
+
+
+class HtmlTest(unittest.TestCase):
+    def sections(self) -> dict[str, dict]:
+        data = flows_html.parse_markdown(graph.render(CONFIG), title="shop")
+        return {diagram["title"]: diagram for diagram in data["diagrams"]}
+
+    def test_the_page_has_the_workflows_and_the_jobs(self) -> None:
+        sections = self.sections()
+        for title in ("Tick", "Aufräumen", "PR bearbeiten", "implement-issue", "live-review", "Hard Gate"):
+            self.assertIn(title, sections)
+        self.assertEqual(sections["Tick"]["group"], "tick")
+        self.assertEqual(sections["live-review"]["group"], "job")
+
+    def test_a_question_shows_its_conditions_and_its_ways_on(self) -> None:
+        pr = self.sections()["PR bearbeiten"]
+        node = next(item for item in pr["nodes"] if item["id"] == "pipelineError")
+        self.assertIn("Mindestens ein Check ist rot", node["summary"])
+        self.assertEqual({edge["label"] for edge in pr["edges"] if edge["from"] == "pipelineError"}, {"ja", "nein"})
+
+    def test_a_job_opens_its_drawing_and_a_workflow_its_section(self) -> None:
+        sections = self.sections()
+        tick = sections["Tick"]
+        finish = next(item for item in tick["nodes"] if item["id"] == "finishEpic")
+        self.assertEqual((finish["kind"], finish["href"]), ("job", "epic-finish"))
+        cleanup = next(item for item in tick["nodes"] if item["id"] == "cleanup")
+        self.assertEqual(cleanup["href"], flows_html.slugify("Aufräumen"))
+        self.assertEqual(sections["Tick"]["start"], "workflowChanges")
+
+    def test_every_link_in_the_page_has_a_target(self) -> None:
+        # parse_markdown raises for a link nobody answers.
+        html = flows_html.render(CONFIG, markdown=graph.render(CONFIG))
+        self.assertIn("flows-data", html)
+        self.assertIn("mermaid.min.js", html)
+
+    def test_the_job_drawings_use_only_what_the_page_reads(self) -> None:
+        for diagram in self.sections().values():
+            ids = {node["id"] for node in diagram["nodes"]}
+            for edge in diagram["edges"]:
+                self.assertIn(edge["from"], ids, diagram["title"])
+                self.assertIn(edge["to"], ids, diagram["title"])
+
+    def test_the_action_and_handoff_kinds_are_known_to_the_page(self) -> None:
+        js = (ROOT / "ticketloop" / "flows_view" / "app.js").read_text(encoding="utf-8")
+        for kind in re.findall(r"class (\w+)$", graph.workflow_picture(workflow.load("pull-request")), flags=re.MULTILINE):
+            self.assertRegex(js, rf"\b{kind}:", kind)
 
 
 if __name__ == "__main__":
