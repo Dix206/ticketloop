@@ -1,70 +1,70 @@
 # Tick
 
-Was der Tick für ein Projekt tut, von oben nach unten. Das Diagramm ist die Spezifikation: Die Fragen, ihre Reihenfolge und wohin `ja` und `nein` führen, bestimmt dieses Bild. Was eine Frage genau prüft, steht in der Tabelle darunter und im Code (`ticketloop/rules.py`), ein Test hält beides zusammen.
+What the tick does for a project, from top to bottom. The diagram is the specification: the questions, their order and where `yes` and `no` lead are determined by this picture. What a question checks exactly is in the table below and in the code (`ticketloop/rules.py`); a test keeps the two together.
 
-Regeln der Maschine (`ticketloop/engine.py`):
+Rules of the machine (`ticketloop/engine.py`):
 
-- Eine Frage, die mehrere Items betrifft (offene PRs, Epics, Issues), gilt für **jedes** passende Item der Reihe nach, kleinste Nummer zuerst. Der Weg des Items endet an seiner Aktion oder seinem Job. Erst danach geht der Tick mit `nein` weiter.
-- Eine Aktion ohne Slot (orange im Bild) läuft immer. Ein Job startet nur, wenn ein Slot frei ist; sonst zählt es wie "nichts zu tun". Mit einem Slot (Standard) endet der Tick mit dem ersten Job.
-- Ein Unter-Workflow (Doppelrahmen) ist ein eigenes Diagramm. Endet er mit "nichts zu tun", geht der Tick mit der nächsten Frage weiter.
+- A question that concerns several items (open PRs, epics, issues) applies to **every** matching item in turn, smallest number first. The item's path ends at its action or its job. Only then does the tick go on with `no`.
+- An action without a slot (orange in the picture) always runs. A job starts only if a slot is free; otherwise it counts as "nothing to do". With one slot (the default) the tick ends with the first job.
+- A sub-workflow (double frame) is a diagram of its own. If it ends with "nothing to do", the tick goes on with the next question.
 
 ```mermaid
 flowchart LR
-    workflowChanges{"Gab es Changes am Workflow?"}
-    updateWorkflowChart("Workflow-Chart-Update-PR in den Projekten erstellen")
-    workflowChanges -. ja .-> updateWorkflowChart
-    workflowChanges -. nein .-> cleanup
+    workflowChanges{"Were there changes to the workflow?"}
+    updateWorkflowChart("Create workflow chart update PR in the projects")
+    workflowChanges -. yes .-> updateWorkflowChart
+    workflowChanges -. no .-> cleanup
     updateWorkflowChart --> cleanup
 
-    cleanup[["Aufräumen"]]
+    cleanup[["Cleanup"]]
     cleanup --> openPR
 
-    openPR{"Offener PR ohne needs-human und ohne aktiven Runner?"}
-    workPR[["PR bearbeiten"]]
-    openPR -. ja .-> workPR
-    openPR -. nein .-> epicToFinish
-    workPR -. nichts zu tun .-> epicToFinish
+    openPR{"Open PR without needs-human and without an active runner?"}
+    workPR[["Handle PR"]]
+    openPR -. yes .-> workPR
+    openPR -. no .-> epicToFinish
+    workPR -. nothing to do .-> epicToFinish
 
-    epicToFinish{"Epic, dessen Subissues alle erledigt sind und zu dem es noch keinen PR gibt?"}
-    finishEpic("Epic-PR erstellen und refactoren: Job epic-finish")
-    epicToFinish -. ja .-> finishEpic
-    epicToFinish -. nein .-> openSubissues
+    epicToFinish{"Epic whose subissues are all done and which has no PR yet?"}
+    finishEpic("Create epic PR and refactor: Job epic-finish")
+    epicToFinish -. yes .-> finishEpic
+    epicToFinish -. no .-> openSubissues
 
-    openSubissues{"Offenes Subissue eines Epics, das ready for agent ist?"}
-    implementSubissue("Subissue implementieren: Job implement-subissue")
-    openSubissues -. ja .-> implementSubissue
-    openSubissues -. nein .-> openMainIssue
+    openSubissues{"Open subissue of an epic that is ready for agent?"}
+    implementSubissue("Implement subissue: Job implement-subissue")
+    openSubissues -. yes .-> implementSubissue
+    openSubissues -. no .-> openMainIssue
 
-    openMainIssue{"Offenes Issue ohne Parent und ohne Subissues, das ready for agent ist?"}
-    implementMainIssue("Main Issue implementieren: Job implement-issue")
-    openMainIssue -. ja .-> implementMainIssue
-    openMainIssue -. nein .-> nothing
-    nothing(("Nichts zu tun"))
+    openMainIssue{"Open issue without parent and without subissues that is ready for agent?"}
+    implementMainIssue("Implement main issue: Job implement-issue")
+    openMainIssue -. yes .-> implementMainIssue
+    openMainIssue -. no .-> nothing
+    nothing(("Nothing to do"))
 ```
 
-Die Jobs übernehmen alles Weitere selbst:
+The jobs take care of everything else themselves:
 
-- `epic-finish`: erstellt den Epic-PR und überarbeitet den Code. Hat er es zweimal ohne PR versucht, setzt er `needs-human`.
-- `implement-subissue`: legt den Epic-Branch von develop an, falls er fehlt, implementiert vom Epic-Branch aus und öffnet den PR in den Epic. Ein Branch-Review gibt es hier nicht, das macht später der Epic-PR.
-- `implement-issue`: implementiert von develop aus, macht danach Branch-Review und Refactoring und öffnet erst dann den PR in develop.
+- `epic-finish`: creates the epic PR and reworks the code. If it has tried twice without a PR, it sets `needs-human`.
+- `implement-subissue`: creates the epic branch from develop if it is missing, implements from the epic branch and opens the PR into the epic. There is no branch review here; the epic PR does that later.
+- `implement-issue`: implements from develop, then does branch review and refactoring, and only then opens the PR into develop.
 
-## Bedingungen der Fragen
+## Conditions of the questions
 
-"Bereit für den Agent" heißt in den beiden Issue-Fragen: Label `agent:ready`, Vertrag gültig (Aufräumen hat ihn geprüft), kein offener Blocker (keine offene "blocked by"-Abhängigkeit), kein offener PR zum Issue, kein `needs-human`, kein Job darauf, das Modell nicht pausiert (Rate-Limit) und der späteste Wiederholungszeitpunkt (`retry_after`) erreicht.
+"Ready for the agent" means in the two issue questions: label `agent:ready`, contract valid (Cleanup has checked it), no open blocker (no open "blocked by" dependency), no open PR for the issue, no `needs-human`, no job on it, the model not paused (rate limit) and the latest retry time (`retry_after`) reached.
 
-| Knoten | Bedingungen |
+| Node | Conditions |
 |---|---|
-| `workflowChanges` | Das Bild des Workflows, das der Kern mit der Konfiguration des Projekts zeichnet, weicht von dem auf dem Integration-Branch ab, oder ein veralteter Vorschlag (Branch und PR) steht noch offen. |
-| `openPR` | PR ist offen und gehört zu einem Issue (Task-Branch, Standalone-Branch oder Epic-Branch). Er hat kein Label `needs-human`, und für ihn läuft kein Job. Mehrere Treffer: der Reihe nach, kleinste PR-Nummer zuerst. |
-| `epicToFinish` | Das Issue hat Subissues und **alle** sind geschlossen. Es gibt noch keinen PR vom Epic-Branch nach develop und noch keinen gemergten. Es hat einen gültigen Branch-Namen, ist nicht `needs-human`, hat keine offene "blocked by"-Abhängigkeit, und es läuft kein Job darauf. Mehrere Treffer: kleinste Nummer zuerst. |
-| `openSubissues` | Bereit für den Agent, hat ein Parent-Issue (einen Epic), und dieser Epic hat einen gültigen Branch-Namen und ist nicht `needs-human`. Ob der Epic-Branch schon existiert, ist egal: Der Job legt ihn an. Mehrere Treffer: kleinste Nummer zuerst. |
-| `openMainIssue` | Bereit für den Agent, hat weder Parent noch Subissues. Mehrere Treffer: kleinste Nummer zuerst. |
+| `workflowChanges` | The workflow picture that the core draws with the project's configuration differs from the one on the integration branch, or an outdated proposal (branch and PR) is still open. |
+| `openPR` | The PR is open and belongs to an issue (task branch, standalone branch or epic branch). It has no label `needs-human`, and no job is running for it. Several matches: in turn, smallest PR number first. |
+| `epicToFinish` | The issue has subissues and **all** are closed. There is no PR from the epic branch to develop yet and no merged one. It has a valid branch name, is not `needs-human`, has no open "blocked by" dependency, and no job is running on it. Several matches: smallest number first. |
+| `openSubissues` | Ready for the agent, has a parent issue (an epic), and this epic has a valid branch name and is not `needs-human`. Whether the epic branch already exists does not matter: the job creates it. Several matches: smallest number first. |
+| `openMainIssue` | Ready for the agent, has neither parent nor subissues. Several matches: smallest number first. |
 
-## Wirkung der Aktionen und Jobs
+## Effect of actions and jobs
 
-| Knoten | Wirkung |
+| Node | Effect |
 |---|---|
-| `updateWorkflowChart` | Schlägt das gezeichnete Workflow-Bild auf dem Branch `ticketloop/flows` vor (`FLOWS.md`, `FLOWS.html`, `mermaid.min.js`) und hält genau einen PR dafür offen, den ein Mensch merged. Ist das Bild auf dem Integration-Branch schon aktuell, werden PR und Branch wieder entfernt. |
-| `finishEpic` | Startet `epic-finish`: Der Epic-PR wird erst nach dem Refactoring und dem Hard Gate geöffnet. Am Epic steigt `finish_attempts`; nach zwei Versuchen ohne PR bekommt es `needs-human`. |
-| `implementSubissue` | Startet `implement-subissue`: nimmt `agent:ready` weg, setzt `agent:running` und kommentiert den Lauf. Der Branch kommt vom Epic-Branch (der bei Bedarf angelegt wird), das Ergebnis ist ein PR in den Epic. Scheitert der Lauf, bekommt das Issue `needs-human` und einen Postmortem-Kommentar; trifft er das Modell-Limit, geht es zurück in die Warteschlange (`agent:ready`, `retry_after`). |
-| `implementMainIssue` | Startet `implement-issue`: wie beim Sub-Issue, aber der Branch kommt von develop. Der Branch wird vor dem PR refactored und geprüft, der PR geht in den Integration-Branch. |
+| `updateWorkflowChart` | Proposes the drawn workflow picture on the branch `ticketloop/flows` (`FLOWS.md`, `FLOWS.html`, `mermaid.min.js`) and keeps exactly one PR open for it, which a human merges. If the picture on the integration branch is already current, PR and branch are removed again. |
+| `finishEpic` | Starts `epic-finish`: the epic PR is opened only after refactoring and the hard gate. On the epic, `finish_attempts` goes up; after two attempts without a PR it gets `needs-human`. |
+| `implementSubissue` | Starts `implement-subissue`: removes `agent:ready`, sets `agent:running` and comments on the run. The branch comes from the epic branch (created if needed), the result is a PR into the epic. If the run fails, the issue gets `needs-human` and a postmortem comment; if it hits the model limit, it goes back into the queue (`agent:ready`, `retry_after`). |
+| `implementMainIssue` | Starts `implement-issue`: like the subissue, but the branch comes from develop. The branch is refactored and checked before the PR, and the PR goes into the integration branch. |

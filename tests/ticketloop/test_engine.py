@@ -30,7 +30,7 @@ def paths(
         yield from paths(flow, target, (*taken, (node, answer)))
 
 
-# What makes a question answer `ja` or `nein` for a PR: the fields of a PR (and its marker) to set.
+# What makes a question answer `yes` or `no` for a PR: the fields of a PR (and its marker) to set.
 Witness = Callable[[dict[str, Any]], None]
 
 
@@ -94,11 +94,11 @@ class PullRequestWorkflowTest(unittest.TestCase):
         found = list(paths(flow))
         self.assertGreaterEqual(len(found), 15)
         for path, end in found:
-            with self.subTest(path=" ".join(f"{node}={'ja' if answer else 'nein'}" for node, answer in path), end=end):
+            with self.subTest(path=" ".join(f"{node}={'yes' if answer else 'no'}" for node, answer in path), end=end):
                 item = pr_for(path)
                 run = engine.run_tick(snap(prs=[item]), SUPERVISOR)
                 asked = [line.split(":", 1)[1] for line in run.trace if line.startswith(f"{PR_FLOW}:")]
-                self.assertEqual(asked, [f"{node}={'ja' if answer else 'nein'}" for node, answer in path])
+                self.assertEqual(asked, [f"{node}={'yes' if answer else 'no'}" for node, answer in path])
                 node = flow.nodes[end]
                 if node.kind == "end":
                     self.assertEqual(run.out, [])
@@ -251,7 +251,7 @@ class TickOrderTest(unittest.TestCase):
     def test_the_workflow_chart_comes_first_when_it_changed(self) -> None:
         run = engine.run_tick(snap(flows_outdated=True), CONFIG)
         self.assertEqual(kinds(run.out), [("update-workflow-chart", 0)])
-        self.assertEqual(run.trace[0], "tick:workflowChanges=ja")
+        self.assertEqual(run.trace[0], "tick:workflowChanges=yes")
 
 
 class EpicAndIssueRulesTest(unittest.TestCase):

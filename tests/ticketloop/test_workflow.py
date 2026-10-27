@@ -15,17 +15,17 @@ flowchart LR
     do("Tun")
     sub[["Unter"]]
     done(("nichts"))
-    ask -. ja .-> do
-    ask -. nein .-> sub
-    sub -. nichts zu tun .-> done
+    ask -. yes .-> do
+    ask -. no .-> sub
+    sub -. nothing to do .-> done
     do --> done
 ```
 
-| Knoten | Bedingungen |
+| Node | Conditions |
 |---|---|
-| `ask` | wenn es so ist |
+| `ask` | if so |
 
-| Knoten | Wirkung |
+| Node | Effect |
 |---|---|
 | `do` | setzt ein Label |
 """
@@ -46,8 +46,8 @@ class ParseTest(unittest.TestCase):
 
     def test_edges_carry_their_outcome(self) -> None:
         small = flow()
-        self.assertEqual(small.target("ask", "ja"), "do")
-        self.assertEqual(small.target("ask", "nein"), "sub")
+        self.assertEqual(small.target("ask", "yes"), "do")
+        self.assertEqual(small.target("ask", "no"), "sub")
         self.assertEqual(small.target("do", ""), "done")
         self.assertEqual(small.follow("sub"), "done")
         self.assertEqual(small.target("sub", NOTHING), "done")
@@ -60,7 +60,7 @@ class ParseTest(unittest.TestCase):
         self.assertEqual(small.title, "Klein")
         self.assertEqual(small.intro, "Einleitung.")
         self.assertEqual(small.direction, "LR")
-        self.assertEqual(small.conditions, {"ask": "wenn es so ist"})
+        self.assertEqual(small.conditions, {"ask": "if so"})
         self.assertEqual(small.effects, {"do": "setzt ein Label"})
 
     def test_a_small_flow_has_no_problems(self) -> None:
@@ -88,15 +88,15 @@ class ProblemsTest(unittest.TestCase):
         return problems(parse(text, "klein"))
 
     def test_a_question_needs_both_outcomes(self) -> None:
-        found = self.check(SMALL.replace("    ask -. nein .-> sub\n", ""))
+        found = self.check(SMALL.replace("    ask -. no .-> sub\n", ""))
         self.assertTrue(any("question ask needs" in line for line in found), found)
 
     def test_a_question_needs_a_row_in_the_conditions_table(self) -> None:
-        found = self.check(SMALL.replace("| `ask` | wenn es so ist |\n", ""))
+        found = self.check(SMALL.replace("| `ask` | if so |\n", ""))
         self.assertTrue(any("ask has no row" in line for line in found), found)
 
     def test_the_table_may_only_name_questions(self) -> None:
-        found = self.check(SMALL.replace("| `ask` | wenn es so ist |\n", "| `ask` | wenn es so ist |\n| `do` | nicht nötig |\n"))
+        found = self.check(SMALL.replace("| `ask` | if so |\n", "| `ask` | if so |\n| `do` | not needed |\n"))
         self.assertTrue(any("names do" in line for line in found), found)
 
     def test_an_action_needs_a_row_in_the_effects_table(self) -> None:
@@ -112,12 +112,12 @@ class ProblemsTest(unittest.TestCase):
         self.assertTrue(any("end done must not lead anywhere" in line for line in found), found)
 
     def test_an_action_leads_on_with_a_plain_edge_only(self) -> None:
-        found = self.check(SMALL.replace("    do --> done\n", "    do -. ja .-> done\n"))
+        found = self.check(SMALL.replace("    do --> done\n", "    do -. yes .-> done\n"))
         self.assertTrue(any("action do may only lead on" in line for line in found), found)
 
     def test_an_unknown_outcome_is_named(self) -> None:
-        found = self.check(SMALL.replace("-. nein .->", "-. vielleicht .->"))
-        self.assertTrue(any("unknown outcome 'vielleicht'" in line for line in found), found)
+        found = self.check(SMALL.replace("-. no .->", "-. maybe .->"))
+        self.assertTrue(any("unknown outcome 'maybe'" in line for line in found), found)
 
     def test_an_edge_to_an_undeclared_node_is_named(self) -> None:
         found = self.check(SMALL.replace("    do --> done\n", "    do --> nirgends\n"))

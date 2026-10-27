@@ -311,7 +311,7 @@ button, a { font: inherit; color: inherit; }
   }
 }
 
-/* The sandbox frame of a job's drawing ("Im Container"): light and see-through, so the steps inside stay the point. */
+/* The sandbox frame of a job's drawing ("In container"): light and see-through, so the steps inside stay the point. */
 .diagram svg rect.subgraph {
   fill: rgba(224, 242, 254, 0.32) !important;
   stroke: #7dd3fc !important;

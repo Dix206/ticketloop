@@ -5,9 +5,9 @@ says what each node means. No I/O here.
 
 How a workflow runs:
 
-- It starts at its entry node. A **question** goes on along `ja` or `nein`.
-- A question about **several items** (`rules.each`) asks for the matching items and runs its `ja`
-  path once for each, in the order the function gives. Then the walk goes on along `nein`.
+- It starts at its entry node. A **question** goes on along `yes` or `no`.
+- A question about **several items** (`rules.each`) asks for the matching items and runs its `yes`
+  path once for each, in the order the function gives. Then the walk goes on along `no`.
 - An **action** or a **step** (another workflow) ends the path of the item it ran for. Outside an
   item, an action goes on along its `-->` edge.
 - An **end** ends the path.
@@ -40,7 +40,7 @@ def flows() -> dict[str, Workflow]:
 class _Run:
     env: rules.Env
     out: list[Action] = field(default_factory=list)
-    # Every question asked, as `workflow:node=ja|nein` (for tests and for explaining a decision).
+    # Every question asked, as `workflow:node=yes|no` (for tests and for explaining a decision).
     trace: list[str] = field(default_factory=list)
 
 
@@ -132,7 +132,7 @@ def next_step(after: str, target: Any, config: Config, *, now: float) -> Action 
 
 
 def binding_problems() -> list[str]:
-    """Every node has its function and every function its node; a `ja` path of an each-question leads on consistently."""
+    """Every node has its function and every function its node; a `yes` path of an each-question leads on consistently."""
     found: list[str] = []
     bound = set(rules.QUESTIONS) | set(rules.ACTIONS) | set(rules.STEPS)
     drawn: set[tuple[str, str]] = set()

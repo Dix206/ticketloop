@@ -1,118 +1,118 @@
-# PR bearbeiten
+# Handle PR
 
-Gilt für jeden offenen PR, den der Tick fragt (siehe Tick). Es gibt drei Arten: einen **Sub-PR** (Aufgabe eines Epics, geht in den Epic-Branch) sowie zwei **Haupt-PRs**, die in den Integration-Branch gehen, den **Standalone-PR** (Aufgabe ohne Epic) und den **Epic-PR** (alle Subissues eines Epics zusammen). Bis zum Review ist alles gleich, danach trennt sich der Sub-PR von den Haupt-PRs.
+Applies to every open PR the tick asks about (see Tick). There are three kinds: a **sub-PR** (a task of an epic, goes into the epic branch) and two **main PRs** that go into the integration branch, the **standalone PR** (a task without an epic) and the **epic PR** (all subissues of an epic together). Everything is the same up to the review; after it, the sub-PR parts ways with the main PRs.
 
-Ein Job beendet den Weg des PRs, ebenso jede Aktion. "Nichts zu tun" heißt: Für diesen PR passiert in diesem Tick nichts, der Tick prüft den nächsten. `needs-human setzen` steht mehrfach im Bild, der Grund hängt an der Frage davor (siehe Tabelle).
+A job ends the PR's path, and so does every action. "Nothing to do" means: nothing happens for this PR in this tick, and the tick checks the next one. `Set needs-human` appears several times in the drawing; the reason hangs on the question before it (see table).
 
 ```mermaid
 flowchart LR
-    idle(("nichts zu tun"))
-    conflict{"Merge-Konflikt zum Integrations Branch?"}
-    resolverLeft{"Resolver-Versuche übrig?"}
-    resolve("Konflikt lösen: Job resolve")
-    conflict -. ja .-> resolverLeft
-    resolverLeft -. ja .-> resolve
-    restartsLeft{"Neustarts übrig?"}
-    resolverLeft -. nein .-> restartsLeft
-    discard("Branch verwerfen, Issue wieder ready")
+    idle(("nothing to do"))
+    conflict{"Merge conflict with the integration branch?"}
+    resolverLeft{"Resolver attempts left?"}
+    resolve("Resolve conflict: Job resolve")
+    conflict -. yes .-> resolverLeft
+    resolverLeft -. yes .-> resolve
+    restartsLeft{"Restarts left?"}
+    resolverLeft -. no .-> restartsLeft
+    discard("Discard branch, issue ready again")
     discard --> idle
-    restartsLeft -. ja .-> discard
-    human("needs-human setzen + Kommentar weshalb")
+    restartsLeft -. yes .-> discard
+    human("Set needs-human + comment why")
     human --> idle
-    restartsLeft -. nein .-> human
-    conflict -. nein .-> behind
+    restartsLeft -. no .-> human
+    conflict -. no .-> behind
 
-    behind{"Hinter dem Integration-Branch?"}
-    updateBranch("Branch aktualisieren")
+    behind{"Behind the integration branch?"}
+    updateBranch("Update branch")
     updateBranch --> idle
-    behind -. ja .-> updateBranch
-    behind -. nein .-> isPipelineRunning
+    behind -. yes .-> updateBranch
+    behind -. no .-> isPipelineRunning
 
-    isPipelineRunning{"Läuft die Pipeline noch?"}
-    isPipelineRunning -. ja .-> idle
-    isPipelineRunning -. nein .-> pipelineError
+    isPipelineRunning{"Is the pipeline still running?"}
+    isPipelineRunning -. yes .-> idle
+    isPipelineRunning -. no .-> pipelineError
 
-    pipelineError{"Hat die Pipeline/Actions Fehler?"}
-    pipelineError -. ja .-> pipelineFixesSpent
-    pipelineError -. nein .-> openComments
-    pipelineFixesSpent{"Sind die Fix-Versuche eines roten Checks aufgebraucht?"}
-    pipelineErrorFix("Pipeline-Fehler fixen: Job pipeline-error-fix")
-    pipelineFixesSpent -. nein .-> pipelineErrorFix
-    pipelineFixesSpent -. ja .-> human
+    pipelineError{"Does the pipeline/actions have errors?"}
+    pipelineError -. yes .-> pipelineFixesSpent
+    pipelineError -. no .-> openComments
+    pipelineFixesSpent{"Are the fix attempts of a red check used up?"}
+    pipelineErrorFix("Fix pipeline error: Job pipeline-error-fix")
+    pipelineFixesSpent -. no .-> pipelineErrorFix
+    pipelineFixesSpent -. yes .-> human
 
-    openComments{"Gibt es am PR noch offene (unresolved) Review-Threads?"}
-    openComments -. ja .-> commentRoundsLeft
-    openComments -. nein .-> noReview
-    commentRoundsLeft{"Kommentar-Runden übrig?"}
-    fixComments("Offene Threads fixen und als erledigt markieren: Job fix-comments")
-    commentRoundsLeft -. ja .-> fixComments
-    commentRoundsLeft -. nein .-> human
+    openComments{"Does the PR still have open (unresolved) review threads?"}
+    openComments -. yes .-> commentRoundsLeft
+    openComments -. no .-> noReview
+    commentRoundsLeft{"Comment rounds left?"}
+    fixComments("Fix open threads and mark them as resolved: Job fix-comments")
+    commentRoundsLeft -. yes .-> fixComments
+    commentRoundsLeft -. no .-> human
 
-    noReview{"Braucht der PR noch einen Agent-Review?"}
-    review("Review, Funde als Kommentare am PR: Job review")
-    noReview -. ja .-> review
-    noReview -. nein .-> isSubPr
+    noReview{"Does the PR still need an agent review?"}
+    review("Review, findings as comments on the PR: Job review")
+    noReview -. yes .-> review
+    noReview -. no .-> isSubPr
 
-    isSubPr{"Geht der PR in einen Epic-Branch? (Sub-PR)"}
-    isSubPr -. ja .-> subMergeable
-    isSubPr -. nein .-> undescribed
+    isSubPr{"Does the PR go into an epic branch? (sub-PR)"}
+    isSubPr -. yes .-> subMergeable
+    isSubPr -. no .-> undescribed
 
-    subMergeable{"Soll der Supervisor mergen und ist der PR mergebar?"}
-    mergeSub("Sub-PR in den Epic mergen")
+    subMergeable{"Should the supervisor merge and is the PR mergeable?"}
+    mergeSub("Merge sub-PR into the epic")
     mergeSub --> idle
-    subMergeable -. ja .-> mergeSub
-    subMergeable -. nein .-> idle
+    subMergeable -. yes .-> mergeSub
+    subMergeable -. no .-> idle
 
-    undescribed{"Fehlt die PR-Beschreibung?"}
-    prDescribe("Beschreibung schreiben: Job pr-describe")
-    undescribed -. ja .-> prDescribe
-    undescribed -. nein .-> hasLiveReview
+    undescribed{"Is the PR description missing?"}
+    prDescribe("Write description: Job pr-describe")
+    undescribed -. yes .-> prDescribe
+    undescribed -. no .-> hasLiveReview
 
-    hasLiveReview{"Ist auf dem Head schon ein Live-Review gelaufen?"}
-    startLiveReview("Live Review, kommentiert den PR selbst: Job live-review")
-    hasLiveReview -. nein .-> startLiveReview
-    markAsReady4Merge("markiere pr als ready-for-merge")
+    hasLiveReview{"Has a live review already run on the head?"}
+    startLiveReview("Live review, comments on the PR itself: Job live-review")
+    hasLiveReview -. no .-> startLiveReview
+    markAsReady4Merge("Mark PR as ready-for-merge")
     markAsReady4Merge --> idle
-    hasLiveReview -. ja .-> markAsReady4Merge
+    hasLiveReview -. yes .-> markAsReady4Merge
 ```
 
-Ein Sub-PR ist nach dem Review fertig, der Supervisor mergt ihn (Live-Review gibt es dort nicht). Haupt-PRs (Standalone-PR und Epic-PR) werden **nie** vom Supervisor gemergt: Nach dem Live-Review stehen sie auf `ready-for-merge`, und ein Mensch entscheidet. Ein fehlgeschlagenes Live-Review erscheint als roter Check und wird vorher von der Pipeline-Frage abgefangen. Wird ein Epic-PR gemerged, schließt "Aufräumen" das Epic-Issue.
+A sub-PR is done after the review, and the supervisor merges it (there is no live review there). Main PRs (standalone PR and epic PR) are **never** merged by the supervisor: after the live review they sit at `ready-for-merge`, and a human decides. A failed live review appears as a red check and is caught earlier by the pipeline question. When an epic PR is merged, "Cleanup" closes the epic issue.
 
-## Bedingungen der Fragen
+## Conditions of the questions
 
-Zähler am PR (im Marker): Resolver-Versuche (`resolver_attempts`), Neustarts (`restarts`), Fix-Versuche **pro Check** (`fix_attempts`), Kommentar-Runden (`comment_rounds`). Ein Review ohne Ergebnis fängt der Review-Job selbst ab (zweimal versuchen, dann `needs-human`), deshalb gibt es dafür keine Frage.
+Counters on the PR (in the marker): resolver attempts (`resolver_attempts`), restarts (`restarts`), fix attempts **per check** (`fix_attempts`), comment rounds (`comment_rounds`). A review without a result is caught by the review job itself (try twice, then `needs-human`), so there is no question for it.
 
-Der Grund für `needs-human setzen` (Knoten `human`) hängt an der Frage, von der der Weg kam: `restartsLeft` "Der Konflikt ist auch nach den Neustarts nicht lösbar", `pipelineFixesSpent` "Ein roter Check ist nach den erlaubten Fix-Versuchen noch rot", `commentRoundsLeft` "Die Review-Kommentare sind nach den erlaubten Runden nicht abgearbeitet".
+The reason for `Set needs-human` (node `human`) hangs on the question the path came from: `restartsLeft` "The conflict cannot be resolved even after the restarts", `pipelineFixesSpent` "A red check is still red after the allowed fix attempts", `commentRoundsLeft` "The review comments are not worked off after the allowed rounds".
 
-| Knoten | Bedingungen |
+| Node | Conditions |
 |---|---|
-| `conflict` | GitHub meldet den Merge-Stand des PRs als `dirty` (Konflikt mit der Basis). |
-| `resolverLeft` | Am PR sind weniger Resolver-Versuche gespeichert als die Einstellung `limits.resolver_attempts` erlaubt. |
-| `restartsLeft` | Sub-PR oder Standalone-PR zu einem Issue, und am PR sind weniger Neustarts gespeichert als `limits.restarts` erlaubt. Ein Epic-PR wird nie verworfen (er trägt die Arbeit aller Subissues), er geht an `needs-human`. |
-| `behind` | Der PR geht in den Integration-Branch (Standalone-PR oder Epic-PR) und der Branch liegt hinter ihm (die Regeln des Projekts verlangen den aktuellen Stand). Die Aktion aktualisiert den Branch über GitHub. Beim Epic-PR (geschützter Branch) merged der Supervisor den Integration-Branch selbst in den Epic-Branch. Ein Konflikt dabei zeigt sich im nächsten Tick als `conflict`. |
-| `isPipelineRunning` | Mindestens ein Check des Heads läuft (`pending`). Bei einem PR in den Integration-Branch zählt auch "noch kein Check gemeldet" als laufend. Bei einem Sub-PR nicht (dort gibt es Projekte ohne Checks). Der Status `live-verification` zählt nicht mit. |
-| `pipelineError` | Mindestens ein Check ist rot (`failure`, `cancelled`, `timed_out`, `action_required`, `error`, `startup_failure`), oder das Live-Review des Heads ist fehlgeschlagen (Status `live-verification` ist `failure` oder `error`). Ein fehlgeschlagenes Live-Review ist damit ein roter Check namens `live-verification`. |
-| `pipelineFixesSpent` | Mindestens ein roter Check hatte schon so viele Fix-Versuche, wie `limits.check_fix_attempts` erlaubt. Der Zähler läuft pro Check, die Fix-Versuche werden im Marker unter dem Namen des Checks gezählt. |
-| `openComments` | Am PR gibt es offene (unresolved) Review-Threads, oder das Agent-Review des Heads ist rot (`agent-review: failure`), dessen Funde dann im Text des Reviews stehen, weil GitHub sie nicht als Threads annehmen konnte. |
-| `commentRoundsLeft` | Am PR sind weniger Kommentar-Runden gespeichert als `limits.comment_rounds` erlaubt. |
-| `noReview` | Auf dem Head gibt es noch keinen Status `agent-review` (weder `success` noch `failure`). Das gilt für **alle** PRs: Das Urteil gehört dem Head, jeder neue Head wird neu reviewt, auch nach Pipeline-Fixes, Kommentar-Fixes, Branch-Updates und gelösten Konflikten. |
-| `isSubPr` | Der PR geht in einen Epic-Branch (`epic/…`). |
-| `subMergeable` | Nur bei `merge.sub_pr: supervisor`: Das Review des Heads ist grün (`agent-review: success`) und GitHub meldet den PR als mergebar (`clean`, `unstable`, `has_hooks` oder `behind`). Bei `auto-merge` merged GitHub selbst. |
-| `undescribed` | Nur bei Haupt-PRs. Pipeline grün und Review bestanden (die Fragen davor), und der PR-Text wurde noch nicht vom `pr`-Skill geschrieben (einmal pro PR, nicht pro Head). Die Kopfzeile `Closes #n` bzw. `Epic #n` und der Provenance-Block bleiben im neuen Text erhalten. |
-| `hasLiveReview` | Auf dem Head gibt es den Status `live-verification: success`. Ein fehlgeschlagenes Live-Review ist ein roter Check und wurde schon bei `pipelineError` abgefangen. Das Label `ready-for-merge` setzt die Aktion nur, wenn es noch fehlt (sonst passiert nichts), und merkt sich den Head (`ready_sha`). |
+| `conflict` | GitHub reports the PR's merge state as `dirty` (conflict with the base). |
+| `resolverLeft` | The PR has fewer resolver attempts stored than the setting `limits.resolver_attempts` allows. |
+| `restartsLeft` | A sub-PR or standalone PR of an issue, and the PR has fewer restarts stored than `limits.restarts` allows. An epic PR is never discarded (it carries the work of all subissues); it goes to `needs-human`. |
+| `behind` | The PR goes into the integration branch (standalone PR or epic PR) and its branch is behind it (the project's rules require the current state). The action updates the branch via GitHub. For the epic PR (protected branch), the supervisor merges the integration branch into the epic branch itself. A conflict there shows up in the next tick as `conflict`. |
+| `isPipelineRunning` | At least one check of the head is running (`pending`). For a PR into the integration branch, "no check reported yet" also counts as running. For a sub-PR it does not (there are projects without checks there). The `live-verification` status does not count. |
+| `pipelineError` | At least one check is red (`failure`, `cancelled`, `timed_out`, `action_required`, `error`, `startup_failure`), or the head's live review failed (status `live-verification` is `failure` or `error`). A failed live review is thus a red check named `live-verification`. |
+| `pipelineFixesSpent` | At least one red check has already had as many fix attempts as `limits.check_fix_attempts` allows. The counter runs per check; fix attempts are counted in the marker under the check's name. |
+| `openComments` | The PR has open (unresolved) review threads, or the head's agent review is red (`agent-review: failure`), whose findings are then in the review text because GitHub could not accept them as threads. |
+| `commentRoundsLeft` | The PR has fewer comment rounds stored than `limits.comment_rounds` allows. |
+| `noReview` | The head has no `agent-review` status yet (neither `success` nor `failure`). This applies to **all** PRs: the verdict belongs to the head, every new head is reviewed again, also after pipeline fixes, comment fixes, branch updates and resolved conflicts. |
+| `isSubPr` | The PR goes into an epic branch (`epic/…`). |
+| `subMergeable` | Only with `merge.sub_pr: supervisor`: the head's review is green (`agent-review: success`) and GitHub reports the PR as mergeable (`clean`, `unstable`, `has_hooks` or `behind`). With `auto-merge`, GitHub merges by itself. |
+| `undescribed` | Main PRs only. Pipeline green and review passed (the questions before), and the PR text has not yet been written by the `pr` skill (once per PR, not per head). The header line `Closes #n` or `Epic #n` and the provenance block are kept in the new text. |
+| `hasLiveReview` | The head has the status `live-verification: success`. A failed live review is a red check and was already caught at `pipelineError`. The action sets the label `ready-for-merge` only if it is still missing (otherwise nothing happens), and remembers the head (`ready_sha`). |
 
-## Wirkung der Aktionen und Jobs
+## Effect of actions and jobs
 
-| Knoten | Wirkung |
+| Node | Effect |
 |---|---|
-| `discard` | Schließt den PR mit Kommentar, löscht seinen Branch, erhöht `restarts` am Issue, nimmt `agent:running` und `needs-human` weg und setzt `agent:ready`: Das Ticket beginnt neu von der Basis. |
-| `human` | Setzt `needs-human` am PR und an dem, wozu er gehört (Issue, beim Epic-PR das Epic), und kommentiert den Grund. Der Grund hängt an der Frage davor. |
-| `resolve` | Startet `resolve`: Die Basis wird in den Head gemergt, der Resolver löst die Konflikte, das Hard Gate prüft, dann der Push (beim Epic-Branch über den geschützten Weg). Der Zähler steigt vor dem Lauf. Scheitert ein Versuch, kommentiert der Job nur, der nächste Tick fragt erneut. |
-| `updateBranch` | Bringt den Branch auf den Stand des Integration-Branches: Task-Branches über die GitHub-API, der geschützte Epic-Branch durch einen Merge des Supervisors. Ein Konflikt zeigt sich im nächsten Tick als Merge-Konflikt. |
-| `pipelineErrorFix` | Startet `pipeline-error-fix`: erhöht für jeden roten Check `fix_attempts`, sammelt Logs und Berichte (beim Live-Review den Bericht des Verifiers), der Fixer repariert, dann der Push. Danach entscheidet die CI neu. |
-| `fixComments` | Startet `fix-comments`: erhöht `comment_rounds`, der Fixer arbeitet die offenen Threads ab, dann antwortet der Supervisor auf jedem Thread und löst die behobenen auf. |
-| `review` | Startet `review`: setzt den Status `agent-review` (`pending`, dann `success` oder `failure`) und postet das Urteil als Review. Die Funde erscheinen als Threads an Datei und Zeile. |
-| `mergeSub` | Squash-Merge des Sub-PRs in den Epic-Branch, nur wenn der Head noch der geprüfte ist. Ein neuer Head oder ein Konflikt: Der nächste Tick entscheidet neu. |
-| `prDescribe` | Startet `pr-describe`: Der Agent schreibt den PR-Text, die Kopfzeile `Closes #n` bzw. `Epic #n` und der Provenance-Block bleiben. Im Marker steht danach `described`. |
-| `startLiveReview` | Startet `live-review`: Der Verifier fährt die App durch, ein Kommentar zeigt Urteil, Schritte und Screenshots, der Status `live-verification` wird gesetzt. Ein Misserfolg ist ein roter Check. Der Zähler `live_attempts` läuft pro Head. |
-| `markAsReady4Merge` | Setzt das Label `ready-for-merge`, merkt sich den Head (`ready_sha`) und kommentiert. Ist das Label für diesen Head schon gesetzt, passiert nichts. |
+| `discard` | Closes the PR with a comment, deletes its branch, increases `restarts` on the issue, removes `agent:running` and `needs-human` and sets `agent:ready`: the ticket starts over from the base. |
+| `human` | Sets `needs-human` on the PR and on what it belongs to (issue, for the epic PR the epic), and comments the reason. The reason hangs on the question before. |
+| `resolve` | Starts `resolve`: the base is merged into the head, the resolver resolves the conflicts, the hard gate checks, then the push (for the epic branch via the protected route). The counter increases before the run. If an attempt fails, the job only comments; the next tick asks again. |
+| `updateBranch` | Brings the branch up to the state of the integration branch: task branches via the GitHub API, the protected epic branch by a merge by the supervisor. A conflict shows up in the next tick as a merge conflict. |
+| `pipelineErrorFix` | Starts `pipeline-error-fix`: increases `fix_attempts` for every red check, collects logs and reports (for the live review, the verifier's report), the fixer repairs, then the push. After that CI decides again. |
+| `fixComments` | Starts `fix-comments`: increases `comment_rounds`, the fixer works off the open threads, then the supervisor replies on every thread and resolves the fixed ones. |
+| `review` | Starts `review`: sets the status `agent-review` (`pending`, then `success` or `failure`) and posts the verdict as a review. The findings appear as threads on file and line. |
+| `mergeSub` | Squash-merges the sub-PR into the epic branch, only if the head is still the one that was checked. A new head or a conflict: the next tick decides again. |
+| `prDescribe` | Starts `pr-describe`: the agent writes the PR text; the header line `Closes #n` or `Epic #n` and the provenance block stay. The marker then says `described`. |
+| `startLiveReview` | Starts `live-review`: the verifier drives through the app, a comment shows verdict, steps and screenshots, and the status `live-verification` is set. A failure is a red check. The counter `live_attempts` runs per head. |
+| `markAsReady4Merge` | Sets the label `ready-for-merge`, remembers the head (`ready_sha`) and comments. If the label is already set for this head, nothing happens. |

@@ -2,21 +2,21 @@
 
 A workflow file is the specification the tick runs: a Mermaid flowchart (the drawing) and a table
 of conditions (what each question asks). The drawing fixes the structure: which questions there
-are, in which order, where `ja` and `nein` lead, and which action or job ends a path. The Python
+are, in which order, where `yes` and `no` lead, and which action or job ends a path. The Python
 side (`rules.py`) binds a function to every node id; `engine.py` walks the graph.
 
 The Mermaid dialect is small and checked on load (`problems`):
 
-- `id{"text"}` a question; its two edges are labelled `ja` and `nein`;
+- `id{"text"}` a question; its two edges are labelled `yes` and `no`;
 - `id("text")` an action or a job (what it is, `rules.py` says);
 - `id[["text"]]` another workflow, run as a step;
 - `id(("text"))` an end: nothing (more) to do on this path;
-- `a -. ja .-> b` an outcome of a question, `a -. nichts zu tun .-> b` the way on after a step that
+- `a -. yes .-> b` an outcome of a question, `a -. nothing to do .-> b` the way on after a step that
   found nothing to do, `a --> b` the way on after an action or a step.
 
 The text of a node is for the reader and changes no behaviour; the edges do. Below the drawing
-two tables, keyed by node id: `| Knoten | Bedingungen |` says what each question asks, and
-`| Knoten | Wirkung |` what each action or job changes on GitHub. The numbers that bound a loop
+two tables, keyed by node id: `| Node | Conditions |` says what each question asks, and
+`| Node | Effect |` what each action or job changes on GitHub. The numbers that bound a loop
 are not in the text of a node but in the project's settings (rules.SETTINGS).
 """
 
@@ -31,9 +31,9 @@ ACTION = "action"
 SUBFLOW = "subflow"
 END = "end"
 
-YES = "ja"
-NO = "nein"
-NOTHING = "nichts zu tun"
+YES = "yes"
+NO = "no"
+NOTHING = "nothing to do"
 OUTCOMES = (YES, NO, NOTHING)
 
 _NODE_PATTERNS = (
@@ -64,7 +64,7 @@ class Node:
 class Edge:
     source: str
     target: str
-    # `ja`, `nein`, `nichts zu tun`, or "" for `-->`.
+    # `yes`, `no`, `nothing to do`, or "" for `-->`.
     label: str = ""
     line: int = 0
 
@@ -97,7 +97,7 @@ class Workflow:
         return next((edge.target for edge in self.edges if edge.source == node and edge.label == label), None)
 
     def follow(self, node: str) -> str | None:
-        """The way on after an action or a step: its `-->` edge, else its `nichts zu tun` edge."""
+        """The way on after an action or a step: its `-->` edge, else its `nothing to do` edge."""
         return self.target(node, "") or self.target(node, NOTHING)
 
     @property
@@ -120,8 +120,8 @@ def _split(text: str) -> tuple[str, list[str]]:
 
 
 def _tables(lines: list[str]) -> dict[str, dict[str, str]]:
-    """Rows of every `| Knoten | Bedingungen |` and `| Knoten | Wirkung |` table: node id → text."""
-    found: dict[str, dict[str, str]] = {"bedingungen": {}, "wirkung": {}}
+    """Rows of every `| Node | Conditions |` and `| Node | Effect |` table: node id → text."""
+    found: dict[str, dict[str, str]] = {"conditions": {}, "effect": {}}
     current: dict[str, str] | None = None
     started = False
     for line in lines:
@@ -132,7 +132,7 @@ def _tables(lines: list[str]) -> dict[str, dict[str, str]]:
         cells = [cell.strip() for cell in stripped.strip("|").split("|")]
         if not started:
             started = True
-            current = found.get(cells[1].lower()) if len(cells) >= 2 and cells[0].lower() == "knoten" else None
+            current = found.get(cells[1].lower()) if len(cells) >= 2 and cells[0].lower() == "node" else None
             continue
         if current is None or set(stripped) <= {"|", "-", " ", ":"}:
             continue
@@ -196,8 +196,8 @@ def parse(text: str, name: str) -> Workflow:
         direction=direction,
         nodes=nodes,
         edges=edges,
-        conditions=tables["bedingungen"],
-        effects=tables["wirkung"],
+        conditions=tables["conditions"],
+        effects=tables["effect"],
         mermaid="\n".join(lines[start : end + 1]),
         outro="\n".join(lines[end + 1 :]).strip(),
     )

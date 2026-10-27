@@ -50,10 +50,10 @@ CONTAINER_STYLE = "    style container fill:#e0f2fe,fill-opacity:0.28,stroke:#7d
 _JOB = re.compile(r"\bJob ([a-z][a-z-]*)")
 
 LEGEND_TEXT = (
-    "The same nodes in every picture. A yellow diamond is a question: `ja` and `nein` lead on, and "
+    "The same nodes in every picture. A yellow diamond is a question: `yes` and `no` lead on, and "
     "its conditions are in the table below the picture. Orange is an action the tick takes without a "
     "slot, turquoise a job (it takes a slot; click it for its drawing), a blue hexagon is what an "
-    'agent does inside a job. The light dashed frame "Im Container" is the sandbox, the isolated run '
+    'agent does inside a job. The light dashed frame "In container" is the sandbox, the isolated run '
     "container without GitHub access in which agents and checks run; everything outside it the "
     "supervisor does on the server. Violet hands the item to a "
     "human (`needs-human`). A purple double frame is another workflow (click it); a black frame ends "
@@ -76,7 +76,7 @@ def node_class(node: Node) -> str:
         return "ended"
     if job_of(node):
         return "job"
-    return "handoff" if node.text.startswith("needs-human") else "action"
+    return "handoff" if node.text.startswith("Set needs-human") else "action"
 
 
 _QUESTION_TEXT = re.compile(r'(?<!\{)\{"([^"]*)"\}(?!\})')
@@ -133,15 +133,15 @@ def legend_diagram() -> str:
         INIT,
         "flowchart LR",
         *(f"    {definition}" for definition in CLASS_DEFS),
-        '    askNode{"Merge-Konflikt?<br/><small>Frage</small>"}',
-        '    actionNode("Branch aktualisieren<br/><small>Aktion (ohne Slot)</small>")',
-        '    jobNode("Konflikt lösen: Job resolve<br/><small>Job</small>")',
-        '    handoffNode("needs-human setzen<br/><small>Übergabe an einen Menschen</small>")',
-        '    foreignNode[["PR bearbeiten<br/><small>Unter-Workflow</small>"]]',
-        '    subgraph container["Im Container (Sandbox)"]',
-        '        agentNode{{"Implementer-Agent<br/><small>Agent im Container</small>"}}',
+        '    askNode{"Merge conflict?<br/><small>Question</small>"}',
+        '    actionNode("Update branch<br/><small>Action (no slot)</small>")',
+        '    jobNode("Resolve conflict: Job resolve<br/><small>Job</small>")',
+        '    handoffNode("Set needs-human<br/><small>Handoff to a human</small>")',
+        '    foreignNode[["Handle PR<br/><small>Sub-workflow</small>"]]',
+        '    subgraph container["In container (sandbox)"]',
+        '        agentNode{{"Implementer agent<br/><small>Agent in container</small>"}}',
         "    end",
-        '    endNode(("nichts zu tun<br/><small>Ende des Weges</small>"))',
+        '    endNode(("nothing to do<br/><small>End of path</small>"))',
         '    click jobNode "#resolve" "resolve"',
         "    class askNode ask",
         "    class actionNode action",
@@ -162,7 +162,7 @@ def _demote(text: str) -> str:
 
 
 def _plain_heading(text: str) -> str:
-    """A `## Bedingungen der Fragen` heading inside a workflow's text becomes a bold line: no section of its own."""
+    """A `## Conditions of the questions` heading inside a workflow's text becomes a bold line: no section of its own."""
     return re.sub(r"^#{2,3} (.+)$", r"**\1**", text, flags=re.MULTILINE)
 
 
@@ -181,11 +181,11 @@ def settings_table(flow: Workflow, config: Config | None) -> str:
         setting = rules.SETTINGS.get((flow.name, node.id))
         if setting is None:
             continue
-        value = f"{setting.value(config)}" if config is not None else f"Standard {setting.default}"
+        value = f"{setting.value(config)}" if config is not None else f"Default {setting.default}"
         rows.append(f"| `{node.id}` | `{setting.key}` | {value} | {_cell(setting.meaning)} |")
     if not rows:
         return ""
-    return "\n".join(["| Knoten | Einstellung | Wert | Bedeutung |", "|---|---|---|---|", *rows])
+    return "\n".join(["| Node | Setting | Value | Meaning |", "|---|---|---|---|", *rows])
 
 
 def job_info(kind: str, config: Config | None) -> dict[str, str]:
@@ -199,19 +199,19 @@ def job_info(kind: str, config: Config | None) -> dict[str, str]:
         limit = _duration(jobs.runtime_max_sec(kind, config))
     chained = []
     if kind in CHAINS:
-        chained.append(f"danach `{CHAINS[kind]}` im selben Container, wenn der Tick es als Nächstes starten würde")
+        chained.append(f"then `{CHAINS[kind]}` in the same container, if the tick would start it next")
     chained += [
-        f"läuft direkt nach `{first}` im selben Container, wenn der Tick es dann starten würde"
+        f"runs right after `{first}` in the same container, if the tick would start it then"
         for first, then in CHAINS.items()
         if then == kind
     ]
     if kind in jobs.TWO_STEPS:
-        chained.append("zwei Agent-Schritte in einem Container")
+        chained.append("two agent steps in one container")
     return {
-        "Modelle": models,
-        "Zähler": ", ".join(f"`{name}`" for name in jobs.COUNTERS.get(kind, ())) or "–",
-        "Zeitlimit": limit,
-        "Verkettung": "; ".join(chained) or "–",
+        "Models": models,
+        "Counters": ", ".join(f"`{name}`" for name in jobs.COUNTERS.get(kind, ())) or "–",
+        "Time limit": limit,
+        "Chaining": "; ".join(chained) or "–",
         "Container": " → ".join(f"`{name}`" for name in JOB_FLOWS.get(kind, ())) or "–",
     }
 
@@ -226,10 +226,10 @@ def jobs_table(flow: Workflow, config: Config | None) -> str:
         rows.append(f"| `{node.id}` | `{kind}` | " + " | ".join(_cell(info[column]) for column in JOB_COLUMNS) + " |")
     if not rows:
         return ""
-    return "\n".join([f"| Knoten | Job | {' | '.join(JOB_COLUMNS)} |", f"|---|---|{'---|' * len(JOB_COLUMNS)}", *rows])
+    return "\n".join([f"| Node | Job | {' | '.join(JOB_COLUMNS)} |", f"|---|---|{'---|' * len(JOB_COLUMNS)}", *rows])
 
 
-JOB_COLUMNS = ("Modelle", "Zähler", "Zeitlimit", "Verkettung", "Container")
+JOB_COLUMNS = ("Models", "Counters", "Time limit", "Chaining", "Container")
 
 
 def workflow_section(flow: Workflow, config: Config | None = None) -> str:
