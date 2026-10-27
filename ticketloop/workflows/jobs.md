@@ -1,480 +1,480 @@
 # Jobs
 
-Zu jedem Job, den der Tick startet (siehe Tick und PR bearbeiten), steht hier, was in ihm passiert: auf der Supervisor-Seite (GitHub lesen und schreiben) und im Container (Agent, Prüfungen). Raute = Frage, Rechteck = Schritt, Doppelrahmen = Unter-Workflow. Der Kasten "Im Container" fasst die Schritte zusammen, die im isolierten Container laufen, alles außerhalb läuft beim Supervisor.
+For every job the tick starts (see Tick and Handle PR), this file shows what happens in it: on the supervisor side (reading and writing GitHub) and in the container (agent, checks). Diamond = question, rectangle = step, double frame = sub-workflow. The box "In container" groups the steps that run in the isolated container; everything outside it runs on the supervisor.
 
-Die Diagramme zeigen den **fachlichen** Ablauf. Technische Fehler und Buchhaltung (Zähler, Marker, Clone und Installation, Status während des Laufs) sind nicht eingezeichnet. Sie stehen unter "Rahmen" in Tabellen.
+The diagrams show the **functional** flow. Technical errors and bookkeeping (counters, markers, clone and installation, status during the run) are not drawn. They are in tables under "Frame".
 
-| Job | Gestartet von | Ändert Code? |
+| Job | Started by | Changes code? |
 |---|---|---|
-| `implement-issue` | Tick: Main Issue | ja (Branch, PR) |
-| `implement-subissue` | Tick: Subissue | ja (Branch, PR) |
-| `epic-finish` | Tick: Epic abschließen | ja (Refactoring) |
-| `resolve` | PR bearbeiten: Merge-Konflikt | ja |
-| `pipeline-error-fix` | PR bearbeiten: Pipeline-Fehler | ja |
-| `fix-comments` | PR bearbeiten: offene Review-Threads | ja |
-| `review` | PR bearbeiten: Agent-Review | nein (liest nur) |
-| `pr-describe` | PR bearbeiten: PR-Beschreibung fehlt | nein (schreibt nur den PR-Text) |
-| `live-review` | PR bearbeiten: Live-Review | nein (liest nur) |
+| `implement-issue` | Tick: Main Issue | yes (branch, PR) |
+| `implement-subissue` | Tick: Subissue | yes (branch, PR) |
+| `epic-finish` | Tick: Finish epic | yes (refactoring) |
+| `resolve` | Handle PR: Merge conflict | yes |
+| `pipeline-error-fix` | Handle PR: Pipeline error | yes |
+| `fix-comments` | Handle PR: Open review threads | yes |
+| `review` | Handle PR: Agent review | no (read only) |
+| `pr-describe` | Handle PR: PR description missing | no (only writes the PR text) |
+| `live-review` | Handle PR: Live review | no (read only) |
 
-Außerdem: der **Rahmen**, den jeder Job gemeinsam hat, der **Hard Gate**, den alle Jobs benutzen, die Code ändern, und am Ende die **Aktionen** ohne Slot.
+Also: the **Frame** that every job shares, the **Hard Gate** that all jobs that change code use, and at the end the **actions** without a slot.
 
-## Rahmen
+## Frame
 
-Alles hier passiert in jedem Job, deshalb steht es in den einzelnen Flows nicht noch einmal.
+Everything here happens in every job, so it is not repeated in the individual flows.
 
 ```mermaid
 flowchart TB
-    start(("Job startet"))
-    container("Container starten")
-    run("Flow des Jobs")
-    result("Ergebnis auf GitHub schreiben: Push, Labels, Status, Kommentar")
+    start(("Job starts"))
+    container("Start container")
+    run("Flow of the job")
+    result("Write result to GitHub: push, labels, status, comment")
     start --> container
     container --> run
     run --> result
 ```
 
-### Technische Fehler: nicht eingezeichnet
+### Technical errors: not drawn
 
-Technische Fehler können an jedem Schritt jedes Jobs auftreten und sind deshalb nirgends gezeichnet. Die Umsetzung behandelt sie so:
+Technical errors can occur at any step of any job and are therefore drawn nowhere. The implementation handles them like this:
 
-| Fehler | Was passiert |
+| Error | What happens |
 |---|---|
-| Container oder Infrastruktur gescheitert (Container weg, Dienste nicht bereit) | Neuer Container, bis zu `infra_retries` Mal. Der Zähler aus dem Rahmen wird zurückgegeben, damit ein reiner Infrastrukturfehler keine Runde verbraucht. Danach: Fehler wie unten. |
-| Modell-Limit erreicht | Das Modell wird für **alle** Projekte pausiert (`rate_limit_pause_sec`), das Item geht zurück in die Warteschlange (`retry_after` im Marker, bei Issues wieder `ready`), Kommentar mit dem frühesten nächsten Versuch. Kein `needs-human`. |
-| Zeitbudget verbraucht (`gate_timeout_sec`) | Zählt wie "Hard Gate nicht grün". |
-| Absturz im Job (unerwartete Exception) | Wie jeder gescheiterte Job: Zustand des Branches pushen, Label `needs-human`, Postmortem-Kommentar mit Log und Ausgabe. |
+| Container or infrastructure failed (container gone, services not ready) | New container, up to `infra_retries` times. The counter from the frame is given back, so that a pure infrastructure error does not use up a round. After that: error as below. |
+| Model limit reached | The model is paused for **all** projects (`rate_limit_pause_sec`), the item goes back into the queue (`retry_after` in the marker, for issues `ready` again), comment with the earliest next attempt. No `needs-human`. |
+| Time budget used up (`gate_timeout_sec`) | Counts as "Hard Gate not green". |
+| Crash in the job (unexpected exception) | Like any failed job: push the state of the branch, label `needs-human`, postmortem comment with log and output. |
 
-Gescheitert ist auch alles, was bei den fachlichen Zweigen unten als "gescheitert" steht (Gate rot, nichts committet). Das Ergebnis dort ist dasselbe Postmortem.
+Anything listed as "failed" in the functional branches below (gate red, nothing committed) also counts as failed. The result there is the same postmortem.
 
-### Umsetzungsdetails: Buchhaltung der Jobs, nicht eingezeichnet
+### Implementation details: bookkeeping of the jobs, not drawn
 
-Gilt für **alle** Jobs: Im Container wird beim jeweiligen Stand geklont und die Abhängigkeiten werden installiert (`review` ohne Installation, `live-review` mit). Zähler werden **vor** dem Lauf hochgezählt, damit ein von außen beendeter Job seine Runde verbraucht hat.
+Applies to **all** jobs: in the container, the respective state is cloned and the dependencies are installed (`review` without installation, `live-review` with). Counters are incremented **before** the run, so that a job that was ended from outside has used up its round.
 
-| Job | Vor dem Lauf | Nach dem Lauf |
+| Job | Before the run | After the run |
 |---|---|---|
-| `implement-issue` | Label `ready` weg, `agent:running` setzen, Kommentar "Run gestartet" mit Branch, Log und Container. Clone bei develop. | Marker am PR (`run_id`, `restarts`). `agent:running` weg. |
-| `implement-subissue` | Wie oben. Clone beim Epic-Branch. | Wie oben. |
-| `epic-finish` | Marker am Epic: `finish_attempts` + 1. Clone beim Epic-Branch. | Marker am Epic: `pr` = Nummer (ein gemergter Epic-PR schließt das Epic). Marker am PR: `epic` = Nummer des Epics. |
-| `resolve` | Marker: `resolver_attempts` + 1. Clone beim PR-Head. | – |
-| `pipeline-error-fix` | Marker: pro rotem Check `fix_attempts` + 1, die Runde in `fix_rounds`. Logs und Berichte der roten Checks einsammeln und zu Befunden aufbereiten. Clone beim PR-Head. | Marker: Befund-Digest und Commit-Bereich (`last_fix_range`) merken. |
-| `fix-comments` | Marker: Kommentar-Runden + 1. Clone beim PR-Head. | – |
-| `review` | Status `agent-review: pending` ("Reviewer läuft"). Checkout des Heads. | – (der Status am Head ist das Ergebnis) |
-| `pr-describe` | Checkout des Heads, ohne Installation. | Marker: `described` = `true`. Die Kopfzeile `Closes #n` bzw. `Epic #n` und der Provenance-Block bleiben im neuen Text. |
-| `live-review` | Marker: `live[Head]` = `running`, `live_attempts[Head]` + 1. Checkout des Heads. | Marker: `live[Head]` = `pass` oder `fail`. |
+| `implement-issue` | Remove label `ready`, set `agent:running`, comment "Run started" with branch, log and container. Clone at develop. | Marker on the PR (`run_id`, `restarts`). Remove `agent:running`. |
+| `implement-subissue` | As above. Clone at the epic branch. | As above. |
+| `epic-finish` | Marker on the epic: `finish_attempts` + 1. Clone at the epic branch. | Marker on the epic: `pr` = number (a merged epic PR closes the epic). Marker on the PR: `epic` = number of the epic. |
+| `resolve` | Marker: `resolver_attempts` + 1. Clone at the PR head. | – |
+| `pipeline-error-fix` | Marker: per red check `fix_attempts` + 1, the round in `fix_rounds`. Collect logs and reports of the red checks and turn them into findings. Clone at the PR head. | Marker: remember the findings digest and the commit range (`last_fix_range`). |
+| `fix-comments` | Marker: comment rounds + 1. Clone at the PR head. | – |
+| `review` | Status `agent-review: pending` ("Reviewer running"). Checkout of the head. | – (the status on the head is the result) |
+| `pr-describe` | Checkout of the head, without installation. | Marker: `described` = `true`. The header line `Closes #n` or `Epic #n` and the provenance block stay in the new text. |
+| `live-review` | Marker: `live[Head]` = `running`, `live_attempts[Head]` + 1. Checkout of the head. | Marker: `live[Head]` = `pass` or `fail`. |
 
 ## Hard Gate
 
-Die Schleife, die jeder Job mit Code-Änderung vor dem Push durchläuft (im Code `GATE` in `jobflows.py`). Technische Zweige (Dienste nicht bereit, Zeitbudget, Stack gestorben) sind weggelassen, siehe Rahmen.
+The loop that every job with a code change goes through before the push (in code `GATE` in `jobflows.py`). Technical branches (services not ready, time budget, stack died) are left out, see Frame.
 
 ```mermaid
 flowchart TB
     autofix("Autofix")
     autofix --> verify
 
-    verify("Prüfen")
+    verify("Verify")
     verify --> red
 
-    red{"Ist etwas rot?"}
-    red -. nein .-> green(("Ergebnis: grün"))
-    red -. ja .-> roundsLeft
+    red{"Is anything red?"}
+    red -. no .-> green(("Result: green"))
+    red -. yes .-> roundsLeft
 
-    roundsLeft{"Runden übrig?"}
-    roundsLeft -. ja .-> fix
-    roundsLeft -. nein .-> redEnd(("Ergebnis: rot"))
+    roundsLeft{"Rounds left?"}
+    roundsLeft -. yes .-> fix
+    roundsLeft -. no .-> redEnd(("Result: red"))
 
-    fix{{"Fixer-Agent"}}
+    fix{{"Fixer agent"}}
     fix --> recheck
-    recheck("Erneut prüfen")
+    recheck("Verify again")
     recheck --> red
 ```
 
-| Knoten | Bedingungen |
+| Node | Conditions |
 |---|---|
-| `roundsLeft` | Es sind weniger Runden gelaufen, als die Einstellung `gate_rounds` erlaubt. Die Schleife bricht auch ohne Fortschritt ab: Hat dreimal derselbe Befund bestanden, ist Schluss. |
+| `roundsLeft` | Fewer rounds have run than the setting `gate_rounds` allows. The loop also stops without progress: if the same finding has persisted three times, it is over. |
 
-| Knoten | Wirkung |
+| Node | Effect |
 |---|---|
-| `autofix` | prettier und eslint --fix laufen über den Code, Änderungen werden committet. |
-| `verify` | Statische Checks, betroffene Tests und Coverage laufen. |
-| `fix` | Der Fixer bekommt alle Befunde und behebt sie, die Änderungen werden committet. Hat er nichts geändert, kostet es trotzdem eine Runde. |
-| `recheck` | Autofix, dann das Rote und das Geänderte erneut prüfen. Rote Dateien laufen einmal erneut (flaky). Ist danach nur Flaky rot, zählt das Gate als grün. |
+| `autofix` | prettier and eslint --fix run over the code, changes are committed. |
+| `verify` | Static checks, affected tests and coverage run. |
+| `fix` | The fixer gets all findings and fixes them, the changes are committed. If it changed nothing, it still costs a round. |
+| `recheck` | Autofix, then the red and the changed files are checked again. Red files run once more (flaky). If only flaky is red afterwards, the gate counts as green. |
 
-Details, die nicht eingezeichnet sind: Rote Dateien werden einmal erneut gelaufen (flaky). Ist danach **nur** Flaky rot, zählt das Gate als grün. Hat der Fixer nichts geändert, kostet das trotzdem eine Runde. Hat dreimal derselbe Befund bestanden, bricht die Schleife ab.
+Details that are not drawn: red files are run once more (flaky). If **only** flaky is red afterwards, the gate counts as green. If the fixer changed nothing, it still costs a round. If the same finding has persisted three times, the loop stops.
 
 ## implement-issue
 
-Für ein Issue ohne Parent und ohne Subissues. Das Branch-Review (Refactoring) läuft **im selben Job vor dem Öffnen des PRs**, weil kein Epic es später übernimmt.
+For an issue without a parent and without subissues. The branch review (refactoring) runs **in the same job before the PR is opened**, because no epic takes it over later.
 
 ```mermaid
 flowchart TB
-    start(("Job startet"))
-    labels("Run starten")
+    start(("Job starts"))
+    labels("Start run")
     start --> labels
 
-    subgraph container["Im Container"]
-        implementer{{"Implementer-Agent"}}
-        commit("Committen")
+    subgraph container["In container"]
+        implementer{{"Implementer agent"}}
+        commit("Commit")
         implementer --> commit
-        commit --> committed{"Hat der Agent etwas committet?"}
-        committed -. ja .-> gate[["Hard Gate"]]
-        gate --> gateOk{"Gate grün?"}
-        gateOk -. ja .-> merge
-        merge{"Lässt sich develop mergen?"}
-        merge -. ja .-> refactor
-        refactor{{"Refactoring-Agent"}}
+        commit --> committed{"Did the agent commit anything?"}
+        committed -. yes .-> gate[["Hard Gate"]]
+        gate --> gateOk{"Gate green?"}
+        gateOk -. yes .-> merge
+        merge{"Can develop be merged?"}
+        merge -. yes .-> refactor
+        refactor{{"Refactoring agent"}}
         refactor --> gate2[["Hard Gate"]]
-        gate2 --> gate2Ok{"Gate grün?"}
+        gate2 --> gate2Ok{"Gate green?"}
     end
     labels --> implementer
 
-    committed -. nein .-> failed
-    gateOk -. nein .-> failed
-    gate2Ok -. nein .-> failed
-    merge -. nein .-> conflict
-    conflict("needs-human setzen")
+    committed -. no .-> failed
+    gateOk -. no .-> failed
+    gate2Ok -. no .-> failed
+    merge -. no .-> conflict
+    conflict("Set needs-human")
 
-    failed("needs-human setzen")
-    gate2Ok -. ja .-> openPr("PR öffnen")
-    openPr --> done("agent:running weg")
+    failed("Set needs-human")
+    gate2Ok -. yes .-> openPr("Open PR")
+    openPr --> done("Remove agent:running")
 ```
 
-| Knoten | Wirkung |
+| Node | Effect |
 |---|---|
-| `labels` | Nimmt das Label `agent:ready` weg, setzt `agent:running` und kommentiert, dass der Run gestartet ist. |
-| `implementer` | Der Agent bekommt den Issue-Text und implementiert die Aufgabe. |
-| `refactor` | Branch-Review: Der Agent überarbeitet den Diff des Branches, die Änderungen werden committet. |
-| `conflict` | Setzt `needs-human` und kommentiert, dass sich develop nicht mergen lässt. |
-| `failed` | Setzt `needs-human`, nimmt `agent:running` weg und kommentiert die Begründung. |
-| `openPr` | Pusht den Branch und öffnet den PR in develop: Titel mit Issue-Nummer, Body mit `Closes #n`. |
+| `labels` | Removes the label `agent:ready`, sets `agent:running` and comments that the run has started. |
+| `implementer` | The agent gets the issue text and implements the task. |
+| `refactor` | Branch review: the agent revises the diff of the branch, the changes are committed. |
+| `conflict` | Sets `needs-human` and comments that develop cannot be merged. |
+| `failed` | Sets `needs-human`, removes `agent:running` and comments the reason. |
+| `openPr` | Pushes the branch and opens the PR into develop: title with issue number, body with `Closes #n`. |
 
-Nach dem Refactoring läuft noch einmal das Hard Gate: Das Refactoring ändert Code, und eine rote Pipeline kostet mehr Fix-Runden als ein Gate-Lauf.
+After the refactoring the Hard Gate runs once more: the refactoring changes code, and a red pipeline costs more fix rounds than a gate run.
 
 ## implement-subissue
 
-Für ein Subissue eines Epics. Der Epic-Branch wird bei Bedarf angelegt, und develop kommt vor jedem Ticket in den Epic.
+For a subissue of an epic. The epic branch is created if needed, and develop is merged into the epic before every ticket.
 
 ```mermaid
 flowchart TB
-    start(("Job startet"))
-    labels("Run starten")
+    start(("Job starts"))
+    labels("Start run")
     start --> labels
     labels --> exists
 
-    exists{"Gibt es den Epic-Branch auf GitHub?"}
-    create("Epic-Branch von develop anlegen")
-    exists -. nein .-> create
-    exists -. ja .-> sync
+    exists{"Does the epic branch exist on GitHub?"}
+    create("Create epic branch from develop")
+    exists -. no .-> create
+    exists -. yes .-> sync
     create --> sync
 
-    subgraph container["Im Container"]
-        sync("develop in den Epic mergen")
-        syncOk{"Lässt sich develop mergen?"}
+    subgraph container["In container"]
+        sync("Merge develop into the epic")
+        syncOk{"Can develop be merged?"}
         sync --> syncOk
-        syncOk -. nein .-> skip("Sync überspringen")
-        syncOk -. ja .-> pushEpic("Epic-Branch pushen")
-        implementer{{"Implementer-Agent"}}
-        commit("Committen")
+        syncOk -. no .-> skip("Skip sync")
+        syncOk -. yes .-> pushEpic("Push epic branch")
+        implementer{{"Implementer agent"}}
+        commit("Commit")
         skip --> implementer
         pushEpic --> implementer
         implementer --> commit
-        commit --> committed{"Hat der Agent etwas committet?"}
-        committed -. ja .-> gate[["Hard Gate"]]
-        gate --> gateOk{"Gate grün?"}
+        commit --> committed{"Did the agent commit anything?"}
+        committed -. yes .-> gate[["Hard Gate"]]
+        gate --> gateOk{"Gate green?"}
     end
 
-    committed -. nein .-> failed
-    gateOk -. nein .-> failed
-    failed("needs-human setzen")
+    committed -. no .-> failed
+    gateOk -. no .-> failed
+    failed("Set needs-human")
 
-    gateOk -. ja .-> openPr("PR öffnen")
-    openPr --> done("agent:running weg")
+    gateOk -. yes .-> openPr("Open PR")
+    openPr --> done("Remove agent:running")
 ```
 
-| Knoten | Wirkung |
+| Node | Effect |
 |---|---|
-| `labels` | Nimmt das Label `agent:ready` weg, setzt `agent:running` und kommentiert, dass der Run gestartet ist. |
-| `sync` | `git merge` von develop in den Epic-Branch, kein Agent. |
-| `skip` | Der Merge ist gescheitert. Die Konflikte bleiben für den Epic-PR liegen, der Job macht ohne den Sync weiter. |
-| `implementer` | Der Agent bekommt den Issue-Text und den Epic-Text und implementiert die Aufgabe. |
-| `failed` | Setzt `needs-human`, nimmt `agent:running` weg und kommentiert die Begründung. |
-| `openPr` | Pusht den Branch und öffnet den PR in den Epic-Branch. |
+| `labels` | Removes the label `agent:ready`, sets `agent:running` and comments that the run has started. |
+| `sync` | `git merge` of develop into the epic branch, no agent. |
+| `skip` | The merge failed. The conflicts are left for the epic PR, the job continues without the sync. |
+| `implementer` | The agent gets the issue text and the epic text and implements the task. |
+| `failed` | Sets `needs-human`, removes `agent:running` and comments the reason. |
+| `openPr` | Pushes the branch and opens the PR into the epic branch. |
 
-Anmerkungen:
-- Ein Branch-Review gibt es hier nicht, das macht später `epic-finish` über den ganzen Epic.
-- Je nach Projekt (`merge.sub_pr`) schaltet der Job beim Öffnen des PRs Auto-Merge ein (GitHub merged), oder der Supervisor merged später selbst (Aktion `merge-sub-pr` im PR-Flow).
+Notes:
+- There is no branch review here; `epic-finish` does that later over the whole epic.
+- Depending on the project (`merge.sub_pr`), the job turns on auto-merge when opening the PR (GitHub merges), or the supervisor merges later itself (action `merge-sub-pr` in the PR flow).
 
 ## epic-finish
 
-Alle Subissues eines Epics sind fertig. Der Job führt sie zusammen, überarbeitet den Code als Ganzes und öffnet den Epic-PR.
+All subissues of an epic are done. The job brings them together, revises the code as a whole and opens the epic PR.
 
 ```mermaid
 flowchart TB
-    start(("Job startet"))
+    start(("Job starts"))
 
-    subgraph container["Im Container"]
-        merge{"Lässt sich develop mergen?"}
-        merge -. ja .-> refactor
-        refactor{{"Refactoring-Agent"}}
+    subgraph container["In container"]
+        merge{"Can develop be merged?"}
+        merge -. yes .-> refactor
+        refactor{{"Refactoring agent"}}
         refactor --> gate[["Hard Gate"]]
-        gate --> gateOk{"Gate grün?"}
+        gate --> gateOk{"Gate green?"}
     end
     start --> merge
 
-    merge -. nein .-> conflict
-    conflict("needs-human setzen")
-    gateOk -. nein .-> gateRed
-    gateRed("needs-human setzen")
+    merge -. no .-> conflict
+    conflict("Set needs-human")
+    gateOk -. no .-> gateRed
+    gateRed("Set needs-human")
 
-    gateOk -. ja .-> openPr("Epic-PR öffnen")
+    gateOk -. yes .-> openPr("Open epic PR")
 ```
 
-| Knoten | Wirkung |
+| Node | Effect |
 |---|---|
-| `refactor` | Branch-Review: Der Agent überarbeitet den Diff des ganzen Epics, die Änderungen werden committet. |
-| `conflict` | Setzt `needs-human` und kommentiert, dass sich develop nicht mergen lässt. |
-| `gateRed` | Setzt `needs-human` und kommentiert, dass das Gate nach dem Refactoring rot ist. |
-| `openPr` | Pusht den Epic-Branch und öffnet den Epic-PR in develop: Liste der Subissues, Journeys oder Live-Verifikation, Hinweis, dass nicht automatisch gemerged wird. |
+| `refactor` | Branch review: the agent revises the diff of the whole epic, the changes are committed. |
+| `conflict` | Sets `needs-human` and comments that develop cannot be merged. |
+| `gateRed` | Sets `needs-human` and comments that the gate is red after the refactoring. |
+| `openPr` | Pushes the epic branch and opens the epic PR into develop: list of subissues, journeys or live verification, note that it is not merged automatically. |
 
-Das Limit gilt im Job: Hat `epic-finish` schon zweimal ohne PR geendet (Marker `finish_attempts`), setzt er `needs-human`, statt wieder anzufangen. Gibt es den Epic-PR schon, wird er wiederverwendet statt neu angelegt.
+The limit applies in the job: if `epic-finish` has already ended twice without a PR (marker `finish_attempts`), it sets `needs-human` instead of starting again. If the epic PR already exists, it is reused instead of created anew.
 
 ## resolve
 
-Der PR hat einen Merge-Konflikt mit seiner Basis.
+The PR has a merge conflict with its base.
 
 ```mermaid
 flowchart TB
-    start(("Job startet"))
+    start(("Job starts"))
 
-    subgraph container["Im Container"]
-        merge{"Lässt sich die Basis ohne Konflikt mergen?"}
-        merge -. ja .-> gate
-        merge -. nein .-> resolver
-        resolver{{"Resolver-Agent"}}
-        resolver --> check{"Merge sauber?"}
-        check -. ja .-> gate
+    subgraph container["In container"]
+        merge{"Can the base be merged without conflict?"}
+        merge -. yes .-> gate
+        merge -. no .-> resolver
+        resolver{{"Resolver agent"}}
+        resolver --> check{"Merge clean?"}
+        check -. yes .-> gate
         gate[["Hard Gate"]]
     end
     start --> merge
 
-    check -. nein .-> failed
-    gate --> gateOk{"Gate grün?"}
-    gateOk -. nein .-> failed
-    gateOk -. ja .-> push("Branch pushen")
-    failed("Versuch gescheitert")
+    check -. no .-> failed
+    gate --> gateOk{"Gate green?"}
+    gateOk -. no .-> failed
+    gateOk -. yes .-> push("Push branch")
+    failed("Attempt failed")
 ```
 
-| Knoten | Bedingungen |
+| Node | Conditions |
 |---|---|
-| `check` | Der Merge ist abgeschlossen, es gibt keine Konfliktmarker mehr, und keine Commits der Basis sind verloren gegangen. |
+| `check` | The merge is complete, there are no conflict markers left, and no commits of the base were lost. |
 
-| Knoten | Wirkung |
+| Node | Effect |
 |---|---|
-| `resolver` | Der Agent löst die Merge-Konflikte. |
-| `failed` | Kommentiert am PR, dass der Versuch gescheitert ist, mit Begründung. |
+| `resolver` | The agent resolves the merge conflicts. |
+| `failed` | Comments on the PR that the attempt failed, with the reason. |
 
-Bei einem Fehlschlag passiert nichts weiter: Der Zähler ist gestiegen, und der nächste Tick sieht den Konflikt noch und fragt "Resolver-Versuche übrig?". Nach einem erfolgreichen `resolve` ist der Head neu, also läuft auch ein neues Review.
+On failure nothing else happens: the counter has gone up, and the next tick still sees the conflict and asks "Resolver attempts left?". After a successful `resolve` the head is new, so a new review runs too.
 
 ## pipeline-error-fix
 
-Ersetzt `pr-fix` und `epic-fix`. Ein Job für **jeden** roten Check, egal welcher Pipeline-Job fehlgeschlagen ist. Der Fix-Zähler läuft pro Check (max 2).
+Replaces `pr-fix` and `epic-fix`. One job for **every** red check, no matter which pipeline job failed. The fix counter runs per check (max 2).
 
 ```mermaid
 flowchart TB
-    start(("Job startet"))
+    start(("Job starts"))
     start --> stuck
-    stuck{"Dieselben Befunde wie in den zwei Runden davor?"}
-    stuck -. ja .-> noProgress
-    noProgress("needs-human setzen")
-    stuck -. nein .-> pre
+    stuck{"Same findings as in the two rounds before?"}
+    stuck -. yes .-> noProgress
+    noProgress("Set needs-human")
+    stuck -. no .-> pre
 
-    subgraph container["Im Container"]
-        pre{"Sind dieselben Fehler auch auf develop rot?"}
-        pre -. ja .-> preexisting(("Ergebnis: preexisting"))
-        pre -. nein .-> fixer
-        fixer{{"Implementer-Agent"}}
-        fixer --> commit("Committen")
-        commit --> committed{"Hat der Agent etwas committet?"}
-        committed -. nein .-> empty(("Ergebnis: leer"))
+    subgraph container["In container"]
+        pre{"Are the same errors also red on develop?"}
+        pre -. yes .-> preexisting(("Result: preexisting"))
+        pre -. no .-> fixer
+        fixer{{"Implementer agent"}}
+        fixer --> commit("Commit")
+        commit --> committed{"Did the agent commit anything?"}
+        committed -. no .-> empty(("Result: empty"))
     end
 
     preexisting --> humanPre
-    humanPre("needs-human setzen")
+    humanPre("Set needs-human")
     empty --> noChange
-    noChange("Kommentar: nichts geändert")
-    committed -. ja .-> push("Branch pushen")
+    noChange("Comment: nothing changed")
+    committed -. yes .-> push("Push branch")
 ```
 
-| Knoten | Wirkung |
+| Node | Effect |
 |---|---|
-| `noProgress` | Setzt `needs-human` und kommentiert, dass es keine Fortschritte gibt. |
-| `fixer` | Der Agent bekommt die roten Checks (Logs, bei einem Live-Review den Bericht des Verifiers). Danach prüft er lokal, was sich lokal prüfen lässt. |
-| `humanPre` | Setzt `needs-human` und kommentiert, dass die Fehler auch auf develop rot sind und nicht in diesen PR gehören. |
-| `noChange` | Kommentiert am PR, dass diese Runde nichts geändert hat. |
-| `push` | Pusht den Branch. Die CI am PR entscheidet danach. |
+| `noProgress` | Sets `needs-human` and comments that there is no progress. |
+| `fixer` | The agent gets the red checks (logs, for a live review the verifier's report). Then it checks locally whatever can be checked locally. |
+| `humanPre` | Sets `needs-human` and comments that the errors are also red on develop and do not belong in this PR. |
+| `noChange` | Comments on the PR that this round changed nothing. |
+| `push` | Pushes the branch. The CI on the PR decides afterwards. |
 
-Hinweise:
-- Das Limit "hat ein roter Check schon 2 Fix-Versuche" steht in der Frage `pipelineFixesSpent` im Workflow PR bearbeiten. Der Zähler läuft pro Check (`fix_attempts` im Marker).
-- Ein fehlgeschlagenes Live-Review ist ein roter Check ohne CI-Logs. Der Fixer bekommt statt der Logs den Kommentar des Verifiers (Verdict-Tabelle) als Befund.
+Notes:
+- The limit "a red check already has 2 fix attempts" is in the question `pipelineFixesSpent` in the workflow Handle PR. The counter runs per check (`fix_attempts` in the marker).
+- A failed live review is a red check without CI logs. Instead of the logs, the fixer gets the verifier's comment (verdict table) as the finding.
 
 ## fix-comments
 
-Ersetzt `review-fix`. Arbeitet **alle** offenen Review-Threads des PRs ab, egal ob sie vom Agent-Review oder von Menschen stammen.
+Replaces `review-fix`. Works through **all** open review threads of the PR, whether they come from the agent review or from humans.
 
 ```mermaid
 flowchart TB
-    start(("Job startet"))
+    start(("Job starts"))
     start --> threads
-    threads("Offene Threads lesen")
+    threads("Read open threads")
 
-    subgraph container["Im Container"]
-        implementer{{"Implementer-Agent"}}
-        commit("Committen")
+    subgraph container["In container"]
+        implementer{{"Implementer agent"}}
+        commit("Commit")
         implementer --> commit
         commit --> gate[["Hard Gate"]]
-        gate --> gateOk{"Gate grün?"}
+        gate --> gateOk{"Gate green?"}
     end
     threads --> implementer
 
-    gateOk -. nein .-> human
-    human("needs-human setzen")
-    gateOk -. ja .-> push("Branch pushen")
-    push --> reply("Threads beantworten")
-    reply --> next("Nächster Tick")
+    gateOk -. no .-> human
+    human("Set needs-human")
+    gateOk -. yes .-> push("Push branch")
+    push --> reply("Reply to threads")
+    reply --> next("Next tick")
 ```
 
-| Knoten | Wirkung |
+| Node | Effect |
 |---|---|
-| `threads` | Liest die offenen (unresolved) Review-Threads des PRs: Datei, Zeile, Text. |
-| `implementer` | Der Agent bekommt alle offenen Threads und entscheidet pro Thread: behoben, oder nicht behoben mit Begründung. Seine Antworten liefert er als JSON zurück. |
-| `human` | Setzt `needs-human` (auch am Issue) und kommentiert, dass das Gate rot ist. |
-| `reply` | Der Supervisor antwortet auf jedem Thread. Behobene Threads markiert er zusätzlich als erledigt (resolve), die übrigen bleiben offen. |
-| `next` | Der Push ergibt einen neuen Head, deshalb läuft das Review im nächsten Tick neu. |
+| `threads` | Reads the open (unresolved) review threads of the PR: file, line, text. |
+| `implementer` | The agent gets all open threads and decides per thread: fixed, or not fixed with a reason. It returns its answers as JSON. |
+| `human` | Sets `needs-human` (on the issue too) and comments that the gate is red. |
+| `reply` | The supervisor replies on every thread. It additionally marks fixed threads as resolved, the others stay open. |
+| `next` | The push produces a new head, so the review runs again in the next tick. |
 
 ## review
 
-Der Agent liest den PR, ohne etwas zu ändern. Das Ergebnis sind Kommentare am PR, keine eigene Fix-Runde.
+The agent reads the PR without changing anything. The result is comments on the PR, not a fix round of its own.
 
 ```mermaid
 flowchart TB
-    start(("Job startet"))
+    start(("Job starts"))
 
-    subgraph container["Im Container"]
-        reviewer{{"Reviewer-Agent"}}
-        reviewer --> verdict{"Brauchbares Urteil?"}
-        verdict -. nein .-> again{"Zweiter Versuch?"}
-        again -. ja .-> reviewer
+    subgraph container["In container"]
+        reviewer{{"Reviewer agent"}}
+        reviewer --> verdict{"Usable verdict?"}
+        verdict -. no .-> again{"Second attempt?"}
+        again -. yes .-> reviewer
     end
     start --> reviewer
 
-    again -. nein .-> noVerdict
-    noVerdict("needs-human setzen")
+    again -. no .-> noVerdict
+    noVerdict("Set needs-human")
 
-    verdict -. ja .-> pass{"Urteil pass?"}
-    pass -. ja .-> green
-    green("Review grün")
-    pass -. nein .-> red
-    red("Review rot")
+    verdict -. yes .-> pass{"Verdict pass?"}
+    pass -. yes .-> green
+    green("Review green")
+    pass -. no .-> red
+    red("Review red")
 ```
 
-| Knoten | Bedingungen |
+| Node | Conditions |
 |---|---|
-| `again` | Es ist erst ein Versuch gelaufen, erlaubt sind zwei. |
+| `again` | Only one attempt has run so far, two are allowed. |
 
-| Knoten | Wirkung |
+| Node | Effect |
 |---|---|
-| `reviewer` | Der Agent liest den PR nur und liefert ein JSON-Urteil mit Funden. |
-| `noVerdict` | Setzt den Status `agent-review: error` und `needs-human` und kommentiert, dass zweimal kein Urteil kam. |
-| `green` | Setzt den Status `agent-review: success` und postet das Review `green` mit Zusammenfassung. |
-| `red` | Setzt den Status `agent-review: failure`, legt die Funde als Review-Threads an Datei und Zeile an und postet die Zusammenfassung. |
+| `reviewer` | The agent only reads the PR and returns a JSON verdict with findings. |
+| `noVerdict` | Sets the status `agent-review: error` and `needs-human` and comments that no verdict came twice. |
+| `green` | Sets the status `agent-review: success` and posts the review `green` with a summary. |
+| `red` | Sets the status `agent-review: failure`, creates the findings as review threads on file and line and posts the summary. |
 
-Hinweise:
-- Der Status `agent-review` am Head ist das maschinenlesbare Zeichen: Die Frage "Braucht der PR noch einen Agent-Review?" ist `ja`, solange er auf dem Head fehlt. Das gilt für alle PRs, jeder neue Head wird neu reviewt.
-- Ein Review ohne Ergebnis fängt der Job selbst ab (zwei Versuche, dann `needs-human`). Dafür gibt es im PR-Flow keine eigene Frage.
-- Im selben Container läuft nach einem Review mit offenen Kommentaren gleich `fix-comments`, wenn der Tick es als Nächstes starten würde und noch Runden übrig sind (Verkettung, ein Implementierungsdetail).
+Notes:
+- The status `agent-review` on the head is the machine-readable sign: the question "Does the PR still need an agent review?" is `yes` as long as it is missing on the head. This applies to all PRs, every new head is reviewed anew.
+- A review without a result is caught by the job itself (two attempts, then `needs-human`). There is no question of its own for it in the PR flow.
+- In the same container, after a review with open comments, `fix-comments` runs right away if the tick would start it next and rounds are still left (chaining, an implementation detail).
 
 ## pr-describe
 
-Der `pr`-Skill schreibt den PR-Text für den Menschen, der entscheidet, ob gemerged wird. Läuft nur bei Haupt-PRs, nachdem Pipeline und Review grün sind.
+The `pr` skill writes the PR text for the human who decides whether to merge. It runs only for main PRs, after pipeline and review are green.
 
 ```mermaid
 flowchart TB
-    start(("Job startet"))
+    start(("Job starts"))
 
-    subgraph container["Im Container"]
-        describer{{"Describer-Agent"}}
+    subgraph container["In container"]
+        describer{{"Describer agent"}}
     end
     start --> describer
 
-    describer --> written{"PR-Text geschrieben?"}
-    written -. nein .-> failed("Fehler: kein PR-Text")
-    written -. ja .-> body("PR-Text setzen")
-    body --> recommendation("Empfehlung vermerken")
+    describer --> written{"PR text written?"}
+    written -. no .-> failed("Error: no PR text")
+    written -. yes .-> body("Set PR text")
+    body --> recommendation("Note recommendation")
 ```
 
-| Knoten | Wirkung |
+| Node | Effect |
 |---|---|
-| `describer` | Claude Code schreibt mit dem `pr`-Skill des Projekts den PR-Text aus Diff, Commits, Liefergegenständen und den Checks. |
-| `failed` | Der Job schlägt fehl und kommentiert die Ausgabe. |
-| `body` | Setzt den neuen PR-Text. Die Kopfzeile `Closes #n` bzw. `Epic #n` und der Provenance-Block bleiben erhalten. |
-| `recommendation` | Vermerkt die Empfehlung des Skills (zum Beispiel merge) im Ergebnis des Jobs. |
+| `describer` | Claude Code writes the PR text with the project's `pr` skill from the diff, commits, deliverables and the checks. |
+| `failed` | The job fails and comments the output. |
+| `body` | Sets the new PR text. The header line `Closes #n` or `Epic #n` and the provenance block are kept. |
+| `recommendation` | Notes the skill's recommendation (for example merge) in the result of the job. |
 
-Der Text hat keinen Einfluss auf die Entscheidung des Ticks, er liefert nur Lesestoff. Im selben Container läuft danach, wenn der PR noch kein Live-Review hat, gleich `live-review` (Verkettung, ein Implementierungsdetail).
+The text has no influence on the tick's decision, it only provides reading material. In the same container, if the PR has no live review yet, `live-review` runs right afterwards (chaining, an implementation detail).
 
 ## live-review
 
-Der unabhängige Verifier fährt die App im Browser durch und beurteilt, ob der PR hält, was das Ticket verspricht.
+The independent verifier runs the app in the browser and judges whether the PR delivers what the ticket promises.
 
 ```mermaid
 flowchart TB
-    start(("Job startet"))
+    start(("Job starts"))
 
-    subgraph container["Im Container"]
-        verifier{{"Verifier-Agent"}}
+    subgraph container["In container"]
+        verifier{{"Verifier agent"}}
     end
     start --> verifier
 
-    verifier --> verdict{"Brauchbares Urteil?"}
-    verdict -. ja .-> evidence
-    verdict -. nein .-> noVerdict
-    noVerdict("Kommentar: kein Urteil")
-    evidence("Screenshots hochladen")
-    evidence --> comment("Kommentar am PR")
-    comment --> body("PR-Body ergänzen")
+    verifier --> verdict{"Usable verdict?"}
+    verdict -. yes .-> evidence
+    verdict -. no .-> noVerdict
+    noVerdict("Comment: no verdict")
+    evidence("Upload screenshots")
+    evidence --> comment("Comment on the PR")
+    comment --> body("Extend PR body")
     body --> passed
     noVerdict --> passed
 
-    passed{"PASS oder PASS+NOTES?"}
-    passed -. ja .-> ok("Status live-verification: success")
-    passed -. nein .-> fail("Status failure")
+    passed{"PASS or PASS+NOTES?"}
+    passed -. yes .-> ok("Status live-verification: success")
+    passed -. no .-> fail("Status failure")
 ```
 
-| Knoten | Wirkung |
+| Node | Effect |
 |---|---|
-| `verifier` | Claude Code fährt die App mit Playwright und dem `verify`-Skill des Projekts durch. |
-| `noVerdict` | Kommentiert, dass der Verifier kein Urteil gab, mit seiner Ausgabe. |
-| `evidence` | Lädt die Screenshots in das Evidence-Repo hoch. |
-| `comment` | Kommentar mit Urteil, Tabelle der Schritte, Abdeckung und Screenshots. |
-| `body` | Fügt dem PR-Body einen Abschnitt mit der Live-Verifikation hinzu. |
-| `fail` | Setzt den Status `live-verification: failure` mit Begründung. Das ist ein roter Check. |
+| `verifier` | Claude Code runs the app with Playwright and the project's `verify` skill. |
+| `noVerdict` | Comments that the verifier gave no verdict, with its output. |
+| `evidence` | Uploads the screenshots to the evidence repo. |
+| `comment` | Comment with the verdict, table of the steps, coverage and screenshots. |
+| `body` | Adds a section with the live verification to the PR body. |
+| `fail` | Sets the status `live-verification: failure` with a reason. This is a red check. |
 
-Hinweise:
-- Ein Live-Review ohne Ergebnis oder ohne PASS setzt nur den roten Check (`live-verification: failure`). Den Rest bis `needs-human` übernimmt `pipeline-error-fix`.
-- `pr-describe` und `live-review` sind zwei Jobs. Die Beschreibung kommt vor dem Live-Review, so dass der Mensch beim Merge-Entscheid beides sieht. Wegen der Verkettung (`CHAINS`) laufen sie im selben Container nacheinander.
+Notes:
+- A live review without a result or without PASS only sets the red check (`live-verification: failure`). `pipeline-error-fix` takes over the rest up to `needs-human`.
+- `pr-describe` and `live-review` are two jobs. The description comes before the live review, so that the human sees both when deciding on the merge. Because of the chaining (`CHAINS`), they run one after the other in the same container.
 
-## Aktionen
+## Actions
 
-Kein Container, nur GitHub-Aufrufe des Supervisors. Alle laufen immer, egal ob ein Slot frei ist.
+No container, only GitHub calls by the supervisor. All of them always run, whether or not a slot is free.
 
-| Aktion | Gestartet von | Was passiert genau |
+| Action | Started by | What exactly happens |
 |---|---|---|
-| Workflow-Chart-Update-PR | Hauptdiagramm | Bild des Workflows (`FLOWS.md`, `FLOWS.html`, `mermaid.min.js`) auf eigenem Branch vorschlagen. Der Flows-PR bekommt den Status `live-verification: success` ("nicht anwendbar"). |
-| Abgestürzter Agent bereinigen | Aufräumen | Hat das Issue keinen offenen PR: Branch löschen. `agent:running` weg, `ready` setzen, Kommentar. |
-| Vertrag verletzt ablehnen | Aufräumen | `ready` weg, `needs-human` setzen, Kommentar mit der Begründung und dem Format. Danach muss ein Mensch es korrigieren, `needs-human` entfernen und `ready` setzen. |
-| Epic ohne gültigen Branch-Namen | Aufräumen | `needs-human` am Epic, Kommentar weshalb. |
-| Issue schließen | Aufräumen | Labels `running` und `ready` entfernen, Issue schließen mit Kommentar. Bei einem Epic-PR zusätzlich Marker `merged = true`. |
-| Branch aktualisieren (`update-branch`) | PR bearbeiten | GitHub-API "update branch" mit dem Head-Stand. Scheitert sie an einem Konflikt, wird der PR im nächsten Tick `dirty` und geht an `resolve`. |
-| Branch verwerfen (`discard`) | PR bearbeiten | PR schließen mit Kommentar, Branch löschen. Am Issue: `restarts` + 1, `running` und `needs-human` entfernen, `ready` setzen. |
-| `needs-human` setzen | PR bearbeiten | Label am PR und am Issue (bei einem Epic-PR am Epic-Issue), Kommentar mit Begründung. |
-| Sub-PR mergen (`merge-sub-pr`) | PR bearbeiten | Squash-Merge in den Epic, **nur wenn der Head noch der geprüfte ist** (`sha` als Guard). Ein neuer Head oder ein Konflikt: der nächste Tick entscheidet neu. |
-| Als `ready-for-merge` markieren | PR bearbeiten | Label am PR, damit ein Mensch merged. Der Head wird im Marker gemerkt (`ready_sha`), ein Kommentar nennt ihn. |
-| `ready-for-merge` entfernen | Aufräumen | Hat sich der Head seit dem Markieren geändert, gilt das Label nicht mehr: Es wird entfernt. |
+| Workflow chart update PR | Main diagram | Propose the picture of the workflow (`FLOWS.md`, `FLOWS.html`, `mermaid.min.js`) on its own branch. The flows PR gets the status `live-verification: success` ("not applicable"). |
+| Clean up crashed agent | Cleanup | If the issue has no open PR: delete branch. Remove `agent:running`, set `ready`, comment. |
+| Reject violated contract | Cleanup | Remove `ready`, set `needs-human`, comment with the reason and the format. Afterwards a human has to correct it, remove `needs-human` and set `ready`. |
+| Epic without a valid branch name | Cleanup | `needs-human` on the epic, comment why. |
+| Close issue | Cleanup | Remove labels `running` and `ready`, close the issue with a comment. For an epic PR additionally marker `merged = true`. |
+| Update branch (`update-branch`) | Handle PR | GitHub API "update branch" with the head state. If it fails on a conflict, the PR becomes `dirty` in the next tick and goes to `resolve`. |
+| Discard branch (`discard`) | Handle PR | Close the PR with a comment, delete the branch. On the issue: `restarts` + 1, remove `running` and `needs-human`, set `ready`. |
+| Set `needs-human` | Handle PR | Label on the PR and on the issue (for an epic PR on the epic issue), comment with the reason. |
+| Merge sub-PR (`merge-sub-pr`) | Handle PR | Squash merge into the epic, **only if the head is still the checked one** (`sha` as guard). A new head or a conflict: the next tick decides anew. |
+| Mark as `ready-for-merge` | Handle PR | Label on the PR so that a human merges. The head is remembered in the marker (`ready_sha`), a comment names it. |
+| Remove `ready-for-merge` | Cleanup | If the head has changed since marking, the label no longer applies: it is removed. |

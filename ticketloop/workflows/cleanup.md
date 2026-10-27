@@ -1,73 +1,73 @@
-# Aufräumen
+# Cleanup
 
-Läuft zu Beginn jedes Ticks, **ohne Slot**, und beendet den Tick nie. Jeder Punkt gilt für jedes passende Item, nicht nur für das erste. Die Bedingungen für "bereit für den Agent" in den Fragen des Ticks setzen voraus, dass dieser Flow schon gelaufen ist.
+Runs at the start of every tick, **without a slot**, and never ends the tick. Each point applies to every matching item, not just the first. The conditions for "ready for the agent" in the tick's questions assume that this flow has already run.
 
 ```mermaid
 flowchart LR
-    crashed{"Issue mit Label agent:running, aber ohne laufenden Job?"}
-    recover("Branch verwerfen, Issue wieder ready")
-    crashed -. ja .-> recover
-    crashed -. nein .-> contractInvalid
+    crashed{"Issue with label agent:running but no running job?"}
+    recover("Discard branch, issue ready again")
+    crashed -. yes .-> recover
+    crashed -. no .-> contractInvalid
     recover --> contractInvalid
 
-    contractInvalid{"Ready-Issue mit verletztem Vertrag?"}
-    reject("Issue ablehnen: Label und Kommentar mit Begründung")
-    contractInvalid -. ja .-> reject
-    contractInvalid -. nein .-> epicNameInvalid
+    contractInvalid{"Ready issue with a violated contract?"}
+    reject("Reject issue: label and comment with reason")
+    contractInvalid -. yes .-> reject
+    contractInvalid -. no .-> epicNameInvalid
     reject --> epicNameInvalid
 
-    epicNameInvalid{"Epic ohne gültigen Branch-Namen?"}
-    epicHuman("needs-human setzen + Kommentar weshalb")
-    epicNameInvalid -. ja .-> epicHuman
-    epicNameInvalid -. nein .-> mergedIssue
+    epicNameInvalid{"Epic without a valid branch name?"}
+    epicHuman("Set needs-human + comment why")
+    epicNameInvalid -. yes .-> epicHuman
+    epicNameInvalid -. no .-> mergedIssue
     epicHuman --> mergedIssue
 
-    mergedIssue{"Offenes Issue, dessen Task-PR oder Epic-PR gemerged wurde?"}
-    closeIssue("Issue schließen")
-    mergedIssue -. ja .-> closeIssue
-    mergedIssue -. nein .-> readyStale
+    mergedIssue{"Open issue whose task PR or epic PR was merged?"}
+    closeIssue("Close issue")
+    mergedIssue -. yes .-> closeIssue
+    mergedIssue -. no .-> readyStale
     closeIssue --> readyStale
 
-    readyStale{"PR mit ready-for-merge, dessen Head sich seitdem geändert hat?"}
-    unmarkReady("ready-for-merge entfernen")
-    readyStale -. ja .-> unmarkReady
-    readyStale -. nein .-> flowsForeign
+    readyStale{"PR with ready-for-merge whose head has changed since?"}
+    unmarkReady("Remove ready-for-merge")
+    readyStale -. yes .-> unmarkReady
+    readyStale -. no .-> flowsForeign
     unmarkReady --> flowsForeign
 
-    flowsForeign{"Flows-PR, der mehr als die Bilddateien ändert?"}
-    flowsHuman("needs-human setzen + Kommentar weshalb")
-    flowsForeign -. ja .-> flowsHuman
-    flowsForeign -. nein .-> flowsUnmarked
+    flowsForeign{"Flows PR that changes more than the image files?"}
+    flowsHuman("Set needs-human + comment why")
+    flowsForeign -. yes .-> flowsHuman
+    flowsForeign -. no .-> flowsUnmarked
     flowsHuman --> flowsUnmarked
 
-    flowsUnmarked{"Flows-PR, der nur Bilddateien ändert und noch keinen Status live-verification hat?"}
-    markFlowsPr("Status live-verification: success (nicht anwendbar)")
-    flowsUnmarked -. ja .-> markFlowsPr
-    flowsUnmarked -. nein .-> ende
+    flowsUnmarked{"Flows PR that changes only image files and has no live-verification status yet?"}
+    markFlowsPr("Status live-verification: success (not applicable)")
+    flowsUnmarked -. yes .-> markFlowsPr
+    flowsUnmarked -. no .-> ende
     markFlowsPr --> ende
-    ende(("weiter mit dem Tick"))
+    ende(("Continue with the tick"))
 ```
 
-## Bedingungen der Fragen
+## Conditions of the questions
 
-| Knoten | Bedingungen |
+| Node | Conditions |
 |---|---|
-| `crashed` | Das Issue hat das Label `agent:running`, aber es läuft kein Job darauf (der Lauf ist abgestürzt: Absturz, OOM, Neustart). Die Aktion verwirft den Branch des Tickets, wenn es keinen offenen PR dazu gibt, nimmt `agent:running` weg, setzt `agent:ready` und kommentiert. |
-| `contractInvalid` | Das Issue hat `agent:ready`, aber sein Text verletzt den Vertrag des Projekts (Abschnitt `## Agent` mit `type`, je nach Strategie `reqs` bzw. Akzeptanzkriterien). Die Aktion nimmt `agent:ready` weg, setzt `needs-human` und kommentiert Begründung und Format. Ein Mensch korrigiert, entfernt `needs-human` und setzt `agent:ready`. |
-| `epicNameInvalid` | Ein Epic (Issue mit Subissues oder mit `- epic:` im Text), der keinen gültigen Branch-Namen `- epic: epic/<slug>` hat und noch nicht `needs-human` ist. |
-| `mergedIssue` | Ein offenes Issue, dessen Task-PR kürzlich gemerged wurde und zu dem kein PR mehr offen ist, oder ein Epic, dessen Epic-PR gemerged wurde. Die Aktion nimmt `agent:running` und `agent:ready` weg und schließt das Issue mit Kommentar. |
-| `readyStale` | Ein offener PR hat das Label `ready-for-merge`, aber sein Head ist ein anderer als der, bei dem es gesetzt wurde (Marker `ready_sha`). Das Label gilt dann nicht mehr. |
-| `flowsForeign` | Der PR vom Branch `ticketloop/flows` nach develop ändert mehr als `FLOWS.md`, `FLOWS.html` und `mermaid.min.js`, und ist noch nicht `needs-human`. Der Supervisor schlägt nur diese Dateien vor, andere Änderungen sind von jemand anderem. |
-| `flowsUnmarked` | Der Flows-PR ändert nur die Bilddateien, ist nicht `needs-human` und hat auf dem Head noch keinen Status `live-verification: success`. Das Setzen verhindert, dass eine geforderte Live-Verifikation einen PR blockiert, der nur das Bild ändert. |
+| `crashed` | The issue has the label `agent:running`, but no job is running on it (the run crashed: crash, OOM, restart). The action discards the ticket's branch if there is no open PR for it, removes `agent:running`, sets `agent:ready` and comments. |
+| `contractInvalid` | The issue has `agent:ready`, but its text violates the project's contract (section `## Agent` with `type`, depending on the strategy `reqs` or acceptance criteria). The action removes `agent:ready`, sets `needs-human` and comments the reason and format. A human corrects it, removes `needs-human` and sets `agent:ready`. |
+| `epicNameInvalid` | An epic (issue with subissues or with `- epic:` in its text) that has no valid branch name `- epic: epic/<slug>` and is not yet `needs-human`. |
+| `mergedIssue` | An open issue whose task PR was recently merged and for which no PR is open any more, or an epic whose epic PR was merged. The action removes `agent:running` and `agent:ready` and closes the issue with a comment. |
+| `readyStale` | An open PR has the label `ready-for-merge`, but its head is a different one from the head at which it was set (marker `ready_sha`). The label then no longer applies. |
+| `flowsForeign` | The PR from branch `ticketloop/flows` to develop changes more than `FLOWS.md`, `FLOWS.html` and `mermaid.min.js`, and is not yet `needs-human`. The supervisor proposes only these files; other changes come from someone else. |
+| `flowsUnmarked` | The flows PR changes only the image files, is not `needs-human` and has no status `live-verification: success` on its head yet. Setting it keeps a required live verification from blocking a PR that only changes the image. |
 
-## Wirkung der Aktionen und Jobs
+## Effect of actions and jobs
 
-| Knoten | Wirkung |
+| Node | Effect |
 |---|---|
-| `recover` | Löscht den Branch des Tickets (wenn kein PR offen ist), nimmt `agent:running` weg, setzt `agent:ready` und kommentiert. |
-| `reject` | Nimmt `agent:ready` weg, setzt `needs-human` und kommentiert Begründung und Format des Vertrags. Ein Mensch korrigiert das Issue, entfernt `needs-human` und setzt `agent:ready`. |
-| `epicHuman` | Setzt `needs-human` am Epic und kommentiert, dass der Branch-Name `- epic: epic/<slug>` fehlt oder ungültig ist. |
-| `closeIssue` | Entfernt `agent:running` und `agent:ready`, kommentiert und schließt das Issue. Bei einem Epic merkt es sich `merged` im Marker. |
-| `unmarkReady` | Entfernt `ready-for-merge` und vergisst den gemerkten Head (`ready_sha`). |
-| `flowsHuman` | Setzt `needs-human` am Flows-PR und kommentiert, dass er mehr als die Bilddateien ändert. |
-| `markFlowsPr` | Setzt auf dem Head des Flows-PRs den Status `live-verification: success` mit dem Hinweis "nicht anwendbar". |
+| `recover` | Deletes the ticket's branch (if no PR is open), removes `agent:running`, sets `agent:ready` and comments. |
+| `reject` | Removes `agent:ready`, sets `needs-human` and comments the reason and format of the contract. A human corrects the issue, removes `needs-human` and sets `agent:ready`. |
+| `epicHuman` | Sets `needs-human` on the epic and comments that the branch name `- epic: epic/<slug>` is missing or invalid. |
+| `closeIssue` | Removes `agent:running` and `agent:ready`, comments and closes the issue. For an epic it remembers `merged` in the marker. |
+| `unmarkReady` | Removes `ready-for-merge` and forgets the remembered head (`ready_sha`). |
+| `flowsHuman` | Sets `needs-human` on the flows PR and comments that it changes more than the image files. |
+| `markFlowsPr` | Sets the status `live-verification: success` on the head of the flows PR with the note "not applicable". |

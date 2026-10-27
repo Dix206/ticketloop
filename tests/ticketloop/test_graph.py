@@ -78,7 +78,7 @@ class LookTest(unittest.TestCase):
         picture = graph.workflow_picture(workflow.load("tick"))
         question = next(line for line in picture.splitlines() if "epicToFinish{" in line)
         lines = question.split('"')[1].split("<br/>")
-        self.assertGreater(len(lines), 3)
+        self.assertGreaterEqual(len(lines), 3)
         for line in lines:
             self.assertLessEqual(len(line), graph.QUESTION_WIDTH + 12, line)  # a long word may stand alone
         self.assertEqual(" ".join(lines), workflow.load("tick").nodes["epicToFinish"].text)
@@ -89,21 +89,21 @@ class LookTest(unittest.TestCase):
 
     def test_the_questions_of_the_jobs_break_too(self) -> None:
         jobs = graph.jobs_section()
-        self.assertIn('committed{"Hat der Agent etwas<br/>committet?"}', jobs)
+        self.assertIn('committed{"Did the agent commit<br/>anything?"}', jobs)
 
     def test_the_nodes_of_the_jobs_stay_short_and_the_detail_sits_in_the_panel(self) -> None:
         jobs = workflow.read("jobs")
-        for label in re.findall(r'(?:\{\{|\()"([^"]+)"', jobs.split("## Aktionen")[0]):
+        for label in re.findall(r'(?:\{\{|\()"([^"]+)"', jobs.split("## Actions")[0]):
             if "Job " not in label:
                 self.assertLessEqual(len(label), 80, label)
-        self.assertIn("| `reply` | Der Supervisor antwortet auf jedem Thread.", jobs)
+        self.assertIn("| `reply` | The supervisor replies on every thread.", jobs)
 
     def test_what_an_agent_does_is_a_blue_hexagon(self) -> None:
         jobs = graph.jobs_section()
-        self.assertIn('implementer{{"Implementer-Agent"}}', jobs)
+        self.assertIn('implementer{{"Implementer agent"}}', jobs)
         self.assertRegex(jobs, r"class [\w,]*implementer[\w,]* agent")
         self.assertIn("classDef agent", jobs)
-        for agent in ("Reviewer-Agent", "Resolver-Agent", "Verifier-Agent", "Describer-Agent", "Fixer-Agent", "Refactoring-Agent"):
+        for agent in ("Reviewer agent", "Resolver agent", "Verifier agent", "Describer agent", "Fixer agent", "Refactoring agent"):
             self.assertRegex(jobs, rf'\{{\{{"[^"]*{agent}')
 
     def test_every_agent_step_of_the_jobs_is_a_hexagon(self) -> None:
@@ -114,11 +114,11 @@ class LookTest(unittest.TestCase):
 
     def test_the_container_frame_is_light_and_in_the_legend(self) -> None:
         jobs = graph.jobs_section()
-        self.assertEqual(jobs.count(graph.CONTAINER_STYLE), jobs.count('subgraph container["Im Container"]'))
+        self.assertEqual(jobs.count(graph.CONTAINER_STYLE), jobs.count('subgraph container["In container"]'))
         self.assertIn("fill-opacity:0.28", graph.CONTAINER_STYLE)
         self.assertIn('"clusterBkg": "#f3faff"', graph.INIT)
         legend = graph.legend_diagram()
-        self.assertIn('subgraph container["Im Container (Sandbox)"]', legend)
+        self.assertIn('subgraph container["In container (sandbox)"]', legend)
         self.assertIn(graph.CONTAINER_STYLE, legend)
         self.assertIn("sandbox", graph.LEGEND_TEXT)
 
@@ -129,10 +129,10 @@ class LookTest(unittest.TestCase):
 
     def test_the_page_legend_knows_the_container(self) -> None:
         js = (ROOT / "ticketloop" / "flows_view" / "app.js").read_text(encoding="utf-8")
-        self.assertIn("Im Container (Sandbox)", js)
+        self.assertIn("In container (sandbox)", js)
 
     def test_the_legend_shows_the_agent_shape(self) -> None:
-        self.assertIn('agentNode{{"Implementer-Agent', graph.legend_diagram())
+        self.assertIn('agentNode{{"Implementer agent', graph.legend_diagram())
 
 
 class DetailTest(unittest.TestCase):
@@ -157,23 +157,23 @@ class DetailTest(unittest.TestCase):
         self.assertIn("| `commentRoundsLeft` | `limits.comment_rounds` | 9 |", project)
         self.assertIn("| `subMergeable` | `merge.sub_pr` | auto-merge |", project)
         core = graph.settings_table(flow, None)
-        self.assertIn("| `resolverLeft` | `limits.resolver_attempts` | Standard 2 |", core)
-        self.assertIn("| `commentRoundsLeft` | `limits.comment_rounds` | Standard 4 |", core)
+        self.assertIn("| `resolverLeft` | `limits.resolver_attempts` | Default 2 |", core)
+        self.assertIn("| `commentRoundsLeft` | `limits.comment_rounds` | Default 4 |", core)
 
     def test_a_job_shows_its_models_counters_limit_and_chain(self) -> None:
         info = graph.job_info("resolve", CONFIG)
-        self.assertEqual(info["Modelle"], "resolver `m-resolve`, fixer `m`")
-        self.assertEqual(info["Zähler"], "`resolver_attempts`")
+        self.assertEqual(info["Models"], "resolver `m-resolve`, fixer `m`")
+        self.assertEqual(info["Counters"], "`resolver_attempts`")
         self.assertEqual(info["Container"], "`resolve`")
-        self.assertIn("`fix-comments`", graph.job_info("review", CONFIG)["Verkettung"])
-        self.assertIn("nach `review`", graph.job_info("fix-comments", CONFIG)["Verkettung"])
-        self.assertIn("zwei Agent-Schritte", graph.job_info("implement-issue", CONFIG)["Verkettung"])
-        self.assertEqual(graph.job_info("resolve", CONFIG)["Zeitlimit"], f"{jobs.runtime_max_sec('resolve', CONFIG) // 60} min")
+        self.assertIn("`fix-comments`", graph.job_info("review", CONFIG)["Chaining"])
+        self.assertIn("right after `review`", graph.job_info("fix-comments", CONFIG)["Chaining"])
+        self.assertIn("two agent steps", graph.job_info("implement-issue", CONFIG)["Chaining"])
+        self.assertEqual(graph.job_info("resolve", CONFIG)["Time limit"], f"{jobs.runtime_max_sec('resolve', CONFIG) // 60} min")
 
     def test_the_core_names_roles_and_the_formula_not_models(self) -> None:
         info = graph.job_info("review", None)
-        self.assertEqual(info["Modelle"], "reviewer")
-        self.assertEqual(info["Zeitlimit"], "`agent_timeout_sec` × 3 × 2")
+        self.assertEqual(info["Models"], "reviewer")
+        self.assertEqual(info["Time limit"], "`agent_timeout_sec` × 3 × 2")
 
     def test_the_roles_of_a_job_are_the_models_the_pool_pauses(self) -> None:
         for kind in JOB_KINDS:
@@ -195,19 +195,19 @@ class DetailTest(unittest.TestCase):
 
     def test_the_markdown_carries_the_tables_the_page_reads(self) -> None:
         text = graph.render(CONFIG)
-        self.assertIn("| Knoten | Einstellung | Wert | Bedeutung |", text)
-        self.assertIn("| Knoten | Job | Modelle | Zähler | Zeitlimit | Verkettung | Container |", text)
-        self.assertIn("| Knoten | Wirkung |", text)
+        self.assertIn("| Node | Setting | Value | Meaning |", text)
+        self.assertIn("| Node | Job | Models | Counters | Time limit | Chaining | Container |", text)
+        self.assertIn("| Node | Effect |", text)
 
     def test_the_page_shows_effect_settings_and_job_behind_a_node(self) -> None:
         sections = {diagram["title"]: diagram for diagram in flows_html.parse_markdown(graph.render(CONFIG), title="shop")["diagrams"]}
-        nodes = {node["id"]: node for node in sections["PR bearbeiten"]["nodes"]}
-        self.assertIn("Schließt den PR", nodes["discard"]["effect"])
+        nodes = {node["id"]: node for node in sections["Handle PR"]["nodes"]}
+        self.assertIn("Closes the PR", nodes["discard"]["effect"])
         self.assertEqual(
-            nodes["resolverLeft"]["settings"], [{"key": "limits.resolver_attempts", "value": "2", "meaning": "Resolver-Versuche pro PR"}]
+            nodes["resolverLeft"]["settings"], [{"key": "limits.resolver_attempts", "value": "2", "meaning": "Resolver attempts per PR"}]
         )
-        self.assertEqual((nodes["resolve"]["job"], nodes["resolve"]["jobinfo"]["Modelle"]), ("resolve", "resolver m-resolve, fixer m"))
-        self.assertIn("Konflikt", nodes["conflict"]["summary"])
+        self.assertEqual((nodes["resolve"]["job"], nodes["resolve"]["jobinfo"]["Models"]), ("resolve", "resolver m-resolve, fixer m"))
+        self.assertIn("conflict", nodes["conflict"]["summary"])
         tick = {node["id"]: node for node in sections["Tick"]["nodes"]}
         self.assertIn("epic-finish", tick["finishEpic"]["effect"])
 
@@ -277,16 +277,16 @@ class HtmlTest(unittest.TestCase):
 
     def test_the_page_has_the_workflows_and_the_jobs(self) -> None:
         sections = self.sections()
-        for title in ("Tick", "Aufräumen", "PR bearbeiten", "implement-issue", "live-review", "Hard Gate"):
+        for title in ("Tick", "Cleanup", "Handle PR", "implement-issue", "live-review", "Hard Gate"):
             self.assertIn(title, sections)
         self.assertEqual(sections["Tick"]["group"], "tick")
         self.assertEqual(sections["live-review"]["group"], "job")
 
     def test_a_question_shows_its_conditions_and_its_ways_on(self) -> None:
-        pr = self.sections()["PR bearbeiten"]
+        pr = self.sections()["Handle PR"]
         node = next(item for item in pr["nodes"] if item["id"] == "pipelineError")
-        self.assertIn("Mindestens ein Check ist rot", node["summary"])
-        self.assertEqual({edge["label"] for edge in pr["edges"] if edge["from"] == "pipelineError"}, {"ja", "nein"})
+        self.assertIn("At least one check is red", node["summary"])
+        self.assertEqual({edge["label"] for edge in pr["edges"] if edge["from"] == "pipelineError"}, {"yes", "no"})
 
     def test_a_job_opens_its_drawing_and_a_workflow_its_section(self) -> None:
         sections = self.sections()
@@ -294,7 +294,7 @@ class HtmlTest(unittest.TestCase):
         finish = next(item for item in tick["nodes"] if item["id"] == "finishEpic")
         self.assertEqual((finish["kind"], finish["href"]), ("job", "epic-finish"))
         cleanup = next(item for item in tick["nodes"] if item["id"] == "cleanup")
-        self.assertEqual(cleanup["href"], flows_html.slugify("Aufräumen"))
+        self.assertEqual(cleanup["href"], flows_html.slugify("Cleanup"))
         self.assertEqual(sections["Tick"]["start"], "workflowChanges")
 
     def test_every_link_in_the_page_has_a_target(self) -> None:

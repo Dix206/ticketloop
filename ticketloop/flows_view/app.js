@@ -3,17 +3,17 @@ const DATA = JSON.parse(document.getElementById("flows-data").textContent);
 const diagrams = Object.fromEntries(DATA.diagrams.map((diagram) => [diagram.id, diagram]));
 
 const KIND = {
-  state: "Schritt",
-  ask: "Frage",
+  state: "Step",
+  ask: "Question",
   job: "Job",
-  action: "Aktion (ohne Slot)",
-  handoff: "Übergabe an einen Menschen",
+  action: "Action (no slot)",
+  handoff: "Handoff to a human",
   agent: "Agent",
-  abschluss: "Abschluss",
-  waits: "wartet",
-  foreign: "Unter-Workflow",
+  abschluss: "Completion",
+  waits: "Waiting",
+  foreign: "Sub-workflow",
   ticket: "Ticket",
-  ended: "Ende",
+  ended: "End",
 };
 
 const KIND_ORDER = ["ask", "action", "job", "handoff", "state", "agent", "abschluss", "waits", "foreign", "ended", "ticket"];
@@ -487,7 +487,7 @@ function renderInspector(diagram) {
   const box = el("aside", { class: "inspector" });
   const node = diagram && currentFrame().via ? byId(diagram, currentFrame().via) : null;
   if (!node) {
-    box.append(el("p", { class: "invite" }, "Klick auf eine Node im Diagramm. Rechts stehen Bedingung und nächste Schritte."));
+    box.append(el("p", { class: "invite" }, "Click a node in the diagram. Its condition and next steps appear on the right."));
     return box;
   }
   box.append(el("p", { class: "kindline" }, [
@@ -497,13 +497,13 @@ function renderInspector(diagram) {
   box.append(el("h2", {}, node.kind === "foreign" ? node.title : chipName(diagram, node)));
   const text = explanation(node);
   if (text) box.append(el("p", {}, text));
-  if (node.effect) box.append(section("Wirkung", el("p", {}, node.effect)));
-  if (node.settings && node.settings.length) box.append(section("Einstellungen", settingsList(node.settings)));
+  if (node.effect) box.append(section("Effect", el("p", {}, node.effect)));
+  if (node.settings && node.settings.length) box.append(section("Settings", settingsList(node.settings)));
   if (node.jobinfo && Object.keys(node.jobinfo).length) box.append(section(`Job ${node.job}`, definitionList(node.jobinfo)));
-  if (node.outside) box.append(el("p", {}, [el("span", { class: "k" }, "Von außen. "), node.outside]));
+  if (node.outside) box.append(el("p", {}, [el("span", { class: "k" }, "From outside. "), node.outside]));
   if (node.note && (!text || !text.includes(node.note))) box.append(el("p", {}, node.note));
   const target = openTarget(diagram, node);
-  if (node.does === "host") box.append(el("p", {}, "Der Host entscheidet, kein Agent."));
+  if (node.does === "host") box.append(el("p", {}, "The host decides, not an agent."));
   if (node.limit) box.append(el("p", { class: "limit" }, [el("span", { class: "k" }, "Limit. "), node.limit]));
   for (const row of limitRows(node)) {
     const bits = [row.guard, row.limit].filter(Boolean).join(", ");
@@ -513,7 +513,7 @@ function renderInspector(diagram) {
     }
   }
   if (target) {
-    box.append(el("button", { type: "button", class: "open", "data-kind": node.kind, on: () => onOpen(diagram, node) }, `${target.short} öffnen`));
+    box.append(el("button", { type: "button", class: "open", "data-kind": node.kind, on: () => onOpen(diagram, node) }, `Open ${target.short}`));
   }
   for (const edge of outgoing(diagram, node.id)) {
     const targetNode = byId(diagram, edge.to);
@@ -542,7 +542,7 @@ const SIDE_GROUPS = [
 ];
 
 function renderSide() {
-  const side = el("nav", { class: "side", "aria-label": "Abläufe" });
+  const side = el("nav", { class: "side", "aria-label": "Workflows" });
   const here = currentFrame().diagramId;
   for (const [group, label] of SIDE_GROUPS) {
     const items = DATA.diagrams.filter((item) => item.group === group);
@@ -587,9 +587,9 @@ function renderTop() {
     legend.append(el("li", {}, [el("span", { class: "swatch", "data-kind": kind }), KIND[kind]]));
   }
   if (DATA.diagrams.some((diagram) => /subgraph container/.test(diagram.mermaid))) {
-    legend.append(el("li", { title: "Die Sandbox: der isolierte Run-Container ohne GitHub-Zugang, in dem Agent und Prüfungen laufen" }, [
+    legend.append(el("li", { title: "The sandbox: the isolated run container without GitHub access in which agent and checks run" }, [
       el("span", { class: "swatch", "data-kind": "container" }),
-      "Im Container (Sandbox)",
+      "In container (sandbox)",
     ]));
   }
   top.append(legend);

@@ -17,7 +17,7 @@ from ticketloop.config import Config
 
 SKIP = {"Legend"}
 # The workflows the tick runs: a group of their own in the page.
-GROUPS = {"Tick": "tick", "Aufräumen": "tick", "PR bearbeiten": "tick"}
+GROUPS = {"Tick": "tick", "Cleanup": "tick", "Handle PR": "tick"}
 SHORT_TITLES: dict[str, str] = {}
 
 KIND_PREFIXES = (
@@ -61,7 +61,7 @@ def split_detail(raw: str) -> tuple[str, str]:
             text = text[len(prefix) :].strip(" .")
             break
     outside = ""
-    match = re.search(r"\bvon außen,?\s*", text, flags=re.IGNORECASE)
+    match = re.search(r"\bfrom outside,?\s*", text, flags=re.IGNORECASE)
     if match:
         outside = text[match.end() :].strip(" .")
         text = text[: match.start()].strip(" .")
@@ -224,9 +224,9 @@ def _row_node(by_id: dict[str, dict], row: list[str]) -> dict | None:
 def apply_conditions(nodes: list[dict], rows: list[list[str]]) -> None:
     """The tables a workflow's nodes are described by, keyed by node id.
 
-    `| Knoten | Bedingungen |`: what a question asks; `| Knoten | Wirkung |`: what an action or job changes;
-    `| Knoten | Einstellung | Wert | Bedeutung |`: the project setting a question depends on;
-    `| Knoten | Job | Modelle | ... |`: what is behind a job. Shown when the node is selected."""
+    `| Node | Conditions |`: what a question asks; `| Node | Effect |`: what an action or job changes;
+    `| Node | Setting | Value | Meaning |`: the project setting a question depends on;
+    `| Node | Job | Models | ... |`: what is behind a job. Shown when the node is selected."""
     by_id = {node["id"]: node for node in nodes}
     header = [plain(cell) for cell in rows[0]]
     for row in rows[2:]:
@@ -234,11 +234,11 @@ def apply_conditions(nodes: list[dict], rows: list[list[str]]) -> None:
         if node is None or len(row) < 2:
             continue
         kind = header[1].lower()
-        if kind == "bedingungen":
+        if kind == "conditions":
             node["summary"] = plain(" | ".join(row[1:]))
-        elif kind == "wirkung":
+        elif kind == "effect":
             node["effect"] = plain(" | ".join(row[1:]))
-        elif kind == "einstellung":
+        elif kind == "setting":
             node["settings"].append({"key": plain(row[1]), "value": plain(row[2]), "meaning": plain(row[3]) if len(row) > 3 else ""})
         elif kind == "job":
             node["jobinfo"] = {column: plain(cell) for column, cell in zip(header[2:], row[2:], strict=False)}
@@ -250,7 +250,7 @@ def apply_table(nodes: list[dict], table_lines: list[str]) -> None:
     if len(rows) < 2:
         return
     header = [plain(cell).lower() for cell in rows[0]]
-    if header and header[0] == "knoten":
+    if header and header[0] == "node":
         apply_conditions(nodes, rows)
         return
     last: dict | None = None

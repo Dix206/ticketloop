@@ -8,7 +8,7 @@ what the tick does, a step names the workflow it runs. `engine.py` walks the gra
 Three kinds of binding:
 
 - `each(workflow, node)`: a question about several items ("an open PR without needs-human?").
-  The function returns the matching items in the order they are asked; the drawing's `ja` path
+  The function returns the matching items in the order they are asked; the drawing's `yes` path
   runs once for each of them.
 - `when(workflow, node)`: a yes/no question. With an item (inside a workflow run for one PR) the
   function takes it; at the top of the tick it only takes the environment.
@@ -110,26 +110,26 @@ _LIMITS = Limits()
 # (workflow, question) → the setting that bounds it. The pictures show it with the project's value, not in the node's text.
 SETTINGS: dict[tuple[str, str], Setting] = {
     ("pull-request", "resolverLeft"): Setting(
-        "limits.resolver_attempts", "Resolver-Versuche pro PR", lambda config: config.resolver_attempts, _LIMITS.resolver_attempts
+        "limits.resolver_attempts", "Resolver attempts per PR", lambda config: config.resolver_attempts, _LIMITS.resolver_attempts
     ),
     ("pull-request", "restartsLeft"): Setting(
-        "limits.restarts", "Neustarts eines Tickets: Branch verwerfen und neu beginnen", lambda config: config.restarts, _LIMITS.restarts
+        "limits.restarts", "Restarts of a ticket: discard the branch and start over", lambda config: config.restarts, _LIMITS.restarts
     ),
     ("pull-request", "pipelineFixesSpent"): Setting(
         "limits.check_fix_attempts",
-        "Fix-Versuche pro rotem Check",
+        "Fix attempts per red check",
         lambda config: config.check_fix_attempts,
         _LIMITS.check_fix_attempts,
     ),
     ("pull-request", "commentRoundsLeft"): Setting(
         "limits.comment_rounds",
-        "Runden, in denen offene Review-Threads abgearbeitet werden",
+        "Rounds in which open review threads are worked off",
         lambda config: config.comment_rounds,
         _LIMITS.comment_rounds,
     ),
     ("pull-request", "subMergeable"): Setting(
         "merge.sub_pr",
-        "`supervisor`: der Tick merged Sub-PRs selbst. `auto-merge`: GitHub merged, sobald die Regeln erfüllt sind",
+        "`supervisor`: the tick merges sub-PRs itself. `auto-merge`: GitHub merges as soon as the rules are met",
         lambda config: config.spec.sub_pr_merge,
         ProjectSpec.__dataclass_fields__["sub_pr_merge"].default,
     ),
