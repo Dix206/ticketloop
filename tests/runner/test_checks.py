@@ -24,6 +24,12 @@ class ChangeShape(unittest.TestCase):
         self.assertTrue(checks.is_suite_wide("backend", ["apps/backend/test/mocks/payload.mock.ts"]))
         self.assertFalse(checks.is_suite_wide("web-app", ["apps/web-app/src/features/a.tsx", "apps/web-app/README.md"]))
 
+    def test_env_files_reach_every_test_but_their_templates_do_not(self):
+        self.assertTrue(checks.is_suite_wide("backend", ["apps/backend/.env"]))
+        self.assertTrue(checks.is_suite_wide("backend", ["apps/backend/.env.e2e"]))
+        self.assertFalse(checks.is_suite_wide("backend", ["apps/backend/.env.example"]))
+        self.assertFalse(checks.is_suite_wide("backend", ["apps/backend/.env.e2e.example", "apps/backend/src/a.ts"]))
+
     def test_related_and_coverage_files(self):
         files = ["apps/web-app/src/a.tsx", "apps/web-app/src/a.test.tsx", "apps/web-app/src/i18n/de.json", "apps/web-app/README.md"]
         self.assertEqual(
