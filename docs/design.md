@@ -426,7 +426,7 @@ apps:
     lint: ["src/*.ts", "test/*.ts"]      # eslint --fix (default: every js/ts file)
     autofix_extra: ["pnpm run openapi:export"]
     tests: {runner: jest, command: node ./node_modules/jest/bin/jest.js, args: [], env: {}, coverage: false, before: "", shards: 1}
-    suite_wide: {paths: [src/test/], names: [package.json, pnpm-lock.yaml]}
+    suite_wide: {paths: [src/test/], names: [package.json, pnpm-lock.yaml], tests: related, smoke: []}
 script_checks: {}                        # name → script path (from trusted_paths)
 ci: {check_apps: {backend: backend}, check_scripts: {}, test_step: '\btests?\b', ci_only: 'semgrep|vulnerab|jscpd|duplication|coverage'}
 journeys: {app: "", glob: ""}            # the journey ticket's app and files

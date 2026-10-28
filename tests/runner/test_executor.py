@@ -20,7 +20,7 @@ from runner.agents import AgentResult
 from runner.checks import GateTimeout
 from runner.findings import Finding
 from runner.shell import CommandError
-from tests.runner.test_gate import LINT, SHORT, TEST_A, TEST_B, TYPES, FakeChecker
+from tests.runner.test_gate import LINT, SHORT, TEST_A, TEST_B, TYPES, FakeChecker, SpentChecker
 from tests.ticketloop.fixtures import CONFIG
 from ticketloop import flow, jobflows
 from ticketloop.segment import PrimitiveError
@@ -80,13 +80,17 @@ class InProcess:
 class Harness:
     """Fakes for checks, agents and git; `fixer_changes`: what each fixer round changes."""
 
-    def __init__(self, test: unittest.TestCase, *, checker=None, agents=None, change=(), fixer_changes=(), preflight=None, ahead=1):
+    def __init__(
+        self, test: unittest.TestCase, *, checker=None, agents=None, change=(), fixer_changes=(), preflight=None, ahead=1, delta=None
+    ):
         tmp = tempfile.TemporaryDirectory()
         test.addCleanup(tmp.cleanup)
         self.dir = Path(tmp.name)
         self.checker = checker or FakeChecker()
         self.agents = agents or FakeAgents()
         self.change = list(change)
+        # What changed since the commit a refactoring started from (gate.head is "sha"); None: all of `change`.
+        self.delta = list(delta) if delta is not None else None
         self.fixer_changes = list(fixer_changes)
         self.preflight = list(preflight) if isinstance(preflight, list) else [preflight]
         self.ahead = ahead
@@ -96,7 +100,7 @@ class Harness:
         p(mock.patch.object(primitives, "_checker", side_effect=lambda job, payload: self._checker(payload)))
         p(mock.patch.object(primitives, "_keep"))
         p(mock.patch.object(context.Job, "agents", new_callable=mock.PropertyMock, return_value=self.agents))
-        p(mock.patch.object(gate.checks, "changed_files", side_effect=lambda ws, since: self.change))
+        p(mock.patch.object(gate.checks, "changed_files", side_effect=self._changed_files))
         p(mock.patch.object(gate, "changed_between", side_effect=self._changed))
         p(mock.patch.object(gate, "head", return_value="sha"))
         p(mock.patch.object(gate, "merge_base", return_value="base"))
@@ -119,6 +123,9 @@ class Harness:
     def _checker(self, payload: dict[str, Any]) -> FakeChecker:
         self.checker.compare_ref = payload["compare_ref"]
         return self.checker
+
+    def _changed_files(self, workspace: Path, since: str) -> list[str]:
+        return self.delta if since == "sha" and self.delta is not None else self.change
 
     def _changed(self, workspace: Path, since: str) -> list[str]:
         if since == "base":  # the whole change since the merge base
@@ -189,6 +196,17 @@ class Gate(unittest.TestCase):
             ("tests", "web-app", "related", ("apps/web-app/src/a.test.tsx", "apps/web-app/src/a.tsx"), ("apps/web-app/src/a.tsx",)),
             checker.calls,
         )
+
+    def test_a_budget_spent_in_the_tests_ends_the_gate_green_with_the_rest_noted(self):
+        h = Harness(self, checker=SpentChecker("web-app"), change=["apps/web-app/src/a.tsx"])
+        g, outcome, _ = h.gate(scope=NO_COVERAGE)
+        self.assertEqual((outcome, g.verdict["ok"]), ("green", True))
+        self.assertEqual(g.report()["unverified"], ["web-app tests"])
+
+    def test_a_config_change_is_noted_as_left_to_ci(self):
+        h = Harness(self, change=["apps/web-app/vite.config.ts", "apps/web-app/src/a.tsx"])
+        g, outcome, _ = h.gate(scope=NO_COVERAGE)
+        self.assertEqual((outcome, g.report()["deferred"]), ("green", ["web-app"]))
 
     def test_only_flaky_left_after_the_budget_is_green_with_a_note(self):
         checker = FakeChecker(**{"tests:web-app:related": [[TEST_A], [TEST_A]], "tests:web-app:files": [[], []]})
@@ -381,6 +399,18 @@ class BranchReview(unittest.TestCase):
         result, box = h.run("branch-review", self.INPUTS)
         self.assertEqual(result["kind"], "conflict")
         self.assertNotIn("agent", box.calls)
+
+    def test_the_gate_after_the_refactoring_runs_only_the_tests_of_what_it_changed(self):
+        checker = FakeChecker()
+        h = Harness(self, checker=checker, change=["apps/backend/src/a.ts", "apps/web-app/src/b.tsx"], delta=["apps/web-app/src/b.tsx"])
+        result, _ = h.run("branch-review", self.INPUTS)
+        self.assertTrue(result["ok"])
+        # The whole epic is looked at statically; its tickets passed their own tests and diff coverage.
+        self.assertIn(("static", "backend"), checker.calls)
+        self.assertEqual(
+            [call for call in checker.calls if call[0] == "tests"], [("tests", "web-app", "related", ("apps/web-app/src/b.tsx",), ())]
+        )
+        self.assertFalse([call for call in checker.calls if call[0] == "diff-coverage"])
 
 
 class SyncAndResolve(unittest.TestCase):

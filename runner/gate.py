@@ -29,7 +29,7 @@ from runner import checks
 from runner import findings as F
 from runner import project as P
 from runner.agents import scratch_dir
-from runner.checks import Checker
+from runner.checks import Checker, GateTimeout
 from runner.findings import Finding
 from runner.shell import log, run
 
@@ -44,13 +44,21 @@ class Scope:
     coverage: bool = True
     specs: bool = False
     e2e_files: tuple[str, ...] = ()
+    # Set: the tests follow only what changed since this commit (the refactoring of a branch whose
+    # tickets passed their own gates); the static checks still look at the whole change.
+    tests_since: str = ""
 
     def to_dict(self) -> dict[str, Any]:
-        return {"coverage": self.coverage, "specs": self.specs, "e2e_files": list(self.e2e_files)}
+        return {"coverage": self.coverage, "specs": self.specs, "e2e_files": list(self.e2e_files), "tests_since": self.tests_since}
 
     @classmethod
     def from_dict(cls, raw: dict[str, Any]) -> Scope:
-        return cls(coverage=bool(raw.get("coverage")), specs=bool(raw.get("specs")), e2e_files=tuple(raw.get("e2e_files") or ()))
+        return cls(
+            coverage=bool(raw.get("coverage")),
+            specs=bool(raw.get("specs")),
+            e2e_files=tuple(raw.get("e2e_files") or ()),
+            tests_since=str(raw.get("tests_since") or ""),
+        )
 
 
 @dataclass
@@ -129,6 +137,10 @@ class Checks:
         self.workspace = workspace
         self.scope = scope
         self.coverage_open: set[str] = set(coverage_open or ())
+        # Apps whose tests were not run in full although the change can reach all of them: CI on the PR runs the rest.
+        self.deferred: set[str] = set()
+        # Checks a spent budget left unrun (the gate ends green with them noted: CI decides).
+        self.unverified: list[str] = []
 
     # ── checks ───────────────────────────────────────────────────────────────
 
@@ -136,18 +148,41 @@ class Checks:
         """The ticket's change as it stands now."""
         return checks.changed_files(self.workspace, self.checker.compare_ref)
 
+    def test_change(self) -> list[str]:
+        """The change the tests follow: all of it, or only what changed since `scope.tests_since`."""
+        if self.scope.tests_since:
+            return checks.changed_files(self.workspace, self.scope.tests_since)
+        return self.change()
+
+    def _tests_for_wide_change(self, app: str, related: list[str]) -> tuple[str, list[str]]:
+        """The run for a change that can reach every test of `app`, as the app is configured.
+
+        `all`: the complete suite. Otherwise the tests reachable from the rest of the change plus the app's
+        smoke files; the complete suite is the CI's on the PR (ADR-0006).
+        """
+        spec = P.active().app(app)
+        if spec is not None and spec.suite_wide_tests == "all":
+            return "all", []
+        self.deferred.add(app)
+        log(f"gate: {app}: the change can reach every test; running the related ones, CI on the PR runs the rest")
+        return "related", sorted({*related, *(spec.suite_wide_smoke if spec is not None else ())})
+
     def verify(self) -> list[Finding]:
         """The full pass over the change."""
         files = self.change()
+        test_files = self.test_change()
         plan = Plan(static=set(checks.apps_of(files)), specs=self.scope.specs, e2e=list(self.scope.e2e_files))
         project = P.active()
         for app in project.test_apps:
-            related = checks.related_files(app, files)
-            suite_wide = checks.is_suite_wide(app, files)
+            related = checks.related_files(app, test_files)
+            suite_wide = checks.is_suite_wide(app, test_files)
             if not (related or suite_wide):
                 continue
-            cover = checks.coverage_sources(app, files) if self.scope.coverage and app in project.coverage_apps else []
-            plan.tests[app] = ("all", [], cover) if suite_wide else ("related", related, cover)
+            cover = checks.coverage_sources(app, test_files) if self.scope.coverage and app in project.coverage_apps else []
+            mode, targets = self._tests_for_wide_change(app, related) if suite_wide else ("related", related)
+            if mode == "related" and not targets:
+                continue
+            plan.tests[app] = (mode, targets, cover)
             if cover:
                 plan.coverage.add(app)
         self.coverage_open = set(plan.coverage)
@@ -155,6 +190,7 @@ class Checks:
 
     def recheck_plan(self, previous: list[Finding], fixer_changed: list[str]) -> Plan:
         files = self.change()
+        test_files = self.test_change()
         project = P.active()
         plan = Plan(
             static={f.app for f in previous if (F.is_static(f.check) or f.check == "static") and f.app}
@@ -173,11 +209,14 @@ class Checks:
                 wanted = sources if whole else short | set(checks.coverage_sources(app, fixer_changed))
                 cover = sorted(wanted & sources)
             if crashed or checks.is_suite_wide(app, fixer_changed):
-                plan.tests[app] = ("all", [], cover)
+                mode, wide = self._tests_for_wide_change(app, checks.related_files(app, test_files))
+                targets = sorted(failed | set(wide) | set(cover))
             else:
-                targets = sorted(failed | set(checks.related_files(app, fixer_changed)) | set(cover))
-                if targets:
-                    plan.tests[app] = ("related", targets, cover)
+                mode, targets = "related", sorted(failed | set(checks.related_files(app, fixer_changed)) | set(cover))
+            if mode == "all":
+                plan.tests[app] = ("all", [], cover)
+            elif targets:
+                plan.tests[app] = ("related", targets, cover)
             if cover:
                 self.coverage_open.add(app)
             if app in self.coverage_open or any(f.app == app and f.check == "diff-coverage" for f in previous):
@@ -200,6 +239,25 @@ class Checks:
             if app in plan.static:
                 found += self.checker.static(app)
         types_red = {f.app for f in found if f.check == "typecheck"}
+        planned = [f"{app} tests" for app in project.test_apps if app in plan.tests and app not in types_red]
+        planned += ["journeys"] if plan.e2e else []
+        planned += [f"{app} diff coverage" for app in project.coverage_apps if app in plan.coverage and app not in types_red]
+        planned += ["specs coverage"] if plan.specs else []
+        planned += sorted(plan.scripts)
+        done: set[str] = set()
+        try:
+            self._run_the_rest(plan, previous, types_red, found, done)
+        except GateTimeout:
+            if any(not f.flaky for f in found):
+                raise
+            # Static checks green, the budget spent in the tests: what ran is green, CI on the PR runs the rest.
+            self.unverified = [label for label in planned if label not in done]
+            log(f"gate: budget spent; left to CI on the PR: {', '.join(self.unverified)}")
+        return found
+
+    def _run_the_rest(self, plan: Plan, previous: list[Finding], types_red: set[str], found: list[Finding], done: set[str]) -> None:
+        """Everything after the static checks. Adds to `found` and `done` as it goes, so a spent budget loses nothing."""
+        project = P.active()
         for app in project.test_apps:
             if app not in plan.tests:
                 continue
@@ -209,9 +267,11 @@ class Checks:
                 continue
             mode, files, cover = plan.tests[app]
             found += self._classify(app, self.checker.tests(app, mode, files, coverage=cover))
+            done.add(f"{app} tests")
         if plan.e2e:
             journeys = project.journeys_app
             found += self._classify(journeys, self.checker.tests(journeys, "files", plan.e2e))
+            done.add("journeys")
         for app in project.coverage_apps:
             if app not in plan.coverage:
                 continue
@@ -223,11 +283,13 @@ class Checks:
             if not coverage:
                 self.coverage_open.discard(app)
             found += coverage
+            done.add(f"{app} diff coverage")
         if plan.specs:
             found += self.checker.specs_coverage()
+            done.add("specs coverage")
         for check in sorted(plan.scripts):
             found += self.checker.script_check(check)
-        return found
+            done.add(check)
 
     def _classify(self, app: str, found: list[Finding]) -> list[Finding]:
         """Re-run the failed files once, unchanged: a test that passes now is flaky."""

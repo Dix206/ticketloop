@@ -101,6 +101,16 @@ class Parse(unittest.TestCase):
         self.assertTrue(any("only jest can be sharded" in p for p in problems(with_tests("{runner: vitest, command: v, shards: 2}"))))
         self.assertTrue(any("must be at least 1" in p for p in problems(with_tests("{runner: jest, command: jest, shards: 0}"))))
 
+    def test_a_suite_wide_change_runs_the_related_tests_unless_the_app_asks_for_all(self):
+        def with_suite(text: str) -> str:
+            return MINIMAL.replace("    static:", f"    suite_wide: {text}\n    static:", 1)
+
+        default = project.loads(MINIMAL).apps[0]
+        self.assertEqual((default.suite_wide_tests, default.suite_wide_smoke), ("related", ()))
+        asked = project.loads(with_suite("{tests: all, smoke: [test/health.e2e-spec.ts]}")).apps[0]
+        self.assertEqual((asked.suite_wide_tests, asked.suite_wide_smoke), ("all", ("test/health.e2e-spec.ts",)))
+        self.assertTrue(any("suite_wide.tests" in p for p in problems(with_suite("{tests: some}"))))
+
     def test_the_runner_view_is_plain_json(self):
         import json
 

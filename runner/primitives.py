@@ -14,6 +14,7 @@ from __future__ import annotations
 import json
 import time
 from collections.abc import Callable
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -189,11 +190,13 @@ def verify(job: Job, payload: dict[str, Any]) -> dict[str, Any]:
     """The full pass over the change. Without a `scope`, the gate's own for `base` (gate.scope_for)."""
     checker = _checker(job, payload)
     raw_scope = payload.get("scope")
-    scope = (
-        gate.Scope.from_dict(raw_scope)
-        if isinstance(raw_scope, dict)
-        else gate.scope_for(str(payload.get("base") or ""), tuple(payload.get("e2e_files") or ()))
-    )
+    if isinstance(raw_scope, dict):
+        scope = gate.Scope.from_dict(raw_scope)
+    else:
+        scope = gate.scope_for(str(payload.get("base") or ""), tuple(payload.get("e2e_files") or ()))
+        if payload.get("tests_since"):
+            # The tickets of this branch passed their own gates, diff coverage included: only the tests of what changed since run.
+            scope = replace(scope, coverage=False, tests_since=str(payload["tests_since"]))
     checks = gate.Checks(checker=checker, workspace=job.work, scope=scope)
     try:
         found = checks.verify()
@@ -201,7 +204,15 @@ def verify(job: Job, payload: dict[str, Any]) -> dict[str, Any]:
         return {"timeout": True, "steps": checker.take_steps(), "scope": scope.to_dict()}
     finally:
         _keep(job, payload, checker)
-    return _found(found, timeout=False, steps=checker.take_steps(), coverage_open=sorted(checks.coverage_open), scope=scope.to_dict())
+    return _found(
+        found,
+        timeout=False,
+        steps=checker.take_steps(),
+        coverage_open=sorted(checks.coverage_open),
+        scope=scope.to_dict(),
+        unverified=checks.unverified,
+        deferred=sorted(checks.deferred),
+    )
 
 
 def recheck(job: Job, payload: dict[str, Any]) -> dict[str, Any]:
@@ -219,7 +230,14 @@ def recheck(job: Job, payload: dict[str, Any]) -> dict[str, Any]:
         return {"timeout": True, "steps": checker.take_steps()}
     finally:
         _keep(job, payload, checker)
-    return _found(found, timeout=False, steps=checker.take_steps(), coverage_open=sorted(checks.coverage_open))
+    return _found(
+        found,
+        timeout=False,
+        steps=checker.take_steps(),
+        coverage_open=sorted(checks.coverage_open),
+        unverified=checks.unverified,
+        deferred=sorted(checks.deferred),
+    )
 
 
 def verdict(job: Job, payload: dict[str, Any]) -> dict[str, Any]:

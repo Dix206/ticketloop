@@ -61,6 +61,8 @@ class GateRun:
     rounds: int
     budget_sec: int
     e2e_files: list[str] = field(default_factory=list)
+    # Set: the tests follow only what changed since this commit (see runner/gate.py `Scope.tests_since`).
+    tests_since: str = ""
     # None: the gate's own for `base`, which `verify` reports back.
     scope: dict[str, Any] | None = None
     budget_end: float = 0.0
@@ -70,6 +72,9 @@ class GateRun:
     # The findings of the last complete pass: what a timeout reports.
     last: list[dict[str, Any]] = field(default_factory=list)
     coverage_open: list[str] = field(default_factory=list)
+    # Left to CI on the PR: checks a spent budget cut off, and apps whose suite-wide change ran only in part.
+    unverified: list[str] = field(default_factory=list)
+    deferred: list[str] = field(default_factory=list)
     history: list[str] = field(default_factory=list)
     fix_round: int = 0
     previous_diff: str = ""
@@ -91,6 +96,8 @@ class GateRun:
         self.digest = str(raw.get("digest") or "")
         self.last = self.found
         self.coverage_open = [str(app) for app in _list(raw.get("coverage_open"))]
+        self.unverified = [str(label) for label in _list(raw.get("unverified"))]
+        self.deferred = sorted({*self.deferred, *(str(app) for app in _list(raw.get("deferred")))})
 
     def record(self, entry: dict[str, Any]) -> None:
         """A row of the time table: what the round took, what is red, every check's time."""
@@ -99,7 +106,12 @@ class GateRun:
         self.pending_steps = []
 
     def report(self) -> dict[str, Any]:
-        return {"rounds": self.timings, "flaky": [str(key) for key in _list(self.verdict.get("flaky"))]}
+        return {
+            "rounds": self.timings,
+            "flaky": [str(key) for key in _list(self.verdict.get("flaky"))],
+            "unverified": self.unverified,
+            "deferred": self.deferred,
+        }
 
 
 @dataclass
@@ -183,7 +195,7 @@ def _gate_autofix(j: Job) -> str:
 
 def _gate_verify(j: Job) -> str:
     g = j.g
-    raw = j.box.call("verify", **g.checker(), base=g.base, e2e_files=g.e2e_files, scope=g.scope)
+    raw = j.box.call("verify", **g.checker(), base=g.base, e2e_files=g.e2e_files, scope=g.scope, tests_since=g.tests_since)
     g.pending_steps += _steps(raw)
     if isinstance(raw.get("scope"), dict):
         g.scope = raw["scope"]
@@ -355,11 +367,11 @@ LOCAL_RECHECK = flow(
 )
 
 
-def _gate(j: Job, *, base: str, context: str, e2e_files: list[str] | None = None) -> None:
+def _gate(j: Job, *, base: str, context: str, e2e_files: list[str] | None = None, tests_since: str = "") -> None:
     e2e = e2e_files or []
     # A journey run boots the whole stack; the journey ticket gets twice the budget.
     budget = j.config.gate_timeout_sec * (2 if e2e else 1)
-    j.gate = GateRun(base=base, context=context, rounds=j.config.gate_rounds, budget_sec=budget, e2e_files=e2e)
+    j.gate = GateRun(base=base, context=context, rounds=j.config.gate_rounds, budget_sec=budget, e2e_files=e2e, tests_since=tests_since)
 
 
 def _leave_gate(j: Job, outcome: str) -> None:
@@ -586,6 +598,8 @@ def _branch_review_merge(j: Job) -> str:
     if j.box.call("merge", ref=f"origin/{j.config.develop}", abort=True).get("merged") is not True:
         j.fail("conflict")
         return "conflict"
+    # The tickets of the branch passed their own gates; the gate after the refactoring runs the tests of what the refactoring changed.
+    j.data["tests_since"] = str(j.box.call("head").get("sha") or "")
     return "merged"
 
 
@@ -611,7 +625,12 @@ def _branch_review_commit(j: Job) -> str:
 def _branch_review_gate(j: Job) -> None:
     i = j.inputs
     develop = j.config.develop
-    _gate(j, base=develop, context=f"Refactoring of {i['subject']} on branch `{i['branch']}` (base `{develop}`).")
+    _gate(
+        j,
+        base=develop,
+        context=f"Refactoring of {i['subject']} on branch `{i['branch']}` (base `{develop}`).",
+        tests_since=str(j.data.get("tests_since") or ""),
+    )
 
 
 BRANCH_REVIEW = flow(

@@ -492,5 +492,25 @@ class ReviewSubject(unittest.TestCase):
         self.assertEqual(flows._review_subject(CONFIG, github, 5)[:2], ("impl", "(see the issue)"))
 
 
+class NoteGate(unittest.TestCase):
+    def notes(self, gate: dict) -> list[str]:
+        github = mock.Mock()
+        flows._note_flaky(github, 5, mock.Mock(extra={"gate": gate}))
+        return [call.args[1] for call in github.comment.call_args_list]
+
+    def test_a_clean_gate_says_nothing(self):
+        self.assertEqual(self.notes({"flaky": [], "unverified": [], "deferred": []}), [])
+
+    def test_checks_a_spent_budget_cut_off_are_left_to_ci_on_the_pr(self):
+        [note] = self.notes({"unverified": ["backend tests", "backend diff coverage"]})
+        self.assertIn("`backend tests`, `backend diff coverage`", note)
+        self.assertIn("CI on this PR runs them", note)
+
+    def test_a_change_that_reaches_every_test_says_that_ci_runs_the_complete_suite(self):
+        [note] = self.notes({"deferred": ["backend"]})
+        self.assertIn("`backend`", note)
+        self.assertIn("complete suite", note)
+
+
 if __name__ == "__main__":
     unittest.main()

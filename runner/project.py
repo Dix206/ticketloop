@@ -40,6 +40,8 @@ class App:
     tests: Tests | None = None
     suite_wide_paths: tuple[str, ...] = ()
     suite_wide_names: tuple[str, ...] = ("package.json", "pnpm-lock.yaml")
+    suite_wide_tests: str = "related"
+    suite_wide_smoke: tuple[str, ...] = ()
 
     @property
     def prefix(self) -> str:
@@ -142,6 +144,8 @@ def from_context(data: Mapping[str, Any] | None, slots: Mapping[str, str] | None
             tests=tests(raw.get("tests")),
             suite_wide_paths=tuple(raw.get("suite_wide_paths") or ()),
             suite_wide_names=tuple(raw.get("suite_wide_names") or ()),
+            suite_wide_tests=str(raw.get("suite_wide_tests") or "related"),
+            suite_wide_smoke=tuple(raw.get("suite_wide_smoke") or ()),
         )
         for raw in data.get("apps") or ()
     )

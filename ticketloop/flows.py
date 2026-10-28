@@ -477,9 +477,26 @@ def _implement(ctx: Context, number: int, *, subissue: bool) -> None:
 
 
 def _note_flaky(github: GitHub, pr: int, outcome: Outcome) -> None:
-    """Gate green with flaky tests left: say so on the PR, where CI judges them again."""
+    """Gate green with something left for CI: say so on the PR, where CI judges it.
+
+    Flaky tests; checks a spent budget cut off; apps whose change can reach every test but whose gate ran only the related ones.
+    """
     raw_gate = outcome.extra.get("gate")
     gate = raw_gate if isinstance(raw_gate, dict) else {}
+    unverified = [str(label) for label in gate.get("unverified") or []]
+    if unverified:
+        github.comment(
+            pr,
+            "⏱️ Hard gate green, but its time budget ran out before these checks: "
+            f"{', '.join(f'`{label}`' for label in unverified)}. CI on this PR runs them.",
+        )
+    deferred = [str(app) for app in gate.get("deferred") or []]
+    if deferred:
+        github.comment(
+            pr,
+            f"ℹ️ The change can reach every test of {', '.join(f'`{app}`' for app in deferred)}; the hard gate ran the related tests "
+            "and CI on this PR runs the complete suite.",
+        )
     flaky = [str(key) for key in gate.get("flaky") or []]
     if flaky:
         listing = "\n".join(f"- `{key}`" for key in flaky[:30])
@@ -884,6 +901,7 @@ def epic_finish(ctx: Context, number: int) -> None:
     github.update_marker(number, pr=pr)
     github.update_marker(pr, epic=number)
     ctx.result = f"📦 PR #{pr} into `{config.develop}` open"
+    _note_flaky(github, pr, outcome)
 
 
 def _collect_ci(github: GitHub, pr: int, red: list[str], ci_dir: Path) -> None:
