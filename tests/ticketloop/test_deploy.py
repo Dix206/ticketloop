@@ -218,5 +218,21 @@ class PlanArgs(unittest.TestCase):
         )
 
 
+class Prune(unittest.TestCase):
+    def test_a_build_leaves_neither_untagged_images_nor_old_build_cache_behind(self):
+        with mock.patch.object(deploy, "run") as run:
+            deploy._prune()
+        commands = [call.args[0] for call in run.call_args_list]
+        self.assertEqual(
+            commands,
+            [
+                ["docker", "image", "prune", "--force", "--filter", "dangling=true"],
+                ["docker", "builder", "prune", "--force", "--filter", "until=48h"],
+            ],
+        )
+        # A failed prune must never fail the deploy.
+        self.assertTrue(all(call.kwargs.get("check") is False for call in run.call_args_list))
+
+
 if __name__ == "__main__":
     unittest.main()
