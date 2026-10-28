@@ -8,7 +8,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from tests.ticketloop.fixtures import CONFIG
+from tests.ticketloop.fixtures import CONFIG, workflow_refusal
 from ticketloop import evidence, flows, jobs, sandbox
 from ticketloop.model import Action
 from ticketloop.shell import CommandError
@@ -46,7 +46,7 @@ class RunStep(unittest.TestCase):
 
 
 class ImplementChain(unittest.TestCase):
-    def run_implement(self, tmp: Path, outcomes: list[str], *, epic_branch="epic/x", merge="auto-merge"):
+    def run_implement(self, tmp: Path, outcomes: list[str], *, epic_branch="epic/x", merge="auto-merge", push_error=None):
         ctx = _ctx(tmp)
         ctx.config = dataclasses.replace(ctx.config, spec=dataclasses.replace(ctx.config.spec, sub_pr_merge=merge))
         self.ctx = ctx
@@ -78,9 +78,11 @@ class ImplementChain(unittest.TestCase):
         epic = {"number": 1, "body": ""} if epic_branch else None
         ctx.github.read_marker.return_value = (None, {})
         ctx.github.find_pull_request.return_value = 30
+        workspace = mock.MagicMock()
+        workspace.push.side_effect = push_error
         with (
             mock.patch.object(flows, "_ticket_of", return_value=(raw, parsed, epic_branch, epic)),
-            mock.patch.object(flows, "workspace"),
+            mock.patch.object(flows, "workspace", workspace),
             mock.patch.object(flows.sandbox, "container", side_effect=container),
             mock.patch.object(flows, "run_step", side_effect=run_step),
             mock.patch.object(flows, "log"),
@@ -99,6 +101,20 @@ class ImplementChain(unittest.TestCase):
             opened, steps = self.run_implement(Path(tmp), ["infra", ""])
         self.assertEqual(opened, ["implement-subissue.issue7", "implement-subissue.issue7"])
         self.assertEqual(steps, [("c1", "sync"), ("c1", "implement"), ("c2", "sync"), ("c2", "implement")])
+
+    def test_a_push_refused_for_workflow_files_is_a_needs_human_not_a_crash_and_not_retried(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            opened, _ = self.run_implement(Path(tmp), [""], push_error=workflow_refusal())
+        github = self.ctx.github
+        self.assertEqual(len(opened), 1)
+        github.add_labels.assert_called_with(7, "needs-human")
+        github.remove_label.assert_called_with(7, "agent:running")
+        text = github.comment.call_args.args[1]
+        self.assertIn("`.github/workflows/quality-checks.yml`", text)
+        self.assertIn("sets `agent:ready`", text)
+        self.assertNotIn("Postmortem", text)
+        github.create_pull_request.assert_not_called()
+        self.assertTrue(self.ctx.result.startswith("🙋"))
 
     def test_auto_merge_is_armed_only_where_rulesets_merge(self):
         with tempfile.TemporaryDirectory() as tmp:

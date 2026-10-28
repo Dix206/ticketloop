@@ -133,5 +133,49 @@ class CiState(unittest.TestCase):
         self.assertIn(f"repos/{{repo}}/actions/runs?head_sha={SHA}&per_page=100", github.paths)
 
 
+class NeverRan(unittest.TestCase):
+    PAGES = {
+        "pulls/12": {"head": {"sha": SHA}},
+        "actions/runs": {
+            "workflow_runs": [
+                _run(1, "Quality Checks", "2026-01-01T10:00:00Z"),
+                _run(
+                    2,
+                    "Deploy",
+                    "2026-01-01T10:01:00Z",
+                    status="completed",
+                    conclusion="startup_failure",
+                    html_url="https://github.com/o/r/actions/runs/2",
+                ),
+            ]
+        },
+        "actions/runs/1/jobs": {
+            "jobs": [
+                _job(1, 11, "Detect Changes", "completed", "failure"),
+                _job(1, 12, "Web / test", "completed", "failure"),
+                _job(1, 13, "Docs", "completed", "skipped"),
+            ]
+        },
+        "actions/runs/2/jobs": {"jobs": []},
+        "actions/runs/2": {"conclusion": "startup_failure"},
+        "actions/jobs/11": {"status": "completed", "conclusion": "failure", "steps": []},
+        "actions/jobs/12": {"status": "completed", "conclusion": "failure", "steps": [{"name": "Run tests", "conclusion": "failure"}]},
+        "actions/jobs/13": {"status": "completed", "conclusion": "skipped", "steps": []},
+        f"commits/{SHA}/status": {"statuses": [{"context": "agent-review", "state": "failure"}]},
+    }
+
+    def test_only_a_failed_job_without_a_single_step_never_ran(self):
+        github = FakeApi(self.PAGES)
+        red = ["Detect Changes", "Web / test", "Docs", "agent-review"]
+        self.assertEqual(github.checks_that_never_ran(12, red), ["Detect Changes"])
+
+    def test_a_run_that_could_not_start_counts_too(self):
+        self.assertEqual(FakeApi(self.PAGES).checks_that_never_ran(12, ["Deploy"]), ["Deploy"])
+
+    def test_a_job_that_cannot_be_read_counts_as_having_run(self):
+        github = FakeApi({**self.PAGES, "actions/jobs/11": None})
+        self.assertEqual(github.checks_that_never_ran(12, ["Detect Changes"]), [])
+
+
 if __name__ == "__main__":
     unittest.main()

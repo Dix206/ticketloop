@@ -134,3 +134,15 @@ def snap(tickets=(), prs=(), epics=(), merged=(), jobs=(), flows=(), now=1000.0,
 
 def kinds(actions) -> list[tuple[str, int]]:
     return [(action.kind, action.target) for action in actions]
+
+
+def workflow_refusal(file: str = ".github/workflows/quality-checks.yml", sha: str = "a" * 40, branch: str = "task/7-x"):
+    """The error a push raises when GitHub refuses it for the missing `workflow` scope."""
+    from ticketloop.shell import CommandError
+    from ticketloop.workspace import WorkflowScopeRejected
+
+    output = (
+        f" ! [remote rejected] {sha} -> {branch} (refusing to allow a Personal Access Token to create or update "
+        f"workflow `{file}` without `workflow` scope)\nerror: failed to push some refs\n"
+    )
+    return WorkflowScopeRejected(CommandError(["git", "-C", "/r", "push", "origin", f"{sha}:refs/heads/{branch}"], 1, output))

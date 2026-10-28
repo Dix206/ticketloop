@@ -16,6 +16,7 @@ from ticketloop.github import GitHub
 from ticketloop.model import NEEDS_HUMAN, Action
 from ticketloop.shell import log
 from ticketloop.tick import tick
+from ticketloop.workspace import WorkflowScopeRejected
 
 
 def _bootstrap(core: config_module.CoreConfig) -> int:
@@ -226,6 +227,10 @@ def _job(core: config_module.CoreConfig, name: str, kind: str, target: int, extr
     )
     try:
         handlers[kind]()
+    except WorkflowScopeRejected as error:
+        # Not a crash: the work is fine, the loop's token may not push workflow files. The target waits for a human.
+        flows.report_workflow_scope(ctx, [target], error)
+        ctx.result = "🙋 push refused: the change touches workflow files"
     except Exception:
         crashed = True
         # A crashed job must not be restarted by every tick: park the target for a human.
