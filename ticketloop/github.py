@@ -4,13 +4,15 @@ from __future__ import annotations
 
 import base64
 import json
+import re
+from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 from urllib.parse import quote
 
 from ticketloop import marker
 from ticketloop.model import LABELS, LIVE_CONTEXT
-from ticketloop.shell import CommandError, run
+from ticketloop.shell import CommandError, log, run
 
 
 def _decode_pages(text: str) -> Any:
@@ -28,6 +30,10 @@ def _decode_pages(text: str) -> Any:
     if all(isinstance(document, list) for document in documents):
         return [item for document in documents for item in document]
     return documents
+
+
+# Job conclusions that, with no step behind them, mean GitHub never started the job.
+_NEVER_STARTED = ("failure", "startup_failure")
 
 
 def _status_state(state: str) -> str:
@@ -381,6 +387,31 @@ class GitHub:
         return {name: link for name, (_, link) in self.ci_state(head_sha or self._head_sha(number)).items()}
 
     # ── Actions ──────────────────────────────────────────────────────────────
+
+    def checks_that_never_ran(self, number: int, names: Sequence[str]) -> list[str]:
+        """Of the red checks `names` of a PR, those whose Actions job ended without running a single step.
+
+        That is not a code problem: GitHub did not start the job (an exhausted Actions budget or spending
+        limit, a failed payment, no runner), so there is no log and nothing a fixer could change.
+        Statuses (no job behind them) and checks that cannot be read count as having run.
+        """
+        links = self.check_links(number)
+        never: list[str] = []
+        for name in names:
+            job = re.search(r"/actions/runs/\d+/job/(\d+)", links.get(name, ""))
+            run_only = re.search(r"/actions/runs/(\d+)$", links.get(name, ""))
+            try:
+                if job:
+                    data = self.api_or_none(f"repos/{{repo}}/actions/jobs/{job.group(1)}") or {}
+                    if data.get("conclusion") in _NEVER_STARTED and not data.get("steps"):
+                        never.append(name)
+                elif run_only:
+                    data = self.api_or_none(f"repos/{{repo}}/actions/runs/{run_only.group(1)}") or {}
+                    if data.get("conclusion") == "startup_failure":
+                        never.append(name)
+            except CommandError as error:
+                log(f"could not tell whether check {name!r} ran: {error.output[-200:]}")
+        return never
 
     def failed_log(self, run_id: str, job_id: str) -> str:
         """`gh run view --log-failed` of one job: "<job>\t<step>\t<line>" for every failed step."""

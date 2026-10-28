@@ -37,6 +37,7 @@ from ticketloop.model import (
     pr_key,
 )
 from ticketloop.shell import CommandError, log, run, tail
+from ticketloop.workspace import WorkflowScopeRejected
 
 REVIEW_HEADER_FAIL = "**agent-review: red**"
 REVIEW_HEADER_PASS = "**agent-review: green**"
@@ -332,6 +333,26 @@ def _needs_human(ctx: Context, targets: list[int | None], text: str) -> None:
     ctx.github.comment(numbers[0], f"🙋 `{NEEDS_HUMAN}`: {text}")
 
 
+def report_workflow_scope(ctx: Context, targets: list[int | None], error: WorkflowScopeRejected, *, resume: str | None = None) -> None:
+    """A push GitHub refused because it changes workflow files: `needs-human` with what happened and what to do.
+
+    Neither a crash nor an infrastructure failure, so nothing is retried: the loop's token has no `workflow` scope
+    on purpose, and the run's own result (its gate) stands.
+    """
+    files = ", ".join(f"`{name}`" for name in error.files) or "workflow files"
+    where = f" The commit `{error.sha[:8]}` is in the trusted clone on the agent server (`{ctx.config.repo_dir}`)." if error.sha else ""
+    branch = f" to `{error.branch}`" if error.branch else ""
+    _needs_human(
+        ctx,
+        targets,
+        f"GitHub refused the push{branch}: it changes {files}, and the loop's token has no `workflow` scope. "
+        "That is deliberate: CI is what judges the agent's work, so the agent must not be able to change it. "
+        f"The run itself is fine, its gate result stands.{where} "
+        f"A human brings the workflow change in (push the commit with their own credentials, or make the change on the branch by hand), "
+        f"then {resume or f'removes `{NEEDS_HUMAN}`'}.",
+    )
+
+
 def _pr_owner(github: GitHub, head: str, number: int) -> int | None:
     """The issue a PR belongs to: its ticket, or (for the epic's own PR) the epic named in the PR's marker."""
     issue = contract.issue_number_of_branch(head)
@@ -427,6 +448,8 @@ def _implement(ctx: Context, number: int, *, subissue: bool) -> None:
             # Infrastructure: restart the run in a fresh container, do not re-prompt.
             try:
                 outcome = attempt_in_container()
+            except WorkflowScopeRejected:
+                raise
             except CommandError as error:
                 outcome = normalise(
                     {"ok": False, "kind": "infra", "detail": str(error)}, exit_code=1, log_path=log_path, job_dir=ctx.job_dir(key)
@@ -463,6 +486,10 @@ def _implement(ctx: Context, number: int, *, subissue: bool) -> None:
         github.remove_label(number, RUNNING)
         ctx.result = f"✅ gate green, PR #{pr} into `{base}`"
         _note_flaky(github, pr, outcome)
+    except WorkflowScopeRejected as error:
+        github.remove_label(number, RUNNING)
+        report_workflow_scope(ctx, [number], error, resume=f"removes `{NEEDS_HUMAN}` and sets `{READY}`")
+        ctx.result = "🙋 push refused: the change touches workflow files"
     except Exception as error:
         _park(
             ctx,
@@ -952,6 +979,19 @@ def pipeline_error_fix(ctx: Context, number: int, red: list[str]) -> None:
     pr = github.pull_request(number)
     head, base = pr["head"]["ref"], pr["base"]["ref"]
     issue = _pr_owner(github, head, number)
+    never = github.checks_that_never_ran(number, red)
+    if never:
+        # Before the round is counted or a container started: there is nothing to fix.
+        _needs_human(
+            ctx,
+            [number, issue],
+            f"CI could not run: {', '.join(f'`{name}`' for name in never)} ended without running a single step. "
+            "That is not a code problem (typically an exhausted GitHub Actions budget or spending limit, a failed payment, or no runner "
+            "available); there is no log, so a fixer could only guess. No fix round was used. "
+            f"Fix the Actions problem and re-run the workflow, then remove `{NEEDS_HUMAN}`.",
+        )
+        ctx.result = f"🙋 CI did not run its jobs ({', '.join(never)})"
+        return
     state = github.read_marker(number)[1]
     attempts = {**state.get("fix_attempts", {})}
     for name in red:

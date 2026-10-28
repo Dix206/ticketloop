@@ -9,8 +9,8 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from tests.ticketloop.fixtures import CONFIG
-from ticketloop import flows, sandbox
+from tests.ticketloop.fixtures import CONFIG, workflow_refusal
+from ticketloop import cli, flows, sandbox
 from ticketloop.model import LIVE_CONTEXT, NEEDS_HUMAN
 from ticketloop.shell import CommandError
 
@@ -136,9 +136,10 @@ class FixComments(unittest.TestCase):
 
 
 class PipelineErrorFix(unittest.TestCase):
-    def run_job(self, tmp: Path, result, *, red, marker=None, head="task/7-x"):
+    def run_job(self, tmp: Path, result, *, red, marker=None, head="task/7-x", never=()):
         ctx = _ctx(tmp)
         github = ctx.github
+        github.checks_that_never_ran.return_value = list(never)
         state = dict(marker or {})
         github.read_marker.return_value = (None, state)
         github.update_marker.side_effect = lambda number, **kw: state.update(kw)
@@ -170,6 +171,19 @@ class PipelineErrorFix(unittest.TestCase):
         inputs = run.call_args.kwargs["inputs"]
         self.assertEqual((inputs["red"], inputs["base"], inputs["round"], inputs["branch"]), (["static"], "develop", 1, "task/7-x"))
         self.assertEqual(run.call_args.kwargs["job_id"], "pipeline-error-fix.pr12")
+
+    def test_checks_that_never_ran_go_to_a_human_before_a_round_is_used(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            ctx, state, workspace, run = self.run_job(Path(tmp), outcome(), red=["Detect Changes"], never=["Detect Changes"])
+        run.assert_not_called()
+        workspace.push.assert_not_called()
+        self.assertEqual(state, {})
+        ctx.github.add_labels.assert_any_call(12, NEEDS_HUMAN)
+        comment = ctx.github.comment.call_args.args[1]
+        self.assertIn("CI could not run", comment)
+        self.assertIn("`Detect Changes`", comment)
+        self.assertIn("No fix round was used", comment)
+        self.assertTrue(ctx.result.startswith("🙋"))
 
     def test_the_epic_branch_is_pushed_the_protected_way(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -213,6 +227,7 @@ class PipelineErrorFix(unittest.TestCase):
         github.read_marker.return_value = (None, {})
         github.pull_request.return_value = {"head": {"ref": "task/7-x", "sha": "s"}, "base": {"ref": "develop"}}
         github.check_links.return_value = {}
+        github.checks_that_never_ran.return_value = []
         github.me.return_value = "bot"
         github.api.return_value = [{"body": "🔎 **Live verification `FAIL`**\nbroken", "user": {"login": "bot"}}]
         seen = {}
@@ -232,6 +247,58 @@ class PipelineErrorFix(unittest.TestCase):
             flows.pipeline_error_fix(ctx, 12, [LIVE_CONTEXT])
         self.assertEqual(seen["checks"], [{"name": LIVE_CONTEXT, "log": f"logs/{LIVE_CONTEXT}.log"}])
         self.assertIn("broken", seen["log"])
+
+
+class WorkflowRefusal(unittest.TestCase):
+    def test_the_comment_says_what_was_refused_why_and_what_a_human_does(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            ctx = _ctx(Path(tmp))
+            flows.report_workflow_scope(ctx, [12, 7], workflow_refusal())
+        ctx.github.add_labels.assert_any_call(12, NEEDS_HUMAN)
+        ctx.github.add_labels.assert_any_call(7, NEEDS_HUMAN)
+        [call] = ctx.github.comment.call_args_list
+        self.assertEqual(call.args[0], 12)
+        text = call.args[1]
+        self.assertIn("`.github/workflows/quality-checks.yml`", text)
+        self.assertIn("no `workflow` scope", text)
+        self.assertIn(f"`{'a' * 8}`", text)
+        self.assertIn("with their own credentials", text)
+
+    def test_a_pr_job_that_is_refused_is_parked_for_a_human_and_does_not_crash(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            ctx = _ctx(Path(tmp))
+            with (
+                mock.patch.object(cli.projects, "load_one", return_value=ctx.config),
+                mock.patch.object(cli, "GitHub", return_value=ctx.github),
+                mock.patch.object(cli.flows, "pipeline_error_fix", side_effect=workflow_refusal()),
+                mock.patch.object(cli.deploy, "core_version", return_value="v"),
+                mock.patch.object(cli.observe, "emit"),
+                mock.patch.object(cli.provenance, "record") as record,
+                mock.patch.object(cli.jobs, "follow_up"),
+                mock.patch.object(cli, "log"),
+            ):
+                code = cli._job(mock.Mock(), "shop", "pipeline-error-fix", 12, {"red": ["static"]})
+        self.assertEqual(code, 0)
+        ctx.github.add_labels.assert_called_once_with(12, NEEDS_HUMAN)
+        self.assertNotIn("crashed", ctx.github.comment.call_args.args[1])
+        self.assertIn("workflow", record.call_args.kwargs["item"]["result"])
+
+    def test_any_other_error_is_still_a_crash(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            ctx = _ctx(Path(tmp))
+            with (
+                mock.patch.object(cli.projects, "load_one", return_value=ctx.config),
+                mock.patch.object(cli, "GitHub", return_value=ctx.github),
+                mock.patch.object(cli.flows, "pipeline_error_fix", side_effect=CommandError(["git"], 1, "boom")),
+                mock.patch.object(cli.deploy, "core_version", return_value="v"),
+                mock.patch.object(cli.observe, "emit"),
+                mock.patch.object(cli.provenance, "record"),
+                mock.patch.object(cli.jobs, "follow_up"),
+                mock.patch.object(cli, "log"),
+                self.assertRaises(CommandError),
+            ):
+                cli._job(mock.Mock(), "shop", "pipeline-error-fix", 12, {"red": ["static"]})
+        self.assertIn("crashed", ctx.github.comment.call_args.args[1])
 
 
 class EpicFinish(unittest.TestCase):

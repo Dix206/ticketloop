@@ -167,6 +167,17 @@ run; a comment says why; remove it, and for an issue set `agent:ready`, to let t
 decides about the merge). An old `agent:blocked` is treated like `needs-human`. A run that died
 (`agent:running` without a live unit) is cleaned up by the next tick.
 
+Two causes of `needs-human` are not the agent's fault, and the comment names them:
+
+- **CI could not run.** A red check whose Actions job ended without running a single step (an exhausted
+  Actions budget or spending limit, a failed payment, no runner) goes to a human before a fix round is
+  counted: there is no log, so a fixer could only guess. Fix the Actions problem, re-run the workflow,
+  remove the label.
+- **A push touches workflow files.** The loop's token has no `workflow` scope on purpose: CI is what judges
+  the agent, so the agent must not be able to change it. GitHub refuses the push; the target gets
+  `needs-human` and the comment names the files and the commit (it stays in the trusted clone). A human
+  brings the workflow change in, with their own credentials.
+
 ## 5. Remove a project
 
 Disable it (`enabled: false`), wait until none of its jobs is live, then delete its registry file,

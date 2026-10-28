@@ -22,10 +22,28 @@ from ticketloop.model import REVIEW_CONTEXT
 from ticketloop.shell import CommandError, run
 
 STAGING_PREFIX = "supervisor-staging/"
+# What GitHub says when a token without the `workflow` scope pushes a commit that creates or changes a workflow file.
+_WORKFLOW_SCOPE = "without `workflow` scope"
+_WORKFLOW_FILE = re.compile(r"workflow `([^`]+)`")
 _SHA = re.compile(r"[0-9a-f]{40}")
 # A trailer value comes partly from the run (an agent's model): nothing but these characters.
 _TRAILER_VALUE = re.compile(r"[^A-Za-z0-9 ._:/@+\-]")
 TRAILER_RUN = "Ticketloop-Run"
+
+
+class WorkflowScopeRejected(CommandError):
+    """GitHub refused a push because it changes workflow files and the token has no `workflow` scope.
+
+    Not an infrastructure failure and not a crash: the loop's token does not have the scope on purpose
+    (CI is what judges the agent's work, so the agent must not be able to change it), and a retry
+    cannot help. A human has to bring the change in.
+    """
+
+    def __init__(self, error: CommandError) -> None:
+        super().__init__(error.cmd, error.code, error.output)
+        self.files = list(dict.fromkeys(_WORKFLOW_FILE.findall(error.output)))
+        ref = next((part for part in error.cmd if ":refs/heads/" in part), "")
+        self.sha, _, self.branch = ref.partition(":refs/heads/")
 
 
 def git(*args: str, config: Config, check: bool = True) -> str:
@@ -100,11 +118,21 @@ def add_trailers(config: Config, head: str, trailers: Sequence[tuple[str, str]])
     return rewritten.get(head, head)
 
 
+def _push_to_origin(*args: str, config: Config) -> None:
+    """`git push ...` in the trusted clone; a push refused for the missing `workflow` scope is told apart."""
+    try:
+        git("push", *args, config=config)
+    except CommandError as error:
+        if _WORKFLOW_SCOPE in error.output:
+            raise WorkflowScopeRejected(error) from error
+        raise
+
+
 def push(config: Config, sha: str, branch: str, *, force: bool = False) -> None:
-    args = ["push", "origin", f"{sha}:refs/heads/{branch}"]
+    args = ["origin", f"{sha}:refs/heads/{branch}"]
     if force:
-        args.insert(1, "--force-with-lease")
-    git(*args, config=config)
+        args.insert(0, "--force-with-lease")
+    _push_to_origin(*args, config=config)
 
 
 def push_protected(config: Config, sha: str, branch: str, github: GitHub, reason: str) -> None:
@@ -116,10 +144,10 @@ def push_protected(config: Config, sha: str, branch: str, github: GitHub, reason
     which have no sub-PR to be judged in.
     """
     staging = STAGING_PREFIX + branch.replace("/", "-")
-    git("push", "--force", "origin", f"{sha}:refs/heads/{staging}", config=config)
+    _push_to_origin("--force", "origin", f"{sha}:refs/heads/{staging}", config=config)
     try:
         github.set_status(sha, context=REVIEW_CONTEXT, state="success", description=f"Supervisor commit: {reason}")
-        git("push", "origin", f"{sha}:refs/heads/{branch}", config=config)
+        _push_to_origin("origin", f"{sha}:refs/heads/{branch}", config=config)
     finally:
         github.delete_branch(staging)
 
