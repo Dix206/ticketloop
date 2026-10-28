@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import dataclasses
 import json
 import tempfile
 import time
@@ -8,6 +9,8 @@ from pathlib import Path
 from unittest import mock
 
 from runner import checks
+from runner import project as P
+from tests.runner.conftest import JEST, TEST_PROJECT
 
 
 class ChangeShape(unittest.TestCase):
@@ -43,6 +46,70 @@ class Lcov(unittest.TestCase):
             target = Path(tmp) / "out.info"
             checks.write_lcov(coverage, target)
             self.assertEqual(checks.read_lcov(target, "web-app"), coverage)
+
+    def test_shards_add_up_their_line_hits(self):
+        merged = checks.merge_lcov([{"a.ts": {1: 1, 2: 0}}, {"a.ts": {2: 3}, "b.ts": {1: 1}}, {}])
+        self.assertEqual(merged, {"a.ts": {1: 1, 2: 3}, "b.ts": {1: 1}})
+
+
+class Shards(unittest.TestCase):
+    @staticmethod
+    def project(count: int) -> P.Project:
+        backend = dataclasses.replace(TEST_PROJECT.app("backend"), tests=dataclasses.replace(JEST, shards=count))
+        return dataclasses.replace(TEST_PROJECT, apps=(backend,))
+
+    def test_only_a_complete_jest_run_gets_the_shard_flag(self):
+        def command(mode, shard):
+            return checks.test_command(
+                JEST, mode=mode, files=["a.spec.ts"], report=Path("r.json"), coverage_dir=None, coverage_include=[], shard=shard
+            )[0]
+
+        self.assertIn("--shard=2/4", command("all", (2, 4)))
+        self.assertFalse([part for part in command("all", None) if part.startswith("--shard")])
+        self.assertFalse([part for part in command("files", (2, 4)) if part.startswith("--shard")])
+
+    def test_a_complete_run_is_one_process_per_shard_and_their_results_are_combined(self):
+        with tempfile.TemporaryDirectory() as tmp, P.use(self.project(3)):
+            checker = checks.Checker(Path(tmp), Path(tmp) / "out", compare_ref="base", deadline=time.monotonic() + 600)
+            seen = []
+
+            def run_tests(cmd, *, cwd, out_path, env=None):
+                shard = next(part for part in cmd if part.startswith("--shard="))
+                seen.append(shard)
+                index = int(shard.removeprefix("--shard=").split("/")[0])
+                directory = out_path.parent
+                (directory / f"coverage-backend-{index}").mkdir()
+                (directory / f"coverage-backend-{index}" / "lcov.info").write_text(f"SF:src/a.ts\nDA:1,{index}\nend_of_record\n")
+                if index == 2:
+                    out_path.write_text("Jest: a worker crashed")
+                    return 1
+                (directory / f"tests-backend-{index}.json").write_text(json.dumps({"testResults": []}))
+                return 0
+
+            with mock.patch.object(checker, "_run", side_effect=run_tests):
+                found = checker.tests("backend", "all", coverage=["apps/backend/src/a.ts"])
+        self.assertEqual(seen, ["--shard=1/3", "--shard=2/3", "--shard=3/3"])
+        # A crashed shard is a finding of its own; the others' green reports do not hide it.
+        self.assertEqual([(f.app, f.check, f.name) for f in found], [("backend", "test", "(run)")])
+        self.assertIn("a worker crashed", found[0].message)
+        self.assertEqual(checker.coverage["backend"], {"apps/backend/src/a.ts": {1: 6}})
+
+    def test_related_tests_stay_one_process(self):
+        with tempfile.TemporaryDirectory() as tmp, P.use(self.project(3)):
+            checker = checks.Checker(Path(tmp), Path(tmp) / "out", compare_ref="base", deadline=time.monotonic() + 600)
+            (Path(tmp) / "apps/backend/src").mkdir(parents=True)
+            (Path(tmp) / "apps/backend/src/a.ts").write_text("")
+            commands = []
+
+            def run_tests(cmd, *, cwd, out_path, env=None):
+                commands.append(cmd)
+                (out_path.parent / "tests-backend.json").write_text(json.dumps({"testResults": []}))
+                return 0
+
+            with mock.patch.object(checker, "_run", side_effect=run_tests):
+                checker.tests("backend", "related", ["apps/backend/src/a.ts"])
+        self.assertEqual(len(commands), 1)
+        self.assertFalse([part for part in commands[0] if part.startswith("--shard")])
 
 
 class Coverage(unittest.TestCase):

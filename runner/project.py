@@ -25,6 +25,7 @@ class Tests:
     env: Mapping[str, str] = field(default_factory=dict)
     coverage: bool = False
     before: str = ""
+    shards: int = 1
 
 
 @dataclass(frozen=True)
@@ -126,6 +127,7 @@ def from_context(data: Mapping[str, Any] | None, slots: Mapping[str, str] | None
             env=dict(raw.get("env") or {}),
             coverage=bool(raw.get("coverage")),
             before=str(raw.get("before") or ""),
+            shards=int(raw.get("shards") or 1),
         )
 
     apps = tuple(

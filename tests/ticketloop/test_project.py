@@ -91,6 +91,16 @@ class Parse(unittest.TestCase):
     def test_bad_regular_expressions_are_caught(self):
         self.assertTrue(any(p.startswith("ci.ci_only:") for p in problems(MINIMAL + "ci:\n  ci_only: '(unclosed'\n")))
 
+    def test_a_jest_run_can_be_sharded_but_a_vitest_run_cannot(self):
+        def with_tests(tests: str) -> str:
+            return MINIMAL.replace("    static:", f"    tests: {tests}\n    static:", 1)
+
+        sharded = project.loads(with_tests("{runner: jest, command: jest, shards: 4}"))
+        self.assertEqual(sharded.apps[0].tests.shards, 4)
+        self.assertEqual(project.loads(with_tests("{runner: jest, command: jest}")).apps[0].tests.shards, 1)
+        self.assertTrue(any("only jest can be sharded" in p for p in problems(with_tests("{runner: vitest, command: v, shards: 2}"))))
+        self.assertTrue(any("must be at least 1" in p for p in problems(with_tests("{runner: jest, command: jest, shards: 0}"))))
+
     def test_the_runner_view_is_plain_json(self):
         import json
 
