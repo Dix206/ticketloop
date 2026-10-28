@@ -167,9 +167,16 @@ def build_staged(core: CoreConfig, configs: Sequence[Config], plan: Plan) -> int
     return code
 
 
+# BuildKit's cache of finished builds. Image prune does not touch it: after a week of auto-deploys it held
+# 19 GB, none of it in use, and the full disk put Loki into write protection (it stops above 90 %).
+# Two days keep the next rebuild fast; `until` works on every Docker version, the size options do not.
+BUILD_CACHE_MAX_AGE = "48h"
+
+
 def _prune() -> None:
     # Drop the layers of earlier builds; running containers keep their image alive.
     run(["docker", "image", "prune", "--force", "--filter", "dangling=true"], check=False)
+    run(["docker", "builder", "prune", "--force", "--filter", f"until={BUILD_CACHE_MAX_AGE}"], check=False)
 
 
 # ── following ────────────────────────────────────────────────────────────────
