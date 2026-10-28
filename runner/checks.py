@@ -157,13 +157,33 @@ def write_lcov(coverage: dict[str, dict[int, int]], path: Path) -> None:
     path.write_text("\n".join(records) + ("\n" if records else ""), encoding="utf-8")
 
 
+def merge_lcov(parts: Iterable[dict[str, dict[int, int]]]) -> dict[str, dict[int, int]]:
+    """Line hits summed over runs that each ran other tests (the shards of one complete run)."""
+    merged: dict[str, dict[int, int]] = {}
+    for part in parts:
+        for file, lines in part.items():
+            target = merged.setdefault(file, {})
+            for number, hits in lines.items():
+                target[number] = target.get(number, 0) + hits
+    return merged
+
+
 # ── test commands ────────────────────────────────────────────────────────────
 
 
 def test_command(
-    tests: P.Tests, *, mode: str, files: Sequence[str], report: Path, coverage_dir: Path | None, coverage_include: Sequence[str]
+    tests: P.Tests,
+    *,
+    mode: str,
+    files: Sequence[str],
+    report: Path,
+    coverage_dir: Path | None,
+    coverage_include: Sequence[str],
+    shard: tuple[int, int] | None = None,
 ) -> tuple[list[str], dict[str, str]]:
-    """argv and extra environment of one test run; `files` and `coverage_include` are app-relative."""
+    """argv and extra environment of one test run; `files` and `coverage_include` are app-relative.
+
+    `shard` is (index, count) of a complete jest run split into sequential processes."""
     base = shlex.split(tests.command)
     env: dict[str, str] = dict(tests.env)
     if tests.runner == "jest":
@@ -175,6 +195,8 @@ def test_command(
             args += ["--findRelatedTests", *files]
         elif mode == "files":
             args += ["--runTestsByPath", *files]
+        elif shard is not None:
+            args.append(f"--shard={shard[0]}/{shard[1]}")
         return args, env
     if tests.runner == "vitest":
         verb = {"all": ["run"], "related": ["related", "--run", "--passWithNoTests"], "files": ["run", "--passWithNoTests"]}[mode]
@@ -206,6 +228,17 @@ def test_command(
 
 
 # ── running checks ───────────────────────────────────────────────────────────
+
+
+@dataclass(frozen=True)
+class _TestRun:
+    """One test process: a whole run, or one shard of it."""
+
+    cmd: list[str]
+    env: dict[str, str]
+    report: Path
+    coverage_dir: Path | None
+    out_path: Path
 
 
 @dataclass
@@ -323,35 +356,56 @@ class Checker:
         if mode != "all" and not existing:
             log(f"tests {app}: no existing files for mode '{mode}'; nothing to run")
             return []
-        report = directory / f"tests-{app}.json"
-        coverage_dir = directory / f"coverage-{app}" if coverage else None
+        # A complete jest run is a series of processes, so the memory one process piles up over hundreds of files is given back.
+        shards = spec.tests.shards if spec.tests.runner == "jest" and mode == "all" else 1
         include = [app_inner(app, path) for path in coverage]
-        cmd, env = test_command(spec.tests, mode=mode, files=existing, report=report, coverage_dir=coverage_dir, coverage_include=include)
-        out_path = directory / "output.log"
+        runs = []
+        for index in range(1, shards + 1):
+            suffix = f"-{index}" if shards > 1 else ""
+            report = directory / f"tests-{app}{suffix}.json"
+            coverage_dir = directory / f"coverage-{app}{suffix}" if coverage else None
+            cmd, env = test_command(
+                spec.tests,
+                mode=mode,
+                files=existing,
+                report=report,
+                coverage_dir=coverage_dir,
+                coverage_include=include,
+                shard=(index, shards) if shards > 1 else None,
+            )
+            runs.append(_TestRun(cmd, env, report, coverage_dir, directory / f"output{suffix}.log"))
+        outcomes: list[tuple[int, _TestRun]] = []
         with self._timed(directory):
             code = 0
             if spec.tests.before:
-                code = self._run(["bash", "-c", spec.tests.before], cwd=app_dir, out_path=out_path, env=env)
-            if code == 0:
-                log(f"tests {app}: {mode} {' '.join(existing)}".rstrip())
-                code = self._run(cmd, cwd=app_dir, out_path=out_path, env=env)
+                code = self._run(["bash", "-c", spec.tests.before], cwd=app_dir, out_path=runs[0].out_path, env=runs[0].env)
+            if code != 0:
+                outcomes.append((code, runs[0]))
+            else:
+                for position, run in enumerate(runs, 1):
+                    part = f" (shard {position}/{shards})" if shards > 1 else ""
+                    log(f"tests {app}: {mode}{part} {' '.join(existing)}".rstrip())
+                    outcomes.append((self._run(run.cmd, cwd=app_dir, out_path=run.out_path, env=run.env), run))
         if coverage:
-            measured = read_lcov(directory / f"coverage-{app}" / "lcov.info", app)
+            measured = merge_lcov(read_lcov(run.coverage_dir / "lcov.info", app) for run in runs if run.coverage_dir is not None)
             known = self.coverage.setdefault(app, {})
             for file in coverage:
                 if file in measured:
                     known[file] = measured[file]
                 else:
                     known.pop(file, None)
-        parsed = F.read_json(report)
-        if parsed is None:
-            if code == 0:
-                return []  # nothing related to run
-            return [Finding(app, "test", "", "(run)", F.clean(tail(out_path, 20_000), tail=True))]
-        found = F.from_playwright_report(parsed, app) if spec.tests.runner == "playwright" else F.from_test_report(app, parsed)
-        if code != 0 and not found:
-            # Red without a failing test: an unhandled error, a crashed worker.
-            found = [Finding(app, "test", "", "(run)", F.clean(tail(out_path, 20_000), tail=True))]
+        found: list[Finding] = []
+        for code, run in outcomes:
+            parsed = F.read_json(run.report)
+            if parsed is None:
+                if code != 0:
+                    found.append(Finding(app, "test", "", "(run)", F.clean(tail(run.out_path, 20_000), tail=True)))
+                continue  # green without a report: nothing related to run
+            part_found = F.from_playwright_report(parsed, app) if spec.tests.runner == "playwright" else F.from_test_report(app, parsed)
+            if code != 0 and not part_found:
+                # Red without a failing test: an unhandled error, a crashed worker.
+                part_found = [Finding(app, "test", "", "(run)", F.clean(tail(run.out_path, 20_000), tail=True))]
+            found += part_found
         return found
 
     def diff_coverage(self, app: str) -> list[Finding]:
