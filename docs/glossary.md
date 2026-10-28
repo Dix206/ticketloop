@@ -67,7 +67,7 @@ Terms as ticketloop uses them in code, docs and pictures. One term per concept; 
 | **Flaky**               | A failed test that passes when re-run unchanged.                                                     |              |
 | **Pre-existing**        | A CI failure that is red on the integration branch too; not the PR's to fix.                         |              |
 | **Related tests**       | The tests the module graph connects to the diff.                                                     |              |
-| **Suite-wide file**     | A file whose change can reach every test of an app (config, setup, lockfile); triggers the whole suite. |           |
+| **Suite-wide file**     | A file whose change can reach every test of an app (config, setup, lockfile); the gate runs the related tests and leaves the whole suite to CI. |           |
 | **Fixer**               | The agent role that gets every finding of a gate round.                                              |              |
 | **Reviewer**            | The read-only agent role that judges a PR; its verdict becomes the `agent-review` status.             | judge (in code) |
 | **Live verification**   | An independent agent driving the running app; verdict `PASS`, `PASS+NOTES` or `FAIL` per head SHA, status `live-verification`. | e2e test |

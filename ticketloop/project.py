@@ -73,6 +73,11 @@ class AppSpec:
     # A change under these paths or to these top-level names can reach every test of the app.
     suite_wide_paths: tuple[str, ...] = ()
     suite_wide_names: tuple[str, ...] = ("package.json", "pnpm-lock.yaml")
+    # What the gate runs for such a change: `related` (the tests reachable from the rest of the change, plus
+    # `suite_wide_smoke`; CI on the PR runs the rest) or `all` (the complete suite).
+    suite_wide_tests: str = "related"
+    # Test files (relative to the app) the gate always adds to a suite-wide change.
+    suite_wide_smoke: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -332,6 +337,8 @@ def _app_spec(name: str, reader: _Reader) -> AppSpec:
         tests=tests,
         suite_wide_paths=suite.list_("paths"),
         suite_wide_names=suite.list_("names", defaults.suite_wide_names),
+        suite_wide_tests=suite.str_("tests", defaults.suite_wide_tests, choices=("related", "all")),
+        suite_wide_smoke=suite.list_("smoke"),
     )
     suite.done()
     reader.done()

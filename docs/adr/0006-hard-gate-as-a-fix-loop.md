@@ -43,3 +43,22 @@ a configured number of rounds; two rounds with the same findings end it.
 - What the module graph cannot see (configuration, fixtures referenced by string paths) is
   caught only by CI on the PR, where the fix loop handles it.
 - The checks that judge a run come from the run image, not from the branch under work.
+
+## Amendment · 2026-10-28: CI is the complete check, the gate never has to be
+
+A complete backend run in the gate took 70 to 120 minutes under memory pressure, hit the gate's wall clock twice
+(a ticket and an epic) and held the only slot meanwhile. The gate keeps its job (fast feedback on what the diff can
+reach); what only a complete run can show is the CI's on the PR, where the fix loop already handles it.
+
+- **Suite-wide change.** The gate no longer runs the complete suite for it. It runs the tests reachable from the rest
+  of the change plus the app's `suite_wide.smoke` files and notes on the PR that CI runs the rest. An app that wants the
+  old behaviour sets `suite_wide.tests: all`. The same rule applies to the re-check after a crashed run.
+- **Budget spent in the tests.** When the static checks are green and the wall clock runs out in the tests (or the
+  checks after them), the gate ends green and names what it did not run (`unverified`), also on the PR. A budget spent
+  with red findings is still a timeout.
+- **Refactoring pass (`branch-review`).** The gate checks the whole change statically, but runs only the tests of what the
+  refactoring changed (`tests_since`: the head before the reviewer ran). The tickets of the branch passed their own gates;
+  diff coverage is not measured again here, CI measures it on the PR.
+- **Complete jest runs** that remain (`suite_wide.tests: all`) can be split into sequential processes with
+  `tests.shards`, so one process does not grow over hundreds of files.
+
