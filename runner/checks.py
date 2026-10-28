@@ -34,6 +34,8 @@ TRUSTED_DIR = Path(os.environ.get("RUNNER_TRUSTED_DIR", "/vol/trusted"))
 _CODE_DIRS = ("src/", "test/", "tests/")
 _CODE_SUFFIXES = (".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".json")
 _TEST_FILE = re.compile(r"\.(test|spec|e2e-spec)\.tsx?$")
+# `.env.example` and friends document variables; no test loads them.
+_ENV_TEMPLATE_SUFFIX = ".example"
 
 
 class GateTimeout(Exception):
@@ -71,7 +73,10 @@ def is_suite_wide(app: str, files: Iterable[str]) -> bool:
         inner = app_inner(app, path)
         if inner.startswith(spec.suite_wide_paths):
             return True
-        if "/" not in inner and (inner in spec.suite_wide_names or inner.startswith(("tsconfig", ".env")) or ".config." in inner):
+        if "/" in inner:
+            continue
+        is_env = inner.startswith(".env") and not inner.endswith(_ENV_TEMPLATE_SUFFIX)
+        if inner in spec.suite_wide_names or inner.startswith("tsconfig") or is_env or ".config." in inner:
             return True
     return False
 
