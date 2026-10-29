@@ -64,21 +64,28 @@ def app_inner(app: str, path: str) -> str:
     return path.removeprefix(spec.prefix) if spec else path
 
 
-def is_suite_wide(app: str, files: Iterable[str]) -> bool:
-    """Whether the change can reach every test of the app (config, setup, lockfile), not a module graph."""
+def suite_wide_files(app: str, files: Iterable[str]) -> list[str]:
+    """The files of the change that can reach every test of the app (config, setup, lockfile), not a module graph."""
     spec = P.active().app(app)
     if spec is None:
-        return False
+        return []
+    wide = []
     for path in files_of(app, files):
         inner = app_inner(app, path)
         if inner.startswith(spec.suite_wide_paths):
-            return True
+            wide.append(path)
+            continue
         if "/" in inner:
             continue
         is_env = inner.startswith(".env") and not inner.endswith(_ENV_TEMPLATE_SUFFIX)
         if inner in spec.suite_wide_names or inner.startswith("tsconfig") or is_env or ".config." in inner:
-            return True
-    return False
+            wide.append(path)
+    return wide
+
+
+def is_suite_wide(app: str, files: Iterable[str]) -> bool:
+    """Whether the change can reach every test of the app."""
+    return bool(suite_wide_files(app, files))
 
 
 def related_files(app: str, files: Iterable[str]) -> list[str]:
@@ -293,8 +300,9 @@ class Checker:
     ) -> tuple[int, Path]:
         """A project script from the integration branch, run from the workspace root."""
         out_path = directory / "output.log"
-        with self._timed(directory, check, app):
+        with self._timed(directory, check, app) as timer:
             code = self._run(["bash", str(self.trusted_dir / script), *args], cwd=self.workspace, out_path=out_path, env=env)
+            timer.detail = {"command": " ".join([script, *args]), "exit_code": code, "ok": code == 0}
         return code, out_path
 
     def autofix(self, files: Sequence[str]) -> None:
@@ -309,7 +317,8 @@ class Checker:
             format_files = [path for path in inner if _matches(path, spec.format)]
             lint_files = [path for path in inner if _matches(path, spec.lint)]
             out_path = directory / "output.log"
-            with self._timed(directory, "autofix", app):
+            with self._timed(directory, "autofix", app) as timer:
+                timer.detail = {"files": len(inner)}
                 if format_files:
                     log(f"autofix {app}: prettier --write on {len(format_files)} file(s)")
                     self._run(["pnpm", "exec", "prettier", "--write", *format_files], cwd=app_dir, out_path=out_path)
@@ -339,15 +348,16 @@ class Checker:
                 extra = ["--pretty", "false"]
             log(f"static {app}: {check}")
             line = " ".join([command, *(shlex.quote(part) for part in extra)])
-            with self._timed(directory, check, app, label=f"static-{app}-{check}"):
+            with self._timed(directory, check, app, label=f"static-{app}-{check}") as timer:
                 code = self._run(["bash", "-c", line], cwd=self._app_dir(spec), out_path=log_path)
+                timer.detail = {"command": command, "exit_code": code, "ok": code == 0}
             checks.append({"check": check, "ok": code == 0, "exit_code": code, "log": str(log_path), "report": report or None})
         manifest = {"app": app, "checks": checks}
         (directory / f"static-{app}.json").write_text(json.dumps(manifest, indent=2), encoding="utf-8")
         return F.from_static_manifest(manifest, warnings_fail=P.active().lint_warnings_fail)
 
-    def tests(self, app: str, mode: str, files: Sequence[str] = (), *, coverage: Sequence[str] = ()) -> list[Finding]:
-        """One test run; with `coverage`, the measured hits of exactly those files replace what was known."""
+    def tests(self, app: str, mode: str, files: Sequence[str] = (), *, coverage: Sequence[str] = (), why: str = "") -> list[Finding]:
+        """One test run; with `coverage`, the measured hits of exactly those files replace what was known. `why`: what chose this run."""
         spec = P.active().app(app)
         directory = self._next(f"tests-{app}")
         if spec is None or spec.tests is None:
@@ -377,7 +387,7 @@ class Checker:
             )
             runs.append(_TestRun(cmd, env, report, coverage_dir, directory / f"output{suffix}.log"))
         outcomes: list[tuple[int, _TestRun]] = []
-        with self._timed(directory, "tests", app):
+        with self._timed(directory, "tests", app) as timer:
             code = 0
             if spec.tests.before:
                 code = self._run(["bash", "-c", spec.tests.before], cwd=app_dir, out_path=runs[0].out_path, env=runs[0].env)
@@ -386,8 +396,18 @@ class Checker:
             else:
                 for position, run in enumerate(runs, 1):
                     part = f" (shard {position}/{shards})" if shards > 1 else ""
-                    log(f"tests {app}: {mode}{part} {' '.join(existing)}".rstrip())
+                    log(f"tests {app}: {mode}{part}{f' ({why})' if why else ''} {' '.join(existing)}".rstrip())
                     outcomes.append((self._run(run.cmd, cwd=app_dir, out_path=run.out_path, env=run.env), run))
+            codes = [code for code, _ in outcomes]
+            timer.detail = {
+                "command": " ".join(runs[0].cmd)[:300],
+                "exit_code": next((code for code in codes if code != 0), 0),
+                "ok": all(code == 0 for code in codes),
+                "mode": mode,
+                "files": len(existing),
+                "shards": shards,
+                **({"why": why[:300]} if why else {}),
+            }
         if coverage:
             measured = merge_lcov(read_lcov(run.coverage_dir / "lcov.info", app) for run in runs if run.coverage_dir is not None)
             known = self.coverage.setdefault(app, {})
@@ -447,10 +467,14 @@ class _Timer:
 
     def __init__(self, steps: list[dict[str, Any]], label: str, check: str, app: str) -> None:
         self.steps, self.label, self.check, self.app = steps, label, check, app
+        # What the check did, set by the caller inside the block: command, exit_code, ok, mode, files, shards, why.
+        self.detail: dict[str, Any] = {}
 
     def __enter__(self) -> _Timer:
         self.started = time.monotonic()
         return self
 
     def __exit__(self, *exc: object) -> None:
-        self.steps.append({"step": self.label, "check": self.check, "app": self.app, "sec": round(time.monotonic() - self.started)})
+        self.steps.append(
+            {"step": self.label, "check": self.check, "app": self.app, "sec": round(time.monotonic() - self.started), **self.detail}
+        )

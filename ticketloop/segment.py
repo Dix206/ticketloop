@@ -30,6 +30,28 @@ class PrimitiveError(Exception):
         self.detail = detail
 
 
+def _number(value: Any) -> bool:
+    return isinstance(value, (int, float)) and not isinstance(value, bool)
+
+
+def _valid_check(item: Any) -> bool:
+    return isinstance(item, dict) and isinstance(item.get("check"), str) and _number(item.get("sec")) and item["sec"] >= 0
+
+
+def _check(item: dict[str, Any]) -> dict[str, Any]:
+    """One timed check as the observers get it: the names and numbers they know, each cut to size."""
+    checked: dict[str, Any] = {"check": item["check"][:40], "app": str(item.get("app") or "")[:40], "sec": float(item["sec"])}
+    for key, limit in (("command", 300), ("mode", 20), ("why", 300)):
+        if isinstance(item.get(key), str) and item[key]:
+            checked[key] = item[key][:limit]
+    for key in ("exit_code", "files", "shards"):
+        if _number(item.get(key)):
+            checked[key] = int(item[key])
+    if isinstance(item.get("ok"), bool):
+        checked["ok"] = item["ok"]
+    return checked
+
+
 @dataclass
 class Segment:
     box: sandbox.Box
@@ -79,15 +101,7 @@ class Segment:
 
     def _checks_ended(self, steps: list[Any]) -> None:
         """How long each check of a gate primitive took, for the observers. Reported by the run: only names and seconds get through."""
-        checks = [
-            {"check": str(item["check"])[:40], "app": str(item.get("app") or "")[:40], "sec": float(item["sec"])}
-            for item in steps
-            if isinstance(item, dict)
-            and isinstance(item.get("check"), str)
-            and isinstance(item.get("sec"), (int, float))
-            and not isinstance(item.get("sec"), bool)
-            and item["sec"] >= 0
-        ]
+        checks = [_check(item) for item in steps if _valid_check(item)]
         if checks:
             observe.emit("checks.ended", self.project, checks=checks)
 

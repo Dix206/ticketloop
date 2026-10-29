@@ -68,6 +68,8 @@ class Plan:
     static: set[str] = field(default_factory=set)
     # app → (mode, files, files whose coverage this run measures)
     tests: dict[str, tuple[str, list[str], list[str]]] = field(default_factory=dict)
+    # app → what chose its test run, for the log and the trace.
+    reasons: dict[str, str] = field(default_factory=dict)
     e2e: list[str] = field(default_factory=list)
     coverage: set[str] = field(default_factory=set)
     specs: bool = False
@@ -183,6 +185,11 @@ class Checks:
             if mode == "related" and not targets:
                 continue
             plan.tests[app] = (mode, targets, cover)
+            plan.reasons[app] = (
+                _wide_reason(mode, checks.suite_wide_files(app, test_files))
+                if suite_wide
+                else f"{len(related)} changed code file(s) and the tests that reach them"
+            )
             if cover:
                 plan.coverage.add(app)
         self.coverage_open = set(plan.coverage)
@@ -211,8 +218,10 @@ class Checks:
             if crashed or checks.is_suite_wide(app, fixer_changed):
                 mode, wide = self._tests_for_wide_change(app, checks.related_files(app, test_files))
                 targets = sorted(failed | set(wide) | set(cover))
+                plan.reasons[app] = "the last run crashed" if crashed else _wide_reason(mode, checks.suite_wide_files(app, fixer_changed))
             else:
                 mode, targets = "related", sorted(failed | set(checks.related_files(app, fixer_changed)) | set(cover))
+                plan.reasons[app] = "re-check: the failed test files and the tests that reach what the fixer touched"
             if mode == "all":
                 plan.tests[app] = ("all", [], cover)
             elif targets:
@@ -266,11 +275,11 @@ class Checks:
                 found += [f for f in previous if f.app == app and f.check == "test"]
                 continue
             mode, files, cover = plan.tests[app]
-            found += self._classify(app, self.checker.tests(app, mode, files, coverage=cover))
+            found += self._classify(app, self.checker.tests(app, mode, files, coverage=cover, why=plan.reasons.get(app, "")))
             done.add(f"{app} tests")
         if plan.e2e:
             journeys = project.journeys_app
-            found += self._classify(journeys, self.checker.tests(journeys, "files", plan.e2e))
+            found += self._classify(journeys, self.checker.tests(journeys, "files", plan.e2e, why="journey specs of the change"))
             done.add("journeys")
         for app in project.coverage_apps:
             if app not in plan.coverage:
@@ -297,13 +306,21 @@ class Checks:
         if not files:
             return found
         log(f"gate: re-running {len(files)} failed {app} test file(s) unchanged to tell flakes apart")
-        again = self.checker.tests(app, "files", files)
+        again = self.checker.tests(app, "files", files, why="the failed files again, unchanged, to tell flakes apart")
         still = {f.key for f in again}
         first = {f.key for f in found}
         result = [replace(f, flaky=f.key not in still) if f.file in files else f for f in found]
         # Failed only in the re-run: just as flaky.
         result += [replace(f, flaky=True) for f in again if f.key not in first and f.file]
         return result
+
+
+def _wide_reason(mode: str, triggers: list[str]) -> str:
+    """Why a change ran more than the related tests (or would have): the files that can reach every test."""
+    named = ", ".join(triggers[:3]) + (f" and {len(triggers) - 3} more" if len(triggers) > 3 else "")
+    if mode == "all":
+        return f"the whole suite: {named} can reach every test"
+    return f"related tests only: {named} can reach every test, the rest is CI's on the PR"
 
 
 def scope_for(base: str, e2e_files: tuple[str, ...] = ()) -> Scope:

@@ -92,7 +92,18 @@ class TracingTest(unittest.TestCase):
             "shop",
             checks=[
                 {"check": "eslint", "app": "backend", "sec": 30.0},
-                {"check": "tests", "app": "backend", "sec": 90.0},
+                {
+                    "check": "tests",
+                    "app": "backend",
+                    "sec": 90.0,
+                    "mode": "all",
+                    "why": "the whole suite: package.json",
+                    "files": 0,
+                    "shards": 4,
+                    "command": "jest",
+                    "exit_code": 1,
+                    "ok": False,
+                },
                 {"check": "specs-coverage", "app": "", "sec": 5.0},
             ],
         )
@@ -113,6 +124,19 @@ class TracingTest(unittest.TestCase):
             self.assertEqual(span.attributes["ticketloop.reported_by"], "run")
         self.assertEqual((tests.attributes["ticketloop.check"], tests.attributes["ticketloop.app"]), ("tests", "backend"))
         self.assertEqual(specs.attributes["ticketloop.app"], "")
+        self.assertEqual(
+            {key: tests.attributes[f"ticketloop.{key}"] for key in ("mode", "why", "files", "shards", "command", "exit_code", "ok")},
+            {
+                "mode": "all",
+                "why": "the whole suite: package.json",
+                "files": 0,
+                "shards": 4,
+                "command": "jest",
+                "exit_code": 1,
+                "ok": False,
+            },
+        )
+        self.assertNotIn("ticketloop.why", eslint.attributes)
         self.assertAlmostEqual((tests.end_time - tests.start_time) / 1e9, 90.0, places=3)
         # Laid back to back, the last one ending where the first ones' time adds up to.
         self.assertEqual((eslint.end_time, tests.end_time), (tests.start_time, specs.start_time))

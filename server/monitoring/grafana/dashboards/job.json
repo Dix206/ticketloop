@@ -57,7 +57,7 @@
         "x": 0,
         "y": 0,
         "w": 24,
-        "h": 14
+        "h": 28
       },
       "datasource": {
         "type": "tempo",
@@ -83,7 +83,7 @@
       "description": "Each agent call of the job: role, model, tokens, cost as the CLI states it (list price; opencode subscriptions state 0), turns, tool calls, refused tool calls. Reported by the run.",
       "gridPos": {
         "x": 0,
-        "y": 14,
+        "y": 28,
         "w": 24,
         "h": 7
       },
@@ -128,7 +128,7 @@
       "description": "What the agents said and did, in order: text, tool calls (→), results, refusals (DENIED), calls that went for credentials (FLAGGED), errors. Redacted on the server before it was stored.",
       "gridPos": {
         "x": 0,
-        "y": 21,
+        "y": 35,
         "w": 24,
         "h": 16
       },

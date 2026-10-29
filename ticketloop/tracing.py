@@ -9,7 +9,8 @@ An agent call is a span below the step that ran it, with what the call reported 
 model, tokens, cost as the CLI states it, turns, tool calls; each tool call a permission rule
 refused, and each that went for credentials (runner/telemetry.CREDENTIAL_HINT), is a span below
 it, so the collector can count them. Each check a gate primitive ran (checks.ended: lint, typecheck,
-tests ... per app) is a span below the step, with the time the run measured. These values come from the run
+tests ... per app) is a span below the step, with the time the run measured, what it ran (command,
+exit code, for tests the mode, files, shards and why that run was chosen). These values come from the run
 container and are marked so (`ticketloop.reported_by = run`). The same call adds its tokens and
 stated cost to two counters (`ticketloop.agent.tokens` by type, `ticketloop.agent.cost_usd`) per
 project, job kind, role and model; the job sends them as deltas at its end.
@@ -268,6 +269,7 @@ def _checks(trace_: _Trace, attrs: dict[str, Any]) -> None:
         finish = start + int(float(item["sec"]) * 1e9)
         name = str(item["check"])
         app = str(item.get("app") or "")
+        what = {f"ticketloop.{key}": item[key] for key in ("command", "mode", "why", "exit_code", "files", "shards", "ok") if key in item}
         span = tracer.start_span(
             f"check {name} {app}".rstrip(),
             context=trace.set_span_in_context(parent),
@@ -278,6 +280,7 @@ def _checks(trace_: _Trace, attrs: dict[str, Any]) -> None:
                 "ticketloop.reported_by": "run",
                 "ticketloop.check": name,
                 "ticketloop.app": app,
+                **what,
             },
         )
         span.end(end_time=finish)

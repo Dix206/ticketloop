@@ -88,6 +88,51 @@ class Call(unittest.TestCase):
             [{"check": "eslint", "app": "backend", "sec": 31.0}, {"check": "tests", "app": "backend", "sec": 1204.0}],
         )
 
+    def test_what_a_check_did_is_passed_on_cut_to_size_and_by_type(self):
+        steps = [
+            {
+                "check": "tests",
+                "app": "backend",
+                "sec": 5,
+                "command": "x" * 500,
+                "why": "the whole suite: package.json can reach every test",
+                "mode": "all",
+                "files": 3,
+                "shards": 4,
+                "exit_code": 1,
+                "ok": False,
+                "log": "never",
+            },
+            {"check": "knip", "app": "backend", "sec": 1, "command": 7, "exit_code": "1", "ok": "yes", "files": True},
+        ]
+        events = []
+        with (
+            tempfile.TemporaryDirectory() as tmp,
+            mock.patch.object(segment.observe, "emit", side_effect=lambda *a, **k: events.append((a, k))),
+        ):
+            run = segment.Segment(box=BOX, job_dir=Path(tmp) / "job", log_path=Path(tmp) / "x.log", deadline=time.monotonic() + 600)
+            with (
+                mock.patch.object(segment.sandbox, "put_file"),
+                mock.patch.object(segment.sandbox, "run_primitive", return_value=0),
+                mock.patch.object(segment.sandbox, "read_file", return_value=json.dumps({"steps": steps})),
+            ):
+                run.call("verify")
+        first, second = events[0][1]["checks"]
+        self.assertEqual(len(first["command"]), 300)
+        self.assertEqual(
+            {key: first[key] for key in ("why", "mode", "files", "shards", "exit_code", "ok")},
+            {
+                "why": "the whole suite: package.json can reach every test",
+                "mode": "all",
+                "files": 3,
+                "shards": 4,
+                "exit_code": 1,
+                "ok": False,
+            },
+        )
+        self.assertNotIn("log", first)
+        self.assertEqual(second, {"check": "knip", "app": "backend", "sec": 1.0})
+
     def test_a_primitive_without_timed_checks_reports_none(self):
         events = []
         with (
