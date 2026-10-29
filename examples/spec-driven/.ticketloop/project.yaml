@@ -121,7 +121,10 @@ models:
   reviewer: opencode-go/gpt-6-luna
   resolver: opencode-go/deepseek-v4-pro
   fixer: opencode-go/deepseek-v4.1-flash
-  claude: opus
+  # Claude Code does three jobs, each with its own model: the refactoring pass over a branch, the live check of the UI, the PR text.
+  branch_reviewer: opus
+  verifier: opus
+  describer: opus
 
 run:
   memory: 5g

@@ -400,7 +400,7 @@
       "id": 6,
       "type": "bargauge",
       "title": "Results",
-      "description": "What the jobs came to, as the job reports it (the same text the PR's provenance block shows).",
+      "description": "What the jobs came to, as the job reports it (the same text the PR's provenance block shows). Numbers in the text (PR, round, findings) are shown as N so that equal outcomes are counted together.",
       "gridPos": {
         "x": 16,
         "y": 4,
@@ -418,11 +418,11 @@
             "uid": "prometheus"
           },
           "refId": "A",
-          "expr": "sort_desc(round(sum by (ticketloop_result) (increase(traces_span_metrics_calls_total{ticketloop_span=\"job\", ticketloop_project=~\"$project\", ticketloop_kind=~\"$kind\"}[$__range] anchored))))",
+          "expr": "sort_desc(round(sum by (outcome) (label_replace(label_replace(label_replace(label_replace(sum by (ticketloop_result) (increase(traces_span_metrics_calls_total{ticketloop_span=\"job\", ticketloop_project=~\"$project\", ticketloop_kind=~\"$kind\"}[$__range] anchored)), \"outcome\", \"${1}\", \"ticketloop_result\", \"(?s)^(.*)$\"), \"outcome\", \"${1}N${2}\", \"outcome\", \"(?s)^([^0-9]*)[0-9]+(.*)$\"), \"outcome\", \"${1}N${2}\", \"outcome\", \"(?s)^([^0-9]*)[0-9]+(.*)$\"), \"outcome\", \"${1}N${2}\", \"outcome\", \"(?s)^([^0-9]*)[0-9]+(.*)$\"))) > 0)",
           "instant": true,
           "range": false,
           "format": "time_series",
-          "legendFormat": "{{ticketloop_result}}"
+          "legendFormat": "{{outcome}}"
         }
       ],
       "fieldConfig": {
@@ -637,7 +637,7 @@
       "id": 8,
       "type": "barchart",
       "title": "Gate fixer rounds per job",
-      "description": "How many fixer rounds the hard gate needed until green or until it gave up (implement, review-fix, resolve). Moving right: tickets too big, or a weaker model.",
+      "description": "How many fixer rounds the hard gate needed until green or until it gave up (implement-subissue, implement-issue, fix-comments, resolve). Moving right: tickets too big, or a weaker model.",
       "gridPos": {
         "x": 16,
         "y": 12,
@@ -655,7 +655,7 @@
             "uid": "prometheus"
           },
           "refId": "A",
-          "expr": "round(sum by (ticketloop_gate_rounds) (increase(traces_span_metrics_calls_total{ticketloop_span=\"job\", ticketloop_kind=~\"implement|review-fix|resolve\", ticketloop_project=~\"$project\"}[$__range] anchored)))",
+          "expr": "round(sum by (ticketloop_gate_rounds) (increase(traces_span_metrics_calls_total{ticketloop_span=\"job\", ticketloop_kind=~\"implement-subissue|implement-issue|fix-comments|resolve\", ticketloop_project=~\"$project\"}[$__range] anchored)))",
           "instant": true,
           "range": false,
           "format": "table"

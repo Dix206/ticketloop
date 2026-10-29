@@ -193,6 +193,12 @@ stack down, jobs run as before. Grafana, Prometheus, Loki, Tempo, Alloy and the 
 Collector run as Docker Compose project `ticketloop-monitoring` from `server/monitoring/`, about
 2.5 GB of memory at most.
 
+**Disk.** Loki stops accepting writes above 90 % disk usage (it answers 500 "Ingester is shutting down"), so the job
+logs and transcripts of that time are lost. Every auto-deploy rebuilds the base image and the project images
+(about 17 GB); after a build the deploy unit removes untagged images and build cache older than 48 h
+(`deploy._prune`). The disk alert fires above 80 %. If the disk is full anyway: `docker builder prune -f`,
+`docker image prune -f`, then look for containers and images of an earlier setup (`docker ps -a`, `docker images`).
+
 Dashboards (a guide to what each tile shows and means: [monitoring-guide.md](monitoring-guide.md)):
 
 - **ticketloop · Now**: what runs, waiting items, live log, server.

@@ -431,7 +431,7 @@ script_checks: {}                        # name → script path (from trusted_pa
 ci: {check_apps: {backend: backend}, check_scripts: {}, test_step: '\btests?\b', ci_only: 'semgrep|vulnerab|jscpd|duplication|coverage'}
 journeys: {app: "", glob: ""}            # the journey ticket's app and files
 live: {skill: verify-shop, ui_paths: [apps/web-app/src]}
-models: {implementer: …, reviewer: …, resolver: …, fixer: …, claude: opus}
+models: {implementer: …, reviewer: …, resolver: …, fixer: …, branch_reviewer: opus, verifier: opus, describer: opus}
 limits: {comment_rounds: 4, resolver_attempts: 2, restarts: 1, check_fix_attempts: 2, pr_fix_local_rounds: 2, infra_retries: 1, agent_timeout_sec: 10800}
 run: {memory: 4g, cpus: 3, pids: 4096}
 image: {inputs: [.ticketloop, ":(glob)**/pnpm-lock.yaml"], build_args: []}
@@ -441,6 +441,13 @@ image: {inputs: [.ticketloop, ":(glob)**/pnpm-lock.yaml"], build_args: []}
 core's tests run against them. `ticketloop validate` checks a project's config against the
 current schema (locally or in the project's CI); the tick validates too and pauses only that
 project when its config is invalid.
+
+`models` names one model per role. Four roles run on opencode (`implementer`, `reviewer`,
+`resolver`, `fixer`); Claude Code does three jobs, each with its own role and model:
+`branch_reviewer` (the refactoring pass over a branch), `verifier` (the live check of the UI),
+`describer` (the PR text). The role is also what the monitoring stack and the provenance block
+report an agent call under. The former single `claude:` key is still read, as the default of
+the three, so a project can move to the new keys after the core is deployed; it will be removed.
 
 ### 7.3 Prompts
 

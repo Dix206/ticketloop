@@ -100,7 +100,6 @@ def _settings(config: Config) -> dict[str, Any]:
         "reviewer_agent": config.reviewer_agent,
         "resolver_agent": config.resolver_agent,
         "fixer_model": config.fixer_model,
-        "claude_model": config.claude_model,
         "gate_rounds": config.gate_rounds,
         "gate_timeout_sec": config.gate_timeout_sec,
         "test_timeout_factor": config.test_timeout_factor,
@@ -115,6 +114,9 @@ def _settings(config: Config) -> dict[str, Any]:
             "reviewer": config.spec.models.reviewer,
             "resolver": config.spec.models.resolver,
             "fixer": config.spec.models.fixer,
+            "branch_reviewer": config.spec.models.branch_reviewer,
+            "verifier": config.spec.models.verifier,
+            "describer": config.spec.models.describer,
         },
     }
 

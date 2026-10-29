@@ -101,15 +101,15 @@ def write_state(state_dir: Path, state: PoolState) -> None:
 
 # The roles of the agents a job runs (project.Models): which model it needs, whom a pause holds back.
 ROLES: dict[str, tuple[str, ...]] = {
-    "implement-issue": ("implementer", "fixer", "claude"),
+    "implement-issue": ("implementer", "fixer", "branch_reviewer"),
     "implement-subissue": ("implementer", "fixer"),
     "review": ("reviewer",),
     "fix-comments": ("implementer", "fixer"),
     "resolve": ("resolver", "fixer"),
     "pipeline-error-fix": ("implementer", "fixer"),
-    "epic-finish": ("claude", "fixer"),
-    "pr-describe": ("claude",),
-    "live-review": ("claude",),
+    "epic-finish": ("branch_reviewer", "fixer"),
+    "pr-describe": ("describer",),
+    "live-review": ("verifier",),
 }
 
 
