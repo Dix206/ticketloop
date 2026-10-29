@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import tempfile
 import unittest
+from dataclasses import replace
 from pathlib import Path
 
 from tests.ticketloop.test_tick import project_config
@@ -93,6 +94,12 @@ class ModelPauses(unittest.TestCase):
         self.assertEqual(pool.models_of("review", config), frozenset({"review-model"}))
         self.assertEqual(pool.models_of("resolve", config), frozenset({"resolve-model", "fix-model"}))
         self.assertEqual(pool.models_of("live-review", config), frozenset({"opus"}))
+        config = replace(
+            config, spec=replace(config.spec, models=replace(config.spec.models, branch_reviewer="b", verifier="v", describer="d"))
+        )
+        self.assertEqual(pool.models_of("epic-finish", config), frozenset({"b", "fix-model"}))
+        self.assertEqual(pool.models_of("pr-describe", config), frozenset({"d"}))
+        self.assertEqual(pool.models_of("live-review", config), frozenset({"v"}))
         self.assertEqual(pool.models_of("update-branch", config), frozenset())
 
 

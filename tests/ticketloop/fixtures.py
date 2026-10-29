@@ -28,7 +28,6 @@ CONFIG = Config(
     reviewer_agent="reviewer",
     resolver_agent="resolver",
     fixer_model="m",
-    claude_model="opus",
     gate_rounds=4,
     gate_timeout_sec=7200,
     test_timeout_factor=3,

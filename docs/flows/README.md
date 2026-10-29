@@ -129,9 +129,9 @@ The jobs take care of everything else themselves:
 
 | Node | Job | Models | Counters | Time limit | Chaining | Container |
 |---|---|---|---|---|---|---|
-| `finishEpic` | `epic-finish` | claude, fixer | `finish_attempts` | `agent_timeout_sec` × 3 | – | `branch-review` |
+| `finishEpic` | `epic-finish` | branch_reviewer, fixer | `finish_attempts` | `agent_timeout_sec` × 3 | – | `branch-review` |
 | `implementSubissue` | `implement-subissue` | implementer, fixer | – | `agent_timeout_sec` × 3 | – | `sync` → `implement` |
-| `implementMainIssue` | `implement-issue` | implementer, fixer, claude | – | `agent_timeout_sec` × 3 × 2 | two agent steps in one container | `implement` → `branch-review` |
+| `implementMainIssue` | `implement-issue` | implementer, fixer, branch_reviewer | – | `agent_timeout_sec` × 3 × 2 | two agent steps in one container | `implement` → `branch-review` |
 
 ## Cleanup
 
@@ -375,8 +375,8 @@ The reason for `Set needs-human` (node `human`) hangs on the question the path c
 | `pipelineErrorFix` | `pipeline-error-fix` | implementer, fixer | `fix_attempts`, `fix_rounds` | `agent_timeout_sec` × 3 | – | `pr-fix` |
 | `fixComments` | `fix-comments` | implementer, fixer | `comment_rounds` | `agent_timeout_sec` × 3 | runs right after `review` in the same container, if the tick would start it then | `review-fix` |
 | `review` | `review` | reviewer | – | `agent_timeout_sec` × 3 × 2 | then `fix-comments` in the same container, if the tick would start it next | `review` |
-| `prDescribe` | `pr-describe` | claude | `described` | `agent_timeout_sec` × 3 × 2 | then `live-review` in the same container, if the tick would start it next | `pr-describe` |
-| `startLiveReview` | `live-review` | claude | `live`, `live_attempts` | `agent_timeout_sec` × 3 | runs right after `pr-describe` in the same container, if the tick would start it then | `live-verify` |
+| `prDescribe` | `pr-describe` | describer | `described` | `agent_timeout_sec` × 3 × 2 | then `live-review` in the same container, if the tick would start it next | `pr-describe` |
+| `startLiveReview` | `live-review` | verifier | `live`, `live_attempts` | `agent_timeout_sec` × 3 | runs right after `pr-describe` in the same container, if the tick would start it then | `live-verify` |
 
 ## Jobs
 

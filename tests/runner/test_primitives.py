@@ -15,7 +15,7 @@ from runner.shell import CommandError
 
 def _context(tmp: Path, kind: str = "sync", inputs: dict | None = None) -> Path:
     path = tmp / "context.json"
-    settings = {"claude_model": "opus", "agent_timeout_sec": 60}
+    settings = {"agent_timeout_sec": 60}
     path.write_text(
         json.dumps({"kind": kind, "run_id": "r1", "repo": "o/r", "develop": "develop", "settings": settings, "inputs": inputs or {}})
     )
@@ -112,6 +112,20 @@ class Agents(unittest.TestCase):
             (out["exit_code"], out["rate_limited"], out["verdict"], len(out["output"])), (1, True, None, primitives.OUTPUT_TAIL)
         )
 
+    def test_each_claude_code_role_runs_on_its_own_model_and_is_reported_under_its_name(self):
+        seen = []
+
+        def fake_run(cmd, **kw):
+            seen.append((cmd[cmd.index("--model") + 1], kw["render"].__self__.role, kw["render"].__self__.model))
+            return 0
+
+        models = {"branch_reviewer": "sonnet", "verifier": "opus", "describer": "haiku"}
+        agents_ = agents_module.Agents(job_dir=Path(tempfile.mkdtemp()), timeout_sec=60, models=models)
+        with mock.patch.object(agents_module, "run_streamed", side_effect=fake_run):
+            for role in models:
+                agents_.claude(role=role, prompt="p", workspace=Path("/tmp"))
+        self.assertEqual(seen, [("sonnet", "branch_reviewer", "sonnet"), ("opus", "verifier", "opus"), ("haiku", "describer", "haiku")])
+
     def test_opencode_agents_never_see_the_other_clis_credentials(self):
         seen = {}
 
@@ -119,7 +133,7 @@ class Agents(unittest.TestCase):
             seen.update(kw)
             return 0
 
-        agents_ = agents_module.Agents(job_dir=Path(tempfile.mkdtemp()), claude_model="opus", timeout_sec=60)
+        agents_ = agents_module.Agents(job_dir=Path(tempfile.mkdtemp()), timeout_sec=60)
         env = {"CLAUDE_CODE_OAUTH_TOKEN": "t", "ANTHROPIC_API_KEY": "k", "PATH": "/bin"}
         with mock.patch.dict("os.environ", env, clear=True), mock.patch.object(agents_module, "run_streamed", side_effect=fake_run):
             agents_.opencode(agent="ticketloop-fixer", prompt="p", workspace=Path("/tmp"))

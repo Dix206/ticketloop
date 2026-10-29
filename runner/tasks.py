@@ -190,6 +190,7 @@ def branch_review(job: Job, payload: dict[str, Any]) -> Ran:
     i = job.inputs
     return Ran(
         job.agents.claude(
+            role="branch_reviewer",
             prompt=prompt("branch-review", branch=i["branch"], base=job.develop, subject=i["subject"], slug=i["slug"]),
             workspace=job.work,
         )
@@ -282,6 +283,7 @@ def live_verify(job: Job, payload: dict[str, Any]) -> Ran:
     evidence_dir.mkdir(parents=True, exist_ok=True)
     texts = contracts.texts(job.project.contract)
     result = job.agents.claude(
+        role="verifier",
         prompt=prompt(
             "live-verify",
             repo=job.repo,
@@ -335,6 +337,7 @@ def pr_describe(job: Job, payload: dict[str, Any]) -> Ran:
     body_file = job.job_dir / "pr-body.md"
     body_file.unlink(missing_ok=True)
     result = job.agents.claude(
+        role="describer",
         prompt=prompt(
             "pr-describe",
             repo=job.repo,

@@ -119,7 +119,6 @@ class Config:
     reviewer_agent: str
     resolver_agent: str
     fixer_model: str
-    claude_model: str
     # The hard gate's fix loop (runner/gate.py): fixer rounds and wall clock.
     gate_rounds: int
     gate_timeout_sec: int
@@ -196,7 +195,6 @@ def for_project(
         reviewer_agent=REVIEWER_AGENT,
         resolver_agent=RESOLVER_AGENT,
         fixer_model=spec.models.fixer,
-        claude_model=spec.models.claude,
         gate_rounds=spec.gate.rounds,
         gate_timeout_sec=spec.gate.timeout_sec,
         test_timeout_factor=spec.gate.test_timeout_factor,
