@@ -54,9 +54,8 @@ class AgentResult:
 @dataclass(frozen=True)
 class Agents:
     job_dir: Path
-    claude_model: str
     timeout_sec: int
-    # The model per role (project.yaml `models`), for the record; opencode reads it from the role file.
+    # The model per role (project.yaml `models`); opencode reads its roles' from the role file, Claude Code's is passed on the command line.
     models: Mapping[str, str] = field(default_factory=dict)
 
     def opencode(self, *, agent: str, prompt: str, workspace: Path, read_only: bool = False, model: str | None = None) -> AgentResult:
@@ -72,15 +71,16 @@ class Agents:
         unset = [name for name in os.environ if name.startswith(FOREIGN_CREDENTIALS)]
         return self._headless(cmd, workspace, name=agent, reader=reader, unset=unset)
 
-    def claude(self, *, prompt: str, workspace: Path, evidence_dir: Path | None = None) -> AgentResult:
-        """Claude Code headless. With evidence_dir, also the Playwright MCP browser writing there."""
-        prompt = self._deliverable(prompt, workspace, name="claude")
+    def claude(self, *, role: str, prompt: str, workspace: Path, evidence_dir: Path | None = None) -> AgentResult:
+        """Claude Code headless as `role` (branch_reviewer, verifier, describer; its model from `models`). With evidence_dir, also the Playwright MCP browser writing there."""
+        model = str(self.models[role])
+        prompt = self._deliverable(prompt, workspace, name=role)
         cmd = [
             "claude",
             "-p",
             prompt,
             "--model",
-            self.claude_model,
+            model,
             "--dangerously-skip-permissions",
             "--output-format",
             "stream-json",
@@ -90,7 +90,7 @@ class Agents:
         if evidence_dir is not None:
             cmd += ["--mcp-config", str(PLAYWRIGHT_MCP_CONFIG)]
             env["VERIFY_EVIDENCE_DIR"] = str(evidence_dir)
-        return self._headless(cmd, workspace, name="claude", env=env, reader=Reader("claude", model=self.claude_model, role="claude"))
+        return self._headless(cmd, workspace, name=role, env=env, reader=Reader("claude", model=model, role=role))
 
     def _deliverable(self, prompt: str, workspace: Path, *, name: str) -> str:
         """The prompt itself, or for an oversized one the instruction to read it from a file."""

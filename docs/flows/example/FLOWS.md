@@ -135,9 +135,9 @@ The jobs take care of everything else themselves:
 
 | Node | Job | Models | Counters | Time limit | Chaining | Container |
 |---|---|---|---|---|---|---|
-| `finishEpic` | `epic-finish` | claude `opus`, fixer `opencode-go/deepseek-v4.1-flash` | `finish_attempts` | 9 h | – | `branch-review` |
+| `finishEpic` | `epic-finish` | branch_reviewer `opus`, fixer `opencode-go/deepseek-v4.1-flash` | `finish_attempts` | 9 h | – | `branch-review` |
 | `implementSubissue` | `implement-subissue` | implementer `opencode-go/deepseek-v4.1-flash`, fixer `opencode-go/deepseek-v4.1-flash` | – | 9 h | – | `sync` → `implement` |
-| `implementMainIssue` | `implement-issue` | implementer `opencode-go/deepseek-v4.1-flash`, fixer `opencode-go/deepseek-v4.1-flash`, claude `opus` | – | 18 h | two agent steps in one container | `implement` → `branch-review` |
+| `implementMainIssue` | `implement-issue` | implementer `opencode-go/deepseek-v4.1-flash`, fixer `opencode-go/deepseek-v4.1-flash`, branch_reviewer `opus` | – | 18 h | two agent steps in one container | `implement` → `branch-review` |
 
 ## Cleanup
 
@@ -381,8 +381,8 @@ The reason for `Set needs-human` (node `human`) hangs on the question the path c
 | `pipelineErrorFix` | `pipeline-error-fix` | implementer `opencode-go/deepseek-v4.1-flash`, fixer `opencode-go/deepseek-v4.1-flash` | `fix_attempts`, `fix_rounds` | 9 h | – | `pr-fix` |
 | `fixComments` | `fix-comments` | implementer `opencode-go/deepseek-v4.1-flash`, fixer `opencode-go/deepseek-v4.1-flash` | `comment_rounds` | 9 h | runs right after `review` in the same container, if the tick would start it then | `review-fix` |
 | `review` | `review` | reviewer `opencode-go/gpt-6-luna` | – | 18 h | then `fix-comments` in the same container, if the tick would start it next | `review` |
-| `prDescribe` | `pr-describe` | claude `opus` | `described` | 18 h | then `live-review` in the same container, if the tick would start it next | `pr-describe` |
-| `startLiveReview` | `live-review` | claude `opus` | `live`, `live_attempts` | 9 h | runs right after `pr-describe` in the same container, if the tick would start it then | `live-verify` |
+| `prDescribe` | `pr-describe` | describer `opus` | `described` | 18 h | then `live-review` in the same container, if the tick would start it next | `pr-describe` |
+| `startLiveReview` | `live-review` | verifier `opus` | `live`, `live_attempts` | 9 h | runs right after `pr-describe` in the same container, if the tick would start it then | `live-verify` |
 
 ## Jobs
 

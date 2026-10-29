@@ -31,7 +31,6 @@ SETTINGS = {
     "resolver_agent": "ticketloop-resolver",
     "fixer_agent": "ticketloop-fixer",
     "fixer_model": "m",
-    "claude_model": "opus",
     "agent_timeout_sec": 60,
 }
 IMPLEMENT_INPUTS = {"issue": 7, "title": "T", "body": "", "type": "impl", "reqs": ["REQ-1"], "branch": "task/7-t", "base": "epic/x"}
@@ -51,7 +50,7 @@ class FakeAgents:
     def opencode(self, *, agent, prompt, workspace, read_only=False, model=None):
         return self._next(prompt)
 
-    def claude(self, *, prompt, workspace, evidence_dir=None):
+    def claude(self, *, role, prompt, workspace, evidence_dir=None):
         return self._next(prompt)
 
 
@@ -474,9 +473,9 @@ class AfterCi(unittest.TestCase):
         self.assertEqual((result["ok"], result["kind"]), (False, "empty"))
 
         class Writes(FakeAgents):
-            def claude(self, *, prompt, workspace, evidence_dir=None):
+            def claude(self, *, role, prompt, workspace, evidence_dir=None):
                 (h.dir / "pr-body.md").write_text("The PR text")
-                return super().claude(prompt=prompt, workspace=workspace)
+                return super().claude(role=role, prompt=prompt, workspace=workspace)
 
         h2 = Harness(self, agents=Writes())
         h2.dir = h.dir

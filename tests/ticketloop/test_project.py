@@ -45,7 +45,15 @@ class Parse(unittest.TestCase):
         self.assertEqual(spec.gate.checks, ("static", "related-tests"))
         self.assertEqual(spec.apps[0].dir, "apps/backend")
         self.assertEqual(spec.apps[0].static, (("eslint", "pnpm exec eslint ."),))
-        self.assertEqual(spec.models.claude, "opus")
+        self.assertEqual((spec.models.branch_reviewer, spec.models.verifier, spec.models.describer), ("opus",) * 3)
+
+    def test_claude_code_has_a_model_for_each_of_its_three_jobs(self):
+        spec = project.loads(MINIMAL.replace("  fixer: m-fix", "  fixer: m-fix\n  branch_reviewer: sonnet\n  describer: haiku"))
+        self.assertEqual((spec.models.branch_reviewer, spec.models.verifier, spec.models.describer), ("sonnet", "opus", "haiku"))
+
+    def test_the_old_shared_claude_model_is_still_the_default_of_all_three(self):
+        spec = project.loads(MINIMAL.replace("  fixer: m-fix", "  fixer: m-fix\n  claude: sonnet\n  verifier: opus"))
+        self.assertEqual((spec.models.branch_reviewer, spec.models.verifier, spec.models.describer), ("sonnet", "opus", "sonnet"))
 
     def test_static_checks_keep_their_order(self):
         spec = project.loads(

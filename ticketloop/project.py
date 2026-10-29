@@ -129,7 +129,10 @@ class Models:
     reviewer: str
     resolver: str
     fixer: str
-    claude: str = "opus"
+    # The three jobs of Claude Code (runner/tasks.py); each its own model.
+    branch_reviewer: str = "opus"
+    verifier: str = "opus"
+    describer: str = "opus"
 
 
 @dataclass(frozen=True)
@@ -430,12 +433,16 @@ def parse(data: Any, source: str = "project.yaml") -> ProjectSpec:
     live_reader.done()
 
     models_reader = top.sub("models")
+    # Deprecated: the one model all three Claude Code roles shared. It is still the default of each until the project names them.
+    claude = models_reader.str_("claude", "opus")
     models = Models(
         implementer=models_reader.str_("implementer", required=True),
         reviewer=models_reader.str_("reviewer", required=True),
         resolver=models_reader.str_("resolver", required=True),
         fixer=models_reader.str_("fixer", required=True),
-        claude=models_reader.str_("claude", "opus"),
+        branch_reviewer=models_reader.str_("branch_reviewer", claude),
+        verifier=models_reader.str_("verifier", claude),
+        describer=models_reader.str_("describer", claude),
     )
     models_reader.done()
 
