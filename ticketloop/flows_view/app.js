@@ -356,12 +356,12 @@ function attachPanZoom(viewport, world, diagramId, size) {
   };
 
   const zoomBar = el("div", { class: "zoom-bar", "aria-label": "Zoom" }, [
-    el("button", { type: "button", title: "Herauszoomen", on: () => {
+    el("button", { type: "button", title: "Zoom out", on: () => {
       const rect = viewport.getBoundingClientRect();
       setCamera(zoomAt(viewport, camera, rect.left + rect.width / 2, rect.top + rect.height / 2, camera.scale / ZOOM_STEP));
     } }, "−"),
-    el("button", { type: "button", title: "Einpassen", on: () => setCamera(fitCamera(viewport, size)) }, "⤢"),
-    el("button", { type: "button", title: "Hineinzoomen", on: () => {
+    el("button", { type: "button", title: "Fit to view", on: () => setCamera(fitCamera(viewport, size)) }, "⤢"),
+    el("button", { type: "button", title: "Zoom in", on: () => {
       const rect = viewport.getBoundingClientRect();
       setCamera(zoomAt(viewport, camera, rect.left + rect.width / 2, rect.top + rect.height / 2, camera.scale * ZOOM_STEP));
     } }, "+"),

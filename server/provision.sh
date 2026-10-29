@@ -15,7 +15,7 @@
 #   RUNS_SUBNET      its subnet                                 (default: 172.30.0.0/16)
 #   SWAP_SIZE        swap file size if the host has no swap     (default: 4G, "0" = none)
 #
-# What it does not do (see docs/operations.md): private network access (e.g. a VPN) and SSH
+# What it does not do (see docs/setup.md): private network access (e.g. a VPN) and SSH
 # hardening, bot identities, model credentials, the registry, the supervisor units.
 set -euo pipefail
 
@@ -34,7 +34,7 @@ fail() { printf 'ERROR: %s\n' "$*" >&2; exit 1; }
 [[ "$(id -u)" -eq 0 ]] || fail "run as root (sudo bash $0)"
 . /etc/os-release
 [[ "${ID}" == "ubuntu" ]] || fail "Ubuntu expected, found ${ID}"
-id "$LOOP_USER" >/dev/null 2>&1 || fail "user $LOOP_USER does not exist (create it first, see docs/operations.md)"
+id "$LOOP_USER" >/dev/null 2>&1 || fail "user $LOOP_USER does not exist (create it first, see docs/setup.md)"
 
 step "Docker (rootful daemon; run containers get their own dockerd through Sysbox)"
 if ! command -v docker >/dev/null 2>&1 || ! dpkg -s docker-ce >/dev/null 2>&1; then
@@ -122,5 +122,5 @@ cat <<MSG
 Next (as ${LOOP_USER}; log in again so the docker group applies):
   docker run --rm --runtime=sysbox-runc --network ${RUNS_NETWORK} alpine true   # Sysbox works
   bash ${HERE}/check-isolation.sh                                              # isolation probes
-Then: docs/operations.md, "Install the core" and "Register a project".
+Then: docs/setup.md, from "Install the core" on.
 MSG

@@ -277,7 +277,7 @@ class HtmlTest(unittest.TestCase):
 
     def test_the_page_has_the_workflows_and_the_jobs(self) -> None:
         sections = self.sections()
-        for title in ("Tick", "Cleanup", "Handle PR", "implement-issue", "live-review", "Hard Gate"):
+        for title in ("Tick", "Cleanup", "Handle PR", "implement-issue", "live-review", "Hard gate"):
             self.assertIn(title, sections)
         self.assertEqual(sections["Tick"]["group"], "tick")
         self.assertEqual(sections["live-review"]["group"], "job")
