@@ -40,6 +40,8 @@ connectors:
       - name: ticketloop.gate_rounds
       - name: ticketloop.role
       - name: ticketloop.tool
+      - name: ticketloop.check
+      - name: ticketloop.app
       - name: gen_ai.request.model
     metrics_flush_interval: 15s
     # A job's series ends with it; keep counters alive across quiet hours.

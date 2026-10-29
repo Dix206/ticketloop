@@ -10,7 +10,7 @@
   "graphTooltip": 1,
   "refresh": "",
   "time": {
-    "from": "now-90d",
+    "from": "now-89d",
     "to": "now"
   },
   "schemaVersion": 41,
@@ -57,7 +57,7 @@
         "x": 0,
         "y": 0,
         "w": 24,
-        "h": 14
+        "h": 28
       },
       "datasource": {
         "type": "tempo",
@@ -80,10 +80,10 @@
       "id": 2,
       "type": "table",
       "title": "Agent calls",
-      "description": "Each agent call of the job: role, model, tokens, cost as the CLI states it (list price; opencode subscriptions state 0), turns, tool calls, refused tool calls. Reported by the run.",
+      "description": "Each agent call of the job: role, model, tokens, cost as the CLI states it (list price; opencode subscriptions state 0), turns, tool calls, refused tool calls. Reported by the run. The step is only known for jobs that ran after it was added.",
       "gridPos": {
         "x": 0,
-        "y": 14,
+        "y": 28,
         "w": 24,
         "h": 7
       },
@@ -114,21 +114,205 @@
             }
           }
         },
-        "overrides": []
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Input"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "short"
+              },
+              {
+                "id": "decimals",
+                "value": 1
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Output"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "short"
+              },
+              {
+                "id": "decimals",
+                "value": 1
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Cache read"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "short"
+              },
+              {
+                "id": "decimals",
+                "value": 1
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Cache write"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "short"
+              },
+              {
+                "id": "decimals",
+                "value": 1
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Cost"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "currencyUSD"
+              },
+              {
+                "id": "decimals",
+                "value": 3
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Turns"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "none"
+              },
+              {
+                "id": "decimals",
+                "value": 0
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Tool calls"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "none"
+              },
+              {
+                "id": "decimals",
+                "value": 0
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Denied"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "none"
+              },
+              {
+                "id": "decimals",
+                "value": 0
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Flagged"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "none"
+              },
+              {
+                "id": "decimals",
+                "value": 0
+              }
+            ]
+          }
+        ]
       },
       "options": {
         "showHeader": true,
         "cellHeight": "sm"
-      }
+      },
+      "transformations": [
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": {
+              "traceIdHidden": true,
+              "ticketloop.span": true
+            },
+            "indexByName": {
+              "ticketloop.step": 0,
+              "ticketloop.role": 1,
+              "gen_ai.request.model": 2,
+              "gen_ai.usage.input_tokens": 3,
+              "gen_ai.usage.output_tokens": 4,
+              "ticketloop.tokens.cache_read": 5,
+              "ticketloop.tokens.cache_write": 6,
+              "ticketloop.cost_usd": 7,
+              "ticketloop.turns": 8,
+              "ticketloop.tool_calls": 9,
+              "ticketloop.denied": 10,
+              "ticketloop.flagged": 11
+            },
+            "renameByName": {
+              "ticketloop.step": "Step",
+              "ticketloop.role": "Role",
+              "gen_ai.request.model": "Model",
+              "gen_ai.usage.input_tokens": "Input",
+              "gen_ai.usage.output_tokens": "Output",
+              "ticketloop.tokens.cache_read": "Cache read",
+              "ticketloop.tokens.cache_write": "Cache write",
+              "ticketloop.cost_usd": "Cost",
+              "ticketloop.turns": "Turns",
+              "ticketloop.tool_calls": "Tool calls",
+              "ticketloop.denied": "Denied",
+              "ticketloop.flagged": "Flagged"
+            }
+          }
+        }
+      ]
     },
     {
       "id": 3,
       "type": "logs",
       "title": "Transcripts",
-      "description": "What the agents said and did, in order: text, tool calls (→), results, refusals (DENIED), calls that went for credentials (FLAGGED), errors. Redacted on the server before it was stored.",
+      "description": "What the agents said and did, in order: text, tool calls (→), results, refusals (DENIED), calls that went for credentials (FLAGGED), errors. Redacted on the server before it was stored. The id may lack its leading zeros (Tempo's search drops them); the filter takes both.",
       "gridPos": {
         "x": 0,
-        "y": 21,
+        "y": 35,
         "w": 24,
         "h": 16
       },
@@ -144,7 +328,7 @@
           },
           "refId": "A",
           "queryType": "range",
-          "expr": "{source=\"transcript\"} | trace_id=\"${trace_id}\" | json | line_format \"{{.role}}  {{if eq .entry \\\"tool\\\"}}→ {{.tool}} {{.text}}{{else if eq .entry \\\"denied\\\"}}DENIED {{.tool}} {{.text}}{{else if eq .entry \\\"flagged\\\"}}FLAGGED {{.tool}} {{.text}}{{else if eq .entry \\\"error\\\"}}ERROR {{.text}}{{else if eq .entry \\\"result\\\"}}   {{.text}}{{else}}{{.text}}{{end}}\""
+          "expr": "{source=\"transcript\"} | trace_id=~\"0*${trace_id}\" | json | line_format \"{{.role}}  {{if eq .entry \\\"tool\\\"}}→ {{.tool}} {{.text}}{{else if eq .entry \\\"denied\\\"}}DENIED {{.tool}} {{.text}}{{else if eq .entry \\\"flagged\\\"}}FLAGGED {{.tool}} {{.text}}{{else if eq .entry \\\"error\\\"}}ERROR {{.text}}{{else if eq .entry \\\"result\\\"}}   {{.text}}{{else}}{{.text}}{{end}}\""
         }
       ],
       "options": {

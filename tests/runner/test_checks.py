@@ -117,6 +117,25 @@ class Shards(unittest.TestCase):
         self.assertEqual(len(commands), 1)
         self.assertFalse([part for part in commands[0] if part.startswith("--shard")])
 
+    def test_a_test_run_reports_its_mode_files_shards_and_why(self):
+        with tempfile.TemporaryDirectory() as tmp, P.use(self.project(3)):
+            checker = checks.Checker(Path(tmp), Path(tmp) / "out", compare_ref="base", deadline=time.monotonic() + 600)
+            (Path(tmp) / "apps/backend/src").mkdir(parents=True)
+            (Path(tmp) / "apps/backend/src/a.ts").write_text("")
+
+            def run_tests(cmd, *, cwd, out_path, env=None):
+                (out_path.parent / "tests-backend.json").write_text(json.dumps({"testResults": []}))
+                return 0
+
+            with mock.patch.object(checker, "_run", side_effect=run_tests):
+                checker.tests("backend", "related", ["apps/backend/src/a.ts"], why="1 changed code file(s)")
+        (step,) = checker.take_steps()
+        self.assertEqual(
+            (step["check"], step["app"], step["mode"], step["files"], step["shards"], step["why"], step["exit_code"], step["ok"]),
+            ("tests", "backend", "related", 1, 1, "1 changed code file(s)", 0, True),
+        )
+        self.assertIn("jest", step["command"])
+
 
 class Coverage(unittest.TestCase):
     def test_a_run_replaces_only_the_files_it_measured_completely(self):
@@ -168,14 +187,36 @@ class Coverage(unittest.TestCase):
 
 
 class Steps(unittest.TestCase):
-    def test_every_script_is_timed_under_its_step_name_and_taken_once(self):
+    def test_every_check_is_timed_on_its_own_with_its_kind_and_app_and_taken_once(self):
         with tempfile.TemporaryDirectory() as tmp:
             checker = checks.Checker(Path(tmp), Path(tmp) / "out", compare_ref="base", deadline=time.monotonic() + 600)
             with mock.patch.object(checks, "run_streamed", return_value=0):
                 checker.static("backend")
                 checker.specs_coverage()
-        self.assertEqual([s["step"] for s in checker.take_steps()], ["static-backend", "specs-coverage"])
+        taken = checker.take_steps()
+        self.assertEqual(
+            [(s["step"], s["check"], s["app"]) for s in taken],
+            [
+                ("static-backend-eslint", "eslint", "backend"),
+                ("static-backend-typecheck", "typecheck", "backend"),
+                ("static-backend-knip", "knip", "backend"),
+                ("static-backend-depcruise", "depcruise", "backend"),
+                ("specs-coverage", "specs-coverage", ""),
+            ],
+        )
+        self.assertTrue(all(isinstance(s["sec"], int) for s in taken))
+        self.assertTrue(taken[0]["command"])
+        self.assertEqual((taken[0]["exit_code"], taken[0]["ok"]), (0, True))
+        self.assertEqual((taken[-1]["command"], taken[-1]["ok"]), ("scripts/quality/specs_coverage_check.sh --json", True))
         self.assertEqual(checker.take_steps(), [])
+
+    def test_a_red_check_is_recorded_as_red_with_its_exit_code(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            checker = checks.Checker(Path(tmp), Path(tmp) / "out", compare_ref="base", deadline=time.monotonic() + 600)
+            with mock.patch.object(checks, "run_streamed", return_value=2):
+                checker.static("backend")
+        taken = checker.take_steps()
+        self.assertEqual({(s["exit_code"], s["ok"]) for s in taken}, {(2, False)})
 
 
 if __name__ == "__main__":

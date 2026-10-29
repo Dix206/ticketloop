@@ -199,17 +199,27 @@ logs and transcripts of that time are lost. Every auto-deploy rebuilds the base 
 (`deploy._prune`). The disk alert fires above 80 %. If the disk is full anyway: `docker builder prune -f`,
 `docker image prune -f`, then look for containers and images of an earlier setup (`docker ps -a`, `docker images`).
 
-Dashboards:
+Dashboards (a guide to what each tile shows and means: [monitoring-guide.md](monitoring-guide.md)):
 
 - **ticketloop · Now**: what runs, waiting items, live log, server.
 - **ticketloop · History**: jobs over time, results, duration per job kind split into agent,
-  container and supervisor, gate rounds, slowest steps, tokens by project, role and model,
+  container and supervisor, gate rounds, slowest steps, gate checks (time per lint, typecheck,
+  tests, coverage and script check, per app), tokens by project, role and model,
   refused and flagged tool calls, usage at API prices (shadow price in total, per job, over time
   and by project and role), quota (tokens per provider in the last 5 h, 24 h and 7 d; minutes
   each model was paused for its quota), recent jobs.
 - **ticketloop · Job**: one job, opened from History › Recent jobs: its trace (job › container
   run › step › agent call › refused tool call, each with its time, outcome and, for an agent call,
   model and tokens), its agent calls as a table, and the agents' transcripts.
+
+The gate checks' times are measured by the run (`runner/checks.py`, one entry per check with its
+kind and app), reported per primitive (`checks.ended`) and drawn as one span each below the
+`verify`, `recheck` or `autofix` step; the collector turns them into metrics by `ticketloop.check`
+and `ticketloop.app`. A check's span also carries what it ran (command, exit code, for tests the mode,
+number of files, shards and why that run was chosen, e.g. "the whole suite: package.json can reach
+every test"); the same reason is in the job log line of the run. Only names, numbers and these short
+texts leave the container, never a check's output. Jobs run
+before this was deployed have none, so the table fills from the next job on.
 
 Tokens, stated cost, tool calls and refusals come from the agent CLIs' JSON output inside the run
 container (`runner/telemetry.py`) and are marked as reported by the run. Claude Code states a cost

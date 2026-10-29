@@ -83,6 +83,64 @@ class TracingTest(unittest.TestCase):
         observe.emit("job.ended", "shop", kind="review", target=7, run_id="r2", result="crash", crashed=True, seconds=1)
         self.assertEqual(set(self.spans()), {"job review", "container review", "agent"})
 
+    def test_each_gate_check_is_a_span_below_the_step_with_the_seconds_the_run_measured(self) -> None:
+        observe.emit("job.started", "shop", kind="implement-subissue", target=7, run_id="r4", job_id="implement.sub7", runtime_max_sec=60)
+        observe.emit("segment.started", "shop", kind="implement-subissue", key="sub7", run_id="r4")
+        observe.emit("step.started", "shop", path=("implement", "gate", "verify"), does="box")
+        observe.emit(
+            "checks.ended",
+            "shop",
+            checks=[
+                {"check": "eslint", "app": "backend", "sec": 30.0},
+                {
+                    "check": "tests",
+                    "app": "backend",
+                    "sec": 90.0,
+                    "mode": "all",
+                    "why": "the whole suite: package.json",
+                    "files": 0,
+                    "shards": 4,
+                    "command": "jest",
+                    "exit_code": 1,
+                    "ok": False,
+                },
+                {"check": "specs-coverage", "app": "", "sec": 5.0},
+            ],
+        )
+        observe.emit("step.ended", "shop", path=("implement", "gate", "verify"), outcome="red", seconds=130)
+        observe.emit("segment.ended", "shop", kind="implement-subissue", key="sub7", run_id="r4", ok=True, outcome="ok", seconds=130)
+        observe.emit("job.ended", "shop", kind="implement-subissue", target=7, run_id="r4", result="x", crashed=False, seconds=130)
+
+        spans = self.spans()
+        verify, eslint, tests, specs = (
+            spans["verify"],
+            spans["check eslint backend"],
+            spans["check tests backend"],
+            spans["check specs-coverage"],
+        )
+        for span in (eslint, tests, specs):
+            self.assertEqual(span.parent.span_id, verify.context.span_id)
+            self.assertEqual(span.attributes["ticketloop.span"], "check")
+            self.assertEqual(span.attributes["ticketloop.reported_by"], "run")
+        self.assertEqual((tests.attributes["ticketloop.check"], tests.attributes["ticketloop.app"]), ("tests", "backend"))
+        self.assertEqual(specs.attributes["ticketloop.app"], "")
+        self.assertEqual(
+            {key: tests.attributes[f"ticketloop.{key}"] for key in ("mode", "why", "files", "shards", "command", "exit_code", "ok")},
+            {
+                "mode": "all",
+                "why": "the whole suite: package.json",
+                "files": 0,
+                "shards": 4,
+                "command": "jest",
+                "exit_code": 1,
+                "ok": False,
+            },
+        )
+        self.assertNotIn("ticketloop.why", eslint.attributes)
+        self.assertAlmostEqual((tests.end_time - tests.start_time) / 1e9, 90.0, places=3)
+        # Laid back to back, the last one ending where the first ones' time adds up to.
+        self.assertEqual((eslint.end_time, tests.end_time), (tests.start_time, specs.start_time))
+
     def test_an_agent_call_is_a_span_below_its_step_and_each_refusal_one_below_it(self) -> None:
         observe.emit("job.started", "shop", kind="review", target=7, run_id="r3", job_id="review.pr7", runtime_max_sec=60)
         observe.emit("segment.started", "shop", kind="review", key="pr7", run_id="r3")
@@ -114,6 +172,7 @@ class TracingTest(unittest.TestCase):
         self.assertEqual(denied.parent.span_id, agent.context.span_id)
         self.assertEqual((f"{agent.context.trace_id:032x}", f"{agent.context.span_id:016x}"), (trace_id, span_id))
         self.assertAlmostEqual((agent.end_time - agent.start_time) / 1e9, 12.5, places=3)
+        self.assertEqual(agent.attributes["ticketloop.step"], "review › agent")
         self.assertEqual(agent.attributes["gen_ai.request.model"], "m-review")
         self.assertEqual(agent.attributes["gen_ai.usage.input_tokens"], 100)
         self.assertEqual(agent.attributes["ticketloop.tokens.cache_read"], 900)

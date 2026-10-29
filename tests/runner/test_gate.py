@@ -24,6 +24,7 @@ class FakeChecker:
     def __init__(self, **queues: list[list[Finding]]) -> None:
         self.queues = {key: list(value) for key, value in queues.items()}
         self.calls: list[tuple] = []
+        self.reasons: list[str] = []
         self.compare_ref = "base"
 
     def _next(self, key: str) -> list[Finding]:
@@ -37,8 +38,9 @@ class FakeChecker:
         self.calls.append(("static", app))
         return self._next(f"static:{app}")
 
-    def tests(self, app, mode, files=(), *, coverage=()):
+    def tests(self, app, mode, files=(), *, coverage=(), why=""):
         self.calls.append(("tests", app, mode, tuple(files), tuple(coverage)))
+        self.reasons.append(why)
         return self._next(f"tests:{app}:{mode}")
 
     def diff_coverage(self, app):
@@ -64,10 +66,10 @@ class SpentChecker(FakeChecker):
         super().__init__(**queues)
         self.app = app
 
-    def tests(self, app, mode, files=(), *, coverage=()):
+    def tests(self, app, mode, files=(), *, coverage=(), why=""):
         if app == self.app:
             raise GateTimeout()
-        return super().tests(app, mode, files, coverage=coverage)
+        return super().tests(app, mode, files, coverage=coverage, why=why)
 
 
 def checks_with(checker: FakeChecker, *, change: list[str], scope=None, tests_change: list[str] | None = None) -> gate.Checks:
@@ -107,6 +109,20 @@ class Verify(unittest.TestCase):
                 ("diff-coverage", "web-app"),
             ],
         )
+
+    def test_every_test_run_says_why_it_was_chosen(self):
+        checker = FakeChecker()
+        checks_with(checker, change=["apps/web-app/src/a.tsx", "apps/backend/src/b.ts"]).verify()
+        self.assertEqual(checker.reasons, ["1 changed code file(s) and the tests that reach them"] * 2)
+        checker = FakeChecker()
+        checks_with(checker, change=["apps/web-app/vite.config.ts", "apps/web-app/src/a.tsx"]).verify()
+        self.assertEqual(
+            checker.reasons, ["related tests only: apps/web-app/vite.config.ts can reach every test, the rest is CI's on the PR"]
+        )
+        checker = FakeChecker()
+        with P.use(with_suite_wide("web-app", suite_wide_tests="all")):
+            checks_with(checker, change=["apps/web-app/vite.config.ts", "apps/web-app/package.json"]).verify()
+        self.assertEqual(checker.reasons, ["the whole suite: apps/web-app/package.json, apps/web-app/vite.config.ts can reach every test"])
 
     def test_a_config_change_leaves_the_complete_suite_to_ci(self):
         checker = FakeChecker()
@@ -196,6 +212,7 @@ class Recheck(unittest.TestCase):
         checks = checks_with(FakeChecker(), change=["apps/web-app/src/a.tsx"], scope=gate.Scope(coverage=False))
         plan = checks.recheck_plan([self.CRASHED], ["apps/web-app/src/a.tsx"])
         self.assertEqual(plan.tests["web-app"], ("related", ["apps/web-app/src/a.tsx"], []))
+        self.assertEqual(plan.reasons["web-app"], "the last run crashed")
         self.assertEqual(checks.deferred, {"web-app"})
 
     def test_an_app_asking_for_the_complete_suite_gets_it_after_a_crash(self):

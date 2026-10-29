@@ -20,7 +20,8 @@ storage:
 query_frontend:
   search:
     # A job opened from History can be as old as the retention; the default caps a search at 7 days.
-    max_duration: 2160h
+    # A little over the retention: Grafana widens a 90-day range by about an hour, which 2160h refused.
+    max_duration: 2400h
 
 # Traces are kept 90 days. Tempo 3 compacts and retires blocks in its backend scheduler and worker.
 backend_scheduler:
