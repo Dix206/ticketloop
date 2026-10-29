@@ -253,7 +253,7 @@ class Checker:
     deadline: float
     trusted_dir: Path = TRUSTED_DIR
     coverage: dict[str, dict[str, dict[int, int]]] = field(default_factory=dict)
-    # Wall time of every check since the last take_steps(): the gate's time table per step.
+    # Wall time of every check since the last take_steps(): the gate's time table per step, each with its check kind and app.
     steps: list[dict[str, Any]] = field(default_factory=list)
     _calls: int = 0
 
@@ -280,18 +280,20 @@ class Checker:
             raise GateTimeout()
         return code
 
-    def _timed(self, directory: Path) -> _Timer:
+    def _timed(self, directory: Path, check: str, app: str = "", label: str = "") -> _Timer:
         # A spent budget stops before the check, not half-way into its time table.
         self.remaining()
-        return _Timer(self.steps, directory.name.split("-", 1)[-1])
+        return _Timer(self.steps, label or directory.name.split("-", 1)[-1], check, app)
 
     def _app_dir(self, spec: P.App) -> Path:
         return self.workspace / spec.dir
 
-    def _script(self, directory: Path, script: str, args: Sequence[str] = (), env: Mapping[str, str] | None = None) -> tuple[int, Path]:
+    def _script(
+        self, directory: Path, script: str, check: str, app: str = "", args: Sequence[str] = (), env: Mapping[str, str] | None = None
+    ) -> tuple[int, Path]:
         """A project script from the integration branch, run from the workspace root."""
         out_path = directory / "output.log"
-        with self._timed(directory):
+        with self._timed(directory, check, app):
             code = self._run(["bash", str(self.trusted_dir / script), *args], cwd=self.workspace, out_path=out_path, env=env)
         return code, out_path
 
@@ -307,7 +309,7 @@ class Checker:
             format_files = [path for path in inner if _matches(path, spec.format)]
             lint_files = [path for path in inner if _matches(path, spec.lint)]
             out_path = directory / "output.log"
-            with self._timed(directory):
+            with self._timed(directory, "autofix", app):
                 if format_files:
                     log(f"autofix {app}: prettier --write on {len(format_files)} file(s)")
                     self._run(["pnpm", "exec", "prettier", "--write", *format_files], cwd=app_dir, out_path=out_path)
@@ -326,20 +328,20 @@ class Checker:
         if spec is None or not spec.static:
             return []
         checks = []
-        with self._timed(directory):
-            for check, command in spec.static:
-                log_path = directory / f"static-{app}-{check}.log"
-                report = ""
-                extra: list[str] = []
-                if check == "eslint":
-                    report = str(directory / f"eslint-{app}.json")
-                    extra = ["--format", "json", "--output-file", report]
-                elif check == "typecheck":
-                    extra = ["--pretty", "false"]
-                log(f"static {app}: {check}")
-                line = " ".join([command, *(shlex.quote(part) for part in extra)])
+        for check, command in spec.static:
+            log_path = directory / f"static-{app}-{check}.log"
+            report = ""
+            extra: list[str] = []
+            if check == "eslint":
+                report = str(directory / f"eslint-{app}.json")
+                extra = ["--format", "json", "--output-file", report]
+            elif check == "typecheck":
+                extra = ["--pretty", "false"]
+            log(f"static {app}: {check}")
+            line = " ".join([command, *(shlex.quote(part) for part in extra)])
+            with self._timed(directory, check, app, label=f"static-{app}-{check}"):
                 code = self._run(["bash", "-c", line], cwd=self._app_dir(spec), out_path=log_path)
-                checks.append({"check": check, "ok": code == 0, "exit_code": code, "log": str(log_path), "report": report or None})
+            checks.append({"check": check, "ok": code == 0, "exit_code": code, "log": str(log_path), "report": report or None})
         manifest = {"app": app, "checks": checks}
         (directory / f"static-{app}.json").write_text(json.dumps(manifest, indent=2), encoding="utf-8")
         return F.from_static_manifest(manifest, warnings_fail=P.active().lint_warnings_fail)
@@ -375,7 +377,7 @@ class Checker:
             )
             runs.append(_TestRun(cmd, env, report, coverage_dir, directory / f"output{suffix}.log"))
         outcomes: list[tuple[int, _TestRun]] = []
-        with self._timed(directory):
+        with self._timed(directory, "tests", app):
             code = 0
             if spec.tests.before:
                 code = self._run(["bash", "-c", spec.tests.before], cwd=app_dir, out_path=runs[0].out_path, env=runs[0].env)
@@ -413,7 +415,7 @@ class Checker:
         lcov, result = directory / "lcov.info", directory / "diff-coverage.json"
         write_lcov(self.coverage.get(app, {}), lcov)
         env = {"DIFF_COVERAGE_LCOV": str(lcov), "DIFF_COVERAGE_JSON": str(result), "DIFF_COVERAGE_COMPARE_REF": self.compare_ref}
-        code, out_path = self._script(directory, P.active().diff_coverage_script, [app], env)
+        code, out_path = self._script(directory, P.active().diff_coverage_script, "diff-coverage", app, [app], env)
         report = F.read_json(result)
         if report is None:
             return [] if code == 0 else [Finding(app, "diff-coverage", "", "", F.clean(tail(out_path, 20_000), tail=True))]
@@ -421,7 +423,7 @@ class Checker:
 
     def specs_coverage(self) -> list[Finding]:
         directory = self._next("specs-coverage")
-        code, out_path = self._script(directory, P.active().specs_coverage_script, ["--json"])
+        code, out_path = self._script(directory, P.active().specs_coverage_script, "specs-coverage", args=["--json"])
         # stdout (the JSON line) and stderr (log lines) share the output file.
         for line in reversed(tail(out_path, 2_000_000).splitlines()):
             if line.startswith("{"):
@@ -436,19 +438,19 @@ class Checker:
         script = P.active().script(check)
         if script is None:
             return []
-        code, out_path = self._script(directory, script)
+        code, out_path = self._script(directory, script, check)
         return [] if code == 0 else [Finding("", check, "", "", F.clean(tail(out_path, 20_000), tail=True))]
 
 
 class _Timer:
-    """Records the wall time of one check under its label (the gate's time table per step)."""
+    """Records the wall time of one check under its label (the gate's time table per step): which check it was, for which app."""
 
-    def __init__(self, steps: list[dict[str, Any]], label: str) -> None:
-        self.steps, self.label = steps, label
+    def __init__(self, steps: list[dict[str, Any]], label: str, check: str, app: str) -> None:
+        self.steps, self.label, self.check, self.app = steps, label, check, app
 
     def __enter__(self) -> _Timer:
         self.started = time.monotonic()
         return self
 
     def __exit__(self, *exc: object) -> None:
-        self.steps.append({"step": self.label, "sec": round(time.monotonic() - self.started)})
+        self.steps.append({"step": self.label, "check": self.check, "app": self.app, "sec": round(time.monotonic() - self.started)})

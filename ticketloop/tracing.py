@@ -8,7 +8,8 @@ flow a span below its container run, a step of a nested flow below the step that
 An agent call is a span below the step that ran it, with what the call reported (agent.ended):
 model, tokens, cost as the CLI states it, turns, tool calls; each tool call a permission rule
 refused, and each that went for credentials (runner/telemetry.CREDENTIAL_HINT), is a span below
-it, so the collector can count them. These values come from the run
+it, so the collector can count them. Each check a gate primitive ran (checks.ended: lint, typecheck,
+tests ... per app) is a span below the step, with the time the run measured. These values come from the run
 container and are marked so (`ticketloop.reported_by = run`). The same call adds its tokens and
 stated cost to two counters (`ticketloop.agent.tokens` by type, `ticketloop.agent.cost_usd`) per
 project, job kind, role and model; the job sends them as deltas at its end.
@@ -252,6 +253,37 @@ def _agent(trace_: _Trace, attrs: dict[str, Any]) -> None:
     trace_.last_agent = (f"{context.trace_id:032x}", f"{context.span_id:016x}")
 
 
+def _checks(trace_: _Trace, attrs: dict[str, Any]) -> None:
+    """The gate checks of one primitive, one span each below the step that ran it (the collector counts them).
+
+    They ran one after the other and the last ended just now, so the spans are laid back to back from there."""
+    from opentelemetry import trace
+
+    checks = [item for item in attrs.get("checks") or [] if isinstance(item, dict)]
+    end = _now_ns()
+    start = end - int(sum(float(item["sec"]) for item in checks) * 1e9)
+    parent = next(reversed(trace_.steps.values()), None) or trace_.segment or trace_.root
+    tracer = trace_.provider.get_tracer(SERVICE)
+    for item in checks:
+        finish = start + int(float(item["sec"]) * 1e9)
+        name = str(item["check"])
+        app = str(item.get("app") or "")
+        span = tracer.start_span(
+            f"check {name} {app}".rstrip(),
+            context=trace.set_span_in_context(parent),
+            start_time=start,
+            attributes={
+                **trace_.common,
+                "ticketloop.span": "check",
+                "ticketloop.reported_by": "run",
+                "ticketloop.check": name,
+                "ticketloop.app": app,
+            },
+        )
+        span.end(end_time=finish)
+        start = finish
+
+
 def job_observer(event: Any) -> None:
     """Spans from the job's events; registered in observe.py."""
     global _current
@@ -290,6 +322,8 @@ def job_observer(event: Any) -> None:
             trace_.gate_rounds += 1
     elif event.name == "agent.ended":
         _agent(trace_, attrs)
+    elif event.name == "checks.ended":
+        _checks(trace_, attrs)
     elif event.name == "job.ended":
         _current = None
         _end_job(trace_, event)

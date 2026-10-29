@@ -168,13 +168,24 @@ class Coverage(unittest.TestCase):
 
 
 class Steps(unittest.TestCase):
-    def test_every_script_is_timed_under_its_step_name_and_taken_once(self):
+    def test_every_check_is_timed_on_its_own_with_its_kind_and_app_and_taken_once(self):
         with tempfile.TemporaryDirectory() as tmp:
             checker = checks.Checker(Path(tmp), Path(tmp) / "out", compare_ref="base", deadline=time.monotonic() + 600)
             with mock.patch.object(checks, "run_streamed", return_value=0):
                 checker.static("backend")
                 checker.specs_coverage()
-        self.assertEqual([s["step"] for s in checker.take_steps()], ["static-backend", "specs-coverage"])
+        taken = checker.take_steps()
+        self.assertEqual(
+            [(s["step"], s["check"], s["app"]) for s in taken],
+            [
+                ("static-backend-eslint", "eslint", "backend"),
+                ("static-backend-typecheck", "typecheck", "backend"),
+                ("static-backend-knip", "knip", "backend"),
+                ("static-backend-depcruise", "depcruise", "backend"),
+                ("specs-coverage", "specs-coverage", ""),
+            ],
+        )
+        self.assertTrue(all(isinstance(s["sec"], int) for s in taken))
         self.assertEqual(checker.take_steps(), [])
 
 

@@ -73,7 +73,23 @@ class Segment:
             raise PrimitiveError("crash" if error == "crash" else "infra", str(raw.get("detail") or ""))
         if primitive == "agent" and isinstance(raw.get("usage"), dict) and raw["usage"]:
             self._agent_ended(raw)
+        elif isinstance(raw.get("steps"), list):
+            self._checks_ended(raw["steps"])
         return raw
+
+    def _checks_ended(self, steps: list[Any]) -> None:
+        """How long each check of a gate primitive took, for the observers. Reported by the run: only names and seconds get through."""
+        checks = [
+            {"check": str(item["check"])[:40], "app": str(item.get("app") or "")[:40], "sec": float(item["sec"])}
+            for item in steps
+            if isinstance(item, dict)
+            and isinstance(item.get("check"), str)
+            and isinstance(item.get("sec"), (int, float))
+            and not isinstance(item.get("sec"), bool)
+            and item["sec"] >= 0
+        ]
+        if checks:
+            observe.emit("checks.ended", self.project, checks=checks)
 
     def _agent_ended(self, raw: dict[str, Any]) -> None:
         """What the agent call used and did, for the observers (ADR-0009). Reported by the run: never trusted beyond its types."""

@@ -58,6 +58,51 @@ class Call(unittest.TestCase):
             self.assertEqual(attrs["transcript"], Path(tmp) / "job" / "agent-x.transcript.jsonl")
             self.assertEqual(attrs["log_dir"], Path(tmp) / "logs")
 
+    def test_the_checks_of_a_gate_primitive_are_reported_by_name_app_and_seconds_only(self):
+        steps = [
+            {"step": "static-backend-eslint", "check": "eslint", "app": "backend", "sec": 31},
+            {"step": "tests-backend", "check": "tests", "app": "backend", "sec": 1204, "log": "secret output"},
+            {"step": "old-style", "sec": 3},
+            {"check": "tests", "app": "web", "sec": "slow"},
+            {"check": "tests", "app": "web", "sec": -1},
+            "not a dict",
+        ]
+        events = []
+        with (
+            tempfile.TemporaryDirectory() as tmp,
+            mock.patch.object(segment.observe, "emit", side_effect=lambda *a, **k: events.append((a, k))),
+        ):
+            run = segment.Segment(
+                box=BOX, job_dir=Path(tmp) / "job", log_path=Path(tmp) / "x.log", deadline=time.monotonic() + 600, project="shop"
+            )
+            with (
+                mock.patch.object(segment.sandbox, "put_file"),
+                mock.patch.object(segment.sandbox, "run_primitive", return_value=0),
+                mock.patch.object(segment.sandbox, "read_file", return_value=json.dumps({"timeout": False, "steps": steps})),
+            ):
+                run.call("verify")
+        (name, project), attrs = events[0]
+        self.assertEqual((name, project), ("checks.ended", "shop"))
+        self.assertEqual(
+            attrs["checks"],
+            [{"check": "eslint", "app": "backend", "sec": 31.0}, {"check": "tests", "app": "backend", "sec": 1204.0}],
+        )
+
+    def test_a_primitive_without_timed_checks_reports_none(self):
+        events = []
+        with (
+            tempfile.TemporaryDirectory() as tmp,
+            mock.patch.object(segment.observe, "emit", side_effect=lambda *a, **k: events.append((a, k))),
+        ):
+            run = segment.Segment(box=BOX, job_dir=Path(tmp) / "job", log_path=Path(tmp) / "x.log", deadline=time.monotonic() + 600)
+            with (
+                mock.patch.object(segment.sandbox, "put_file"),
+                mock.patch.object(segment.sandbox, "run_primitive", return_value=0),
+                mock.patch.object(segment.sandbox, "read_file", return_value=json.dumps({"steps": []})),
+            ):
+                run.call("verify")
+        self.assertEqual(events, [])
+
     def test_no_output_is_infra(self):
         with tempfile.TemporaryDirectory() as tmp, self.assertRaises(segment.PrimitiveError) as raised:
             self.call(Path(tmp), output=None, code=124)

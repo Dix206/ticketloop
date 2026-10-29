@@ -14,6 +14,7 @@ Events:
 - `segment.started` / `segment.ended`: one container run of a job (kind, key, + seconds, ok, outcome)
 - `step.started` / `step.ended`: path (e.g. implement › gate › fix) (+ does at the start; outcome, seconds at the end)
 - `agent.ended`: what an agent call used and did, as the run reported it (usage, transcript path, transcripts on/off, log_dir)
+- `checks.ended`: the gate checks one primitive ran, in order, as the run reported them (checks: check, app, sec)
 
 An observer must never fail the loop: its errors are logged and swallowed.
 """

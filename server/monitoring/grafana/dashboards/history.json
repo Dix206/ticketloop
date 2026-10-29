@@ -891,13 +891,179 @@
       ]
     },
     {
+      "id": 24,
+      "type": "table",
+      "title": "Gate checks",
+      "description": "What the hard gate spends its time on, check by check: lint, typecheck and the other static checks, tests, coverage, project scripts (per app). Time as the container measured it; only jobs run since this was added.",
+      "gridPos": {
+        "x": 0,
+        "y": 30,
+        "w": 24,
+        "h": 9
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "refId": "A",
+          "expr": "histogram_quantile(0.5, sum by (le, ticketloop_check, ticketloop_app) (increase(traces_span_metrics_duration_seconds_bucket{ticketloop_span=\"check\", ticketloop_project=~\"$project\", ticketloop_kind=~\"$kind\"}[$__range] anchored)))",
+          "instant": true,
+          "range": false,
+          "format": "table"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "refId": "B",
+          "expr": "histogram_quantile(0.9, sum by (le, ticketloop_check, ticketloop_app) (increase(traces_span_metrics_duration_seconds_bucket{ticketloop_span=\"check\", ticketloop_project=~\"$project\", ticketloop_kind=~\"$kind\"}[$__range] anchored)))",
+          "instant": true,
+          "range": false,
+          "format": "table"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "refId": "C",
+          "expr": "round(sum by (ticketloop_check, ticketloop_app) (increase(traces_span_metrics_calls_total{ticketloop_span=\"check\", ticketloop_project=~\"$project\", ticketloop_kind=~\"$kind\"}[$__range] anchored)))",
+          "instant": true,
+          "range": false,
+          "format": "table"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "refId": "D",
+          "expr": "sum by (ticketloop_check, ticketloop_app) (increase(traces_span_metrics_duration_seconds_sum{ticketloop_span=\"check\", ticketloop_project=~\"$project\", ticketloop_kind=~\"$kind\"}[$__range] anchored))",
+          "instant": true,
+          "range": false,
+          "format": "table"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "align": "auto",
+            "cellOptions": {
+              "type": "auto"
+            }
+          },
+          "unit": "s",
+          "decimals": 0
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Runs"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "none"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Total time"
+            },
+            "properties": [
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "gauge",
+                  "mode": "basic"
+                }
+              },
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "purple"
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "showHeader": true,
+        "cellHeight": "sm",
+        "sortBy": [
+          {
+            "displayName": "Total time",
+            "desc": true
+          }
+        ]
+      },
+      "transformations": [
+        {
+          "id": "merge",
+          "options": {}
+        },
+        {
+          "id": "filterByValue",
+          "options": {
+            "filters": [
+              {
+                "fieldName": "Value #A",
+                "config": {
+                  "id": "isNull",
+                  "options": {}
+                }
+              }
+            ],
+            "type": "exclude",
+            "match": "any"
+          }
+        },
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": {
+              "Time": true
+            },
+            "indexByName": {
+              "ticketloop_check": 0,
+              "ticketloop_app": 1,
+              "Value #C": 2,
+              "Value #A": 3,
+              "Value #B": 4,
+              "Value #D": 5
+            },
+            "renameByName": {
+              "ticketloop_check": "Check",
+              "ticketloop_app": "App",
+              "Value #A": "Median",
+              "Value #B": "p90",
+              "Value #C": "Runs",
+              "Value #D": "Total time"
+            }
+          }
+        }
+      ]
+    },
+    {
       "id": 10,
       "type": "bargauge",
       "title": "Tokens by project and role",
       "description": "All tokens of the agent calls (input, output, reasoning, cache read and write), as the runs reported them.",
       "gridPos": {
         "x": 0,
-        "y": 30,
+        "y": 39,
         "w": 12,
         "h": 9
       },
@@ -961,7 +1127,7 @@
       "description": "Per model: agent calls and their tokens. Stated cost: what the CLI reports (Claude Code at list price; opencode subscriptions report 0). Shadow price: the tokens at today's API prices from prices.yaml (python -m ticketloop prices).",
       "gridPos": {
         "x": 12,
-        "y": 30,
+        "y": 39,
         "w": 12,
         "h": 9
       },
@@ -1162,7 +1328,7 @@
       "description": "denied: a permission rule refused the call. flagged: the call went for an env file, the process environment or a credential, refused or not (an alert fires). The current bar appears once its interval has ended.",
       "gridPos": {
         "x": 0,
-        "y": 39,
+        "y": 48,
         "w": 12,
         "h": 8
       },
@@ -1223,7 +1389,7 @@
       "description": "Which role tried which tool how often. What exactly it tried is in the job's transcript.",
       "gridPos": {
         "x": 12,
-        "y": 39,
+        "y": 48,
         "w": 12,
         "h": 8
       },
@@ -1292,7 +1458,7 @@
       "collapsed": false,
       "gridPos": {
         "x": 0,
-        "y": 47,
+        "y": 56,
         "w": 24,
         "h": 1
       },
@@ -1305,7 +1471,7 @@
       "description": "What the agents' tokens in the range would cost at today's API list prices (prices.yaml from models.dev). The loop pays subscriptions; this makes job kinds, roles and projects comparable.",
       "gridPos": {
         "x": 0,
-        "y": 48,
+        "y": 57,
         "w": 6,
         "h": 4
       },
@@ -1366,7 +1532,7 @@
       "description": "Shadow price per finished job in the range.",
       "gridPos": {
         "x": 6,
-        "y": 48,
+        "y": 57,
         "w": 6,
         "h": 4
       },
@@ -1427,7 +1593,7 @@
       "description": "Models that used tokens but have no price: they count with what their CLI stated (often 0). Run `python -m ticketloop prices` on the server, or add them to prices.yaml by hand.",
       "gridPos": {
         "x": 12,
-        "y": 48,
+        "y": 57,
         "w": 6,
         "h": 4
       },
@@ -1491,7 +1657,7 @@
       "description": "Minutes in the range in which a model was paused for every project after it hit its quota.",
       "gridPos": {
         "x": 18,
-        "y": 48,
+        "y": 57,
         "w": 6,
         "h": 4
       },
@@ -1555,7 +1721,7 @@
       "description": "Shadow price per bar, by project. The current bar appears once its interval has ended.",
       "gridPos": {
         "x": 0,
-        "y": 52,
+        "y": 61,
         "w": 12,
         "h": 8
       },
@@ -1613,7 +1779,7 @@
       "description": "Which role in which project the tokens go to, at today's API prices.",
       "gridPos": {
         "x": 12,
-        "y": 52,
+        "y": 61,
         "w": 12,
         "h": 8
       },
@@ -1677,7 +1843,7 @@
       "description": "All tokens per provider in fixed windows, whatever the time range above: the windows subscriptions count in (Claude: 5 hours and a week). Compare with the plan's limits.",
       "gridPos": {
         "x": 0,
-        "y": 60,
+        "y": 69,
         "w": 12,
         "h": 7
       },
@@ -1771,7 +1937,7 @@
       "description": "Minutes each model was paused after hitting its quota. Empty: no pause in the last 7 days.",
       "gridPos": {
         "x": 12,
-        "y": 60,
+        "y": 69,
         "w": 12,
         "h": 7
       },
@@ -1847,7 +2013,7 @@
       "description": "The last 50 jobs. Click a trace id for the job's detail: its trace, its agent calls with tokens, and the transcripts.",
       "gridPos": {
         "x": 0,
-        "y": 67,
+        "y": 76,
         "w": 24,
         "h": 10
       },
