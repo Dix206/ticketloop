@@ -309,7 +309,7 @@
       "id": 3,
       "type": "logs",
       "title": "Transcripts",
-      "description": "What the agents said and did, in order: text, tool calls (→), results, refusals (DENIED), calls that went for credentials (FLAGGED), errors. Redacted on the server before it was stored.",
+      "description": "What the agents said and did, in order: text, tool calls (→), results, refusals (DENIED), calls that went for credentials (FLAGGED), errors. Redacted on the server before it was stored. The id may lack its leading zeros (Tempo's search drops them); the filter takes both.",
       "gridPos": {
         "x": 0,
         "y": 35,
@@ -328,7 +328,7 @@
           },
           "refId": "A",
           "queryType": "range",
-          "expr": "{source=\"transcript\"} | trace_id=\"${trace_id}\" | json | line_format \"{{.role}}  {{if eq .entry \\\"tool\\\"}}→ {{.tool}} {{.text}}{{else if eq .entry \\\"denied\\\"}}DENIED {{.tool}} {{.text}}{{else if eq .entry \\\"flagged\\\"}}FLAGGED {{.tool}} {{.text}}{{else if eq .entry \\\"error\\\"}}ERROR {{.text}}{{else if eq .entry \\\"result\\\"}}   {{.text}}{{else}}{{.text}}{{end}}\""
+          "expr": "{source=\"transcript\"} | trace_id=~\"0*${trace_id}\" | json | line_format \"{{.role}}  {{if eq .entry \\\"tool\\\"}}→ {{.tool}} {{.text}}{{else if eq .entry \\\"denied\\\"}}DENIED {{.tool}} {{.text}}{{else if eq .entry \\\"flagged\\\"}}FLAGGED {{.tool}} {{.text}}{{else if eq .entry \\\"error\\\"}}ERROR {{.text}}{{else if eq .entry \\\"result\\\"}}   {{.text}}{{else}}{{.text}}{{end}}\""
         }
       ],
       "options": {
