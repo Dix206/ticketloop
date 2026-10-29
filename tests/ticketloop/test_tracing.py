@@ -172,6 +172,7 @@ class TracingTest(unittest.TestCase):
         self.assertEqual(denied.parent.span_id, agent.context.span_id)
         self.assertEqual((f"{agent.context.trace_id:032x}", f"{agent.context.span_id:016x}"), (trace_id, span_id))
         self.assertAlmostEqual((agent.end_time - agent.start_time) / 1e9, 12.5, places=3)
+        self.assertEqual(agent.attributes["ticketloop.step"], "review › agent")
         self.assertEqual(agent.attributes["gen_ai.request.model"], "m-review")
         self.assertEqual(agent.attributes["gen_ai.usage.input_tokens"], 100)
         self.assertEqual(agent.attributes["ticketloop.tokens.cache_read"], 900)

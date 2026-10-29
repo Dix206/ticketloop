@@ -185,6 +185,7 @@ def _agent(trace_: _Trace, attrs: dict[str, Any]) -> None:
     start = end - int(float(seconds) * 1e9) if isinstance(seconds, (int, float)) and seconds > 0 else end
     # The step that called the agent primitive is the innermost open one.
     parent = next(reversed(trace_.steps.values()), None) or trace_.segment or trace_.root
+    step = " › ".join(next(reversed(trace_.steps), ()))
     role, model = str(usage.get("role") or ""), str(usage.get("model") or "")
     from opentelemetry import trace
 
@@ -197,6 +198,7 @@ def _agent(trace_: _Trace, attrs: dict[str, Any]) -> None:
             **trace_.common,
             "ticketloop.span": "agent",
             "ticketloop.reported_by": "run",
+            "ticketloop.step": step,
             "ticketloop.role": role,
             "ticketloop.cli": str(usage.get("cli") or ""),
             "gen_ai.request.model": model,

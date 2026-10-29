@@ -2048,7 +2048,7 @@
                 "value": [
                   {
                     "title": "Job detail: trace, agent calls, transcripts",
-                    "url": "/d/ticketloop-job?var-trace_id=${__value.raw}&from=now-90d&to=now"
+                    "url": "/d/ticketloop-job?var-trace_id=${__value.raw}&from=now-89d&to=now"
                   }
                 ]
               }
