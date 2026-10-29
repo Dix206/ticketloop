@@ -193,7 +193,7 @@ stack down, jobs run as before. Grafana, Prometheus, Loki, Tempo, Alloy and the 
 Collector run as Docker Compose project `ticketloop-monitoring` from `server/monitoring/`, about
 2.5 GB of memory at most.
 
-Dashboards:
+Dashboards (a guide to what each tile shows and means: [monitoring-guide.md](monitoring-guide.md)):
 
 - **ticketloop · Now**: what runs, waiting items, live log, server.
 - **ticketloop · History**: jobs over time, results, duration per job kind split into agent,
