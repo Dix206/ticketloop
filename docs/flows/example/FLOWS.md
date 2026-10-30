@@ -79,17 +79,17 @@ flowchart LR
     openPR -. no .-> epicToFinish
     workPR -. nothing to do .-> epicToFinish
 
-    epicToFinish{"Epic whose subissues<br/>are all done and which<br/>has no PR yet?"}
+    epicToFinish{"Epic whose sub-issues<br/>are all done and which<br/>has no PR yet?"}
     finishEpic("Create epic PR and refactor: Job epic-finish")
     epicToFinish -. yes .-> finishEpic
     epicToFinish -. no .-> openSubissues
 
-    openSubissues{"Open subissue of an<br/>epic that is ready for<br/>agent?"}
-    implementSubissue("Implement subissue: Job implement-subissue")
+    openSubissues{"Open sub-issue of an<br/>epic that is ready for<br/>agent?"}
+    implementSubissue("Implement sub-issue: Job implement-subissue")
     openSubissues -. yes .-> implementSubissue
     openSubissues -. no .-> openMainIssue
 
-    openMainIssue{"Open issue without<br/>parent and without<br/>subissues that is<br/>ready for agent?"}
+    openMainIssue{"Open issue without<br/>parent and without<br/>sub-issues that is<br/>ready for agent?"}
     implementMainIssue("Implement main issue: Job implement-issue")
     openMainIssue -. yes .-> implementMainIssue
     openMainIssue -. no .-> nothing
@@ -107,8 +107,8 @@ flowchart LR
 The jobs take care of everything else themselves:
 
 - `epic-finish`: creates the epic PR and reworks the code. If it has tried twice without a PR, it sets `needs-human`.
-- `implement-subissue`: creates the epic branch from develop if it is missing, implements from the epic branch and opens the PR into the epic. There is no branch review here; the epic PR does that later.
-- `implement-issue`: implements from develop, then does branch review and refactoring, and only then opens the PR into develop.
+- `implement-subissue`: creates the epic branch from the integration branch if it is missing, implements from the epic branch and opens the PR into the epic. There is no branch review here; the epic PR does that later.
+- `implement-issue`: implements from the integration branch, then does branch review and refactoring, and only then opens the PR into the integration branch.
 
 **Conditions of the questions**
 
@@ -118,9 +118,9 @@ The jobs take care of everything else themselves:
 |---|---|
 | `workflowChanges` | The workflow picture that the core draws with the project's configuration differs from the one on the integration branch, or an outdated proposal (branch and PR) is still open. |
 | `openPR` | The PR is open and belongs to an issue (task branch, standalone branch or epic branch). It has no label `needs-human`, and no job is running for it. Several matches: in turn, smallest PR number first. |
-| `epicToFinish` | The issue has subissues and **all** are closed. There is no PR from the epic branch to develop yet and no merged one. It has a valid branch name, is not `needs-human`, has no open "blocked by" dependency, and no job is running on it. Several matches: smallest number first. |
+| `epicToFinish` | The issue has sub-issues and **all** are closed. There is no PR from the epic branch to the integration branch yet and no merged one. It has a valid branch name, is not `needs-human`, has no open "blocked by" dependency, and no job is running on it. Several matches: smallest number first. |
 | `openSubissues` | Ready for the agent, has a parent issue (an epic), and this epic has a valid branch name and is not `needs-human`. Whether the epic branch already exists does not matter: the job creates it. Several matches: smallest number first. |
-| `openMainIssue` | Ready for the agent, has neither parent nor subissues. Several matches: smallest number first. |
+| `openMainIssue` | Ready for the agent, has neither parent nor sub-issues. Several matches: smallest number first. |
 
 **Effect of actions and jobs**
 
@@ -129,15 +129,15 @@ The jobs take care of everything else themselves:
 | `updateWorkflowChart` | Proposes the drawn workflow picture on the branch `ticketloop/flows` (`FLOWS.md`, `FLOWS.html`, `mermaid.min.js`) and keeps exactly one PR open for it, which a human merges. If the picture on the integration branch is already current, PR and branch are removed again. |
 | `finishEpic` | Starts `epic-finish`: the epic PR is opened only after refactoring and the hard gate. On the epic, `finish_attempts` goes up; after two attempts without a PR it gets `needs-human`. |
 | `implementSubissue` | Starts `implement-subissue`: removes `agent:ready`, sets `agent:running` and comments on the run. The branch comes from the epic branch (created if needed), the result is a PR into the epic. If the run fails, the issue gets `needs-human` and a postmortem comment; if it hits the model limit, it goes back into the queue (`agent:ready`, `retry_after`). |
-| `implementMainIssue` | Starts `implement-issue`: like the subissue, but the branch comes from develop. The branch is refactored and checked before the PR, and the PR goes into the integration branch. |
+| `implementMainIssue` | Starts `implement-issue`: like the sub-issue, but the branch comes from the integration branch. The branch is refactored and checked before the PR, and the PR goes into the integration branch. |
 
 **Jobs**
 
 | Node | Job | Models | Counters | Time limit | Chaining | Container |
 |---|---|---|---|---|---|---|
-| `finishEpic` | `epic-finish` | branch_reviewer `opus`, fixer `opencode-go/deepseek-v4.1-flash` | `finish_attempts` | 9 h | – | `branch-review` |
-| `implementSubissue` | `implement-subissue` | implementer `opencode-go/deepseek-v4.1-flash`, fixer `opencode-go/deepseek-v4.1-flash` | – | 9 h | – | `sync` → `implement` |
-| `implementMainIssue` | `implement-issue` | implementer `opencode-go/deepseek-v4.1-flash`, fixer `opencode-go/deepseek-v4.1-flash`, branch_reviewer `opus` | – | 18 h | two agent steps in one container | `implement` → `branch-review` |
+| `finishEpic` | `epic-finish` | branch_reviewer `opus`, fixer `opencode-go/deepseek-v4.1-flash` | `finish_attempts` | 9 h | none | `branch-review` |
+| `implementSubissue` | `implement-subissue` | implementer `opencode-go/deepseek-v4.1-flash`, fixer `opencode-go/deepseek-v4.1-flash` | none | 9 h | none | `sync` → `implement` |
+| `implementMainIssue` | `implement-issue` | implementer `opencode-go/deepseek-v4.1-flash`, fixer `opencode-go/deepseek-v4.1-flash`, branch_reviewer `opus` | none | 18 h | two agent steps in one container | `implement` → `branch-review` |
 
 ## Cleanup
 
@@ -183,13 +183,13 @@ flowchart LR
     readyStale -. no .-> flowsForeign
     unmarkReady --> flowsForeign
 
-    flowsForeign{"Flows PR that changes<br/>more than the image<br/>files?"}
+    flowsForeign{"Flows PR that changes<br/>more than the picture<br/>files?"}
     flowsHuman("Set needs-human + comment why")
     flowsForeign -. yes .-> flowsHuman
     flowsForeign -. no .-> flowsUnmarked
     flowsHuman --> flowsUnmarked
 
-    flowsUnmarked{"Flows PR that changes<br/>only image files and<br/>has no<br/>live-verification<br/>status yet?"}
+    flowsUnmarked{"Flows PR that changes<br/>only picture files and<br/>has no<br/>live-verification<br/>status yet?"}
     markFlowsPr("Status live-verification: success (not applicable)")
     flowsUnmarked -. yes .-> markFlowsPr
     flowsUnmarked -. no .-> ende
@@ -207,11 +207,11 @@ flowchart LR
 |---|---|
 | `crashed` | The issue has the label `agent:running`, but no job is running on it (the run crashed: crash, OOM, restart). The action discards the ticket's branch if there is no open PR for it, removes `agent:running`, sets `agent:ready` and comments. |
 | `contractInvalid` | The issue has `agent:ready`, but its text violates the project's contract (section `## Agent` with `type`, depending on the strategy `reqs` or acceptance criteria). The action removes `agent:ready`, sets `needs-human` and comments the reason and format. A human corrects it, removes `needs-human` and sets `agent:ready`. |
-| `epicNameInvalid` | An epic (issue with subissues or with `- epic:` in its text) that has no valid branch name `- epic: epic/<slug>` and is not yet `needs-human`. |
+| `epicNameInvalid` | An epic (issue with sub-issues or with `- epic:` in its text) that has no valid branch name `- epic: epic/<slug>` and is not yet `needs-human`. |
 | `mergedIssue` | An open issue whose task PR was recently merged and for which no PR is open any more, or an epic whose epic PR was merged. The action removes `agent:running` and `agent:ready` and closes the issue with a comment. |
 | `readyStale` | An open PR has the label `ready-for-merge`, but its head is a different one from the head at which it was set (marker `ready_sha`). The label then no longer applies. |
-| `flowsForeign` | The PR from branch `ticketloop/flows` to develop changes more than `FLOWS.md`, `FLOWS.html` and `mermaid.min.js`, and is not yet `needs-human`. The supervisor proposes only these files; other changes come from someone else. |
-| `flowsUnmarked` | The flows PR changes only the image files, is not `needs-human` and has no status `live-verification: success` on its head yet. Setting it keeps a required live verification from blocking a PR that only changes the image. |
+| `flowsForeign` | The PR from branch `ticketloop/flows` to the integration branch changes more than `FLOWS.md`, `FLOWS.html` and `mermaid.min.js`, and is not yet `needs-human`. The supervisor proposes only these files; other changes come from someone else. |
+| `flowsUnmarked` | The flows PR changes only the picture files, is not `needs-human` and has no status `live-verification: success` on its head yet. Setting it keeps a required live verification from blocking a PR that only changes the picture. |
 
 **Effect of actions and jobs**
 
@@ -222,12 +222,12 @@ flowchart LR
 | `epicHuman` | Sets `needs-human` on the epic and comments that the branch name `- epic: epic/<slug>` is missing or invalid. |
 | `closeIssue` | Removes `agent:running` and `agent:ready`, comments and closes the issue. For an epic it remembers `merged` in the marker. |
 | `unmarkReady` | Removes `ready-for-merge` and forgets the remembered head (`ready_sha`). |
-| `flowsHuman` | Sets `needs-human` on the flows PR and comments that it changes more than the image files. |
+| `flowsHuman` | Sets `needs-human` on the flows PR and comments that it changes more than the picture files. |
 | `markFlowsPr` | Sets the status `live-verification: success` on the head of the flows PR with the note "not applicable". |
 
 ## Handle PR
 
-Applies to every open PR the tick asks about (see Tick). There are three kinds: a **sub-PR** (a task of an epic, goes into the epic branch) and two **main PRs** that go into the integration branch, the **standalone PR** (a task without an epic) and the **epic PR** (all subissues of an epic together). Everything is the same up to the review; after it, the sub-PR parts ways with the main PRs.
+Applies to every open PR the tick asks about (see Tick). There are three kinds: a **sub-PR** (a task of an epic, goes into the epic branch) and two **main PRs** that go into the integration branch, the **standalone PR** (a task without an epic) and the **epic PR** (all sub-issues of an epic together). Everything is the same up to the review; after it, the sub-PR parts ways with the main PRs.
 
 A job ends the PR's path, and so does every action. "Nothing to do" means: nothing happens for this PR in this tick, and the tick checks the next one. `Set needs-human` appears several times in the drawing; the reason hangs on the question before it (see table).
 
@@ -334,7 +334,7 @@ The reason for `Set needs-human` (node `human`) hangs on the question the path c
 |---|---|
 | `conflict` | GitHub reports the PR's merge state as `dirty` (conflict with the base). |
 | `resolverLeft` | The PR has fewer resolver attempts stored than the setting `limits.resolver_attempts` allows. |
-| `restartsLeft` | A sub-PR or standalone PR of an issue, and the PR has fewer restarts stored than `limits.restarts` allows. An epic PR is never discarded (it carries the work of all subissues); it goes to `needs-human`. |
+| `restartsLeft` | A sub-PR or standalone PR of an issue, and the PR has fewer restarts stored than `limits.restarts` allows. An epic PR is never discarded (it carries the work of all sub-issues); it goes to `needs-human`. |
 | `behind` | The PR goes into the integration branch (standalone PR or epic PR) and its branch is behind it (the project's rules require the current state). The action updates the branch via GitHub. For the epic PR (protected branch), the supervisor merges the integration branch into the epic branch itself. A conflict there shows up in the next tick as `conflict`. |
 | `isPipelineRunning` | At least one check of the head is running (`pending`). For a PR into the integration branch, "no check reported yet" also counts as running. For a sub-PR it does not (there are projects without checks there). The `live-verification` status does not count. |
 | `pipelineError` | At least one check is red (`failure`, `cancelled`, `timed_out`, `action_required`, `error`, `startup_failure`), or the head's live review failed (status `live-verification` is `failure` or `error`). A failed live review is thus a red check named `live-verification`. |
@@ -363,7 +363,7 @@ The reason for `Set needs-human` (node `human`) hangs on the question the path c
 | `startLiveReview` | Starts `live-review`: the verifier drives through the app, a comment shows verdict, steps and screenshots, and the status `live-verification` is set. A failure is a red check. The counter `live_attempts` runs per head. |
 | `markAsReady4Merge` | Sets the label `ready-for-merge`, remembers the head (`ready_sha`) and comments. If the label is already set for this head, nothing happens. |
 
-**Einstellungen**
+**Settings**
 
 | Node | Setting | Value | Meaning |
 |---|---|---|---|
@@ -377,10 +377,10 @@ The reason for `Set needs-human` (node `human`) hangs on the question the path c
 
 | Node | Job | Models | Counters | Time limit | Chaining | Container |
 |---|---|---|---|---|---|---|
-| `resolve` | `resolve` | resolver `opencode-go/deepseek-v4-pro`, fixer `opencode-go/deepseek-v4.1-flash` | `resolver_attempts` | 9 h | – | `resolve` |
-| `pipelineErrorFix` | `pipeline-error-fix` | implementer `opencode-go/deepseek-v4.1-flash`, fixer `opencode-go/deepseek-v4.1-flash` | `fix_attempts`, `fix_rounds` | 9 h | – | `pr-fix` |
+| `resolve` | `resolve` | resolver `opencode-go/deepseek-v4-pro`, fixer `opencode-go/deepseek-v4.1-flash` | `resolver_attempts` | 9 h | none | `resolve` |
+| `pipelineErrorFix` | `pipeline-error-fix` | implementer `opencode-go/deepseek-v4.1-flash`, fixer `opencode-go/deepseek-v4.1-flash` | `fix_attempts`, `fix_rounds` | 9 h | none | `pr-fix` |
 | `fixComments` | `fix-comments` | implementer `opencode-go/deepseek-v4.1-flash`, fixer `opencode-go/deepseek-v4.1-flash` | `comment_rounds` | 9 h | runs right after `review` in the same container, if the tick would start it then | `review-fix` |
-| `review` | `review` | reviewer `opencode-go/gpt-6-luna` | – | 18 h | then `fix-comments` in the same container, if the tick would start it next | `review` |
+| `review` | `review` | reviewer `opencode-go/gpt-6-luna` | none | 18 h | then `fix-comments` in the same container, if the tick would start it next | `review` |
 | `prDescribe` | `pr-describe` | describer `opus` | `described` | 18 h | then `live-review` in the same container, if the tick would start it next | `pr-describe` |
 | `startLiveReview` | `live-review` | verifier `opus` | `live`, `live_attempts` | 9 h | runs right after `pr-describe` in the same container, if the tick would start it then | `live-verify` |
 
@@ -392,9 +392,9 @@ The diagrams show the **functional** flow. Technical errors and bookkeeping (cou
 
 | Job | Started by | Changes code? |
 |---|---|---|
-| `implement-issue` | Tick: Main Issue | yes (branch, PR) |
-| `implement-subissue` | Tick: Subissue | yes (branch, PR) |
-| `epic-finish` | Tick: Finish epic | yes (refactoring) |
+| `implement-issue` | Tick: main issue | yes (branch, PR) |
+| `implement-subissue` | Tick: sub-issue | yes (branch, PR) |
+| `epic-finish` | Tick: finish epic | yes (refactoring) |
 | `resolve` | Handle PR: Merge conflict | yes |
 | `pipeline-error-fix` | Handle PR: Pipeline error | yes |
 | `fix-comments` | Handle PR: Open review threads | yes |
@@ -402,7 +402,7 @@ The diagrams show the **functional** flow. Technical errors and bookkeeping (cou
 | `pr-describe` | Handle PR: PR description missing | no (only writes the PR text) |
 | `live-review` | Handle PR: Live review | no (read only) |
 
-Also: the **Frame** that every job shares, the **Hard Gate** that all jobs that change code use, and at the end the **actions** without a slot.
+Also: the **Frame** that every job shares, the **Hard gate** that all jobs that change code use, and at the end the **actions** without a slot.
 
 ### Frame
 
@@ -435,8 +435,8 @@ Technical errors can occur at any step of any job and are therefore drawn nowher
 | Error | What happens |
 |---|---|
 | Container or infrastructure failed (container gone, services not ready) | New container, up to `infra_retries` times. The counter from the frame is given back, so that a pure infrastructure error does not use up a round. After that: error as below. |
-| Model limit reached | The model is paused for **all** projects (`rate_limit_pause_sec`), the item goes back into the queue (`retry_after` in the marker, for issues `ready` again), comment with the earliest next attempt. No `needs-human`. |
-| Time budget used up (`gate_timeout_sec`) | Counts as "Hard Gate not green". |
+| Model limit reached | The model is paused for **all** projects (`rate_limit_pause_sec`), the item goes back into the queue (`retry_after` in the marker, for issues `agent:ready` again), comment with the earliest next attempt. No `needs-human`. |
+| Time budget used up (`gate_timeout_sec`) | Counts as "hard gate not green". |
 | Crash in the job (unexpected exception) | Like any failed job: push the state of the branch, label `needs-human`, postmortem comment with log and output. |
 
 Anything listed as "failed" in the functional branches below (gate red, nothing committed) also counts as failed. The result there is the same postmortem.
@@ -447,17 +447,17 @@ Applies to **all** jobs: in the container, the respective state is cloned and th
 
 | Job | Before the run | After the run |
 |---|---|---|
-| `implement-issue` | Remove label `ready`, set `agent:running`, comment "Run started" with branch, log and container. Clone at develop. | Marker on the PR (`run_id`, `restarts`). Remove `agent:running`. |
+| `implement-issue` | Remove label `agent:ready`, set `agent:running`, comment "Run started" with branch, log and container. Clone at the integration branch. | Marker on the PR (`run_id`, `restarts`). Remove `agent:running`. |
 | `implement-subissue` | As above. Clone at the epic branch. | As above. |
 | `epic-finish` | Marker on the epic: `finish_attempts` + 1. Clone at the epic branch. | Marker on the epic: `pr` = number (a merged epic PR closes the epic). Marker on the PR: `epic` = number of the epic. |
-| `resolve` | Marker: `resolver_attempts` + 1. Clone at the PR head. | – |
+| `resolve` | Marker: `resolver_attempts` + 1. Clone at the PR head. | nothing |
 | `pipeline-error-fix` | Marker: per red check `fix_attempts` + 1, the round in `fix_rounds`. Collect logs and reports of the red checks and turn them into findings. Clone at the PR head. | Marker: remember the findings digest and the commit range (`last_fix_range`). |
-| `fix-comments` | Marker: comment rounds + 1. Clone at the PR head. | – |
-| `review` | Status `agent-review: pending` ("Reviewer running"). Checkout of the head. | – (the status on the head is the result) |
+| `fix-comments` | Marker: comment rounds + 1. Clone at the PR head. | nothing |
+| `review` | Status `agent-review: pending` ("Reviewer running"). Checkout of the head. | nothing; the status on the head is the result |
 | `pr-describe` | Checkout of the head, without installation. | Marker: `described` = `true`. The header line `Closes #n` or `Epic #n` and the provenance block stay in the new text. |
 | `live-review` | Marker: `live[Head]` = `running`, `live_attempts[Head]` + 1. Checkout of the head. | Marker: `live[Head]` = `pass` or `fail`. |
 
-### Hard Gate
+### Hard gate
 
 The loop that every job with a code change goes through before the push (in code `GATE` in `jobflows.py`). Technical branches (services not ready, time budget, stack died) are left out, see Frame.
 
@@ -505,11 +505,9 @@ flowchart TB
 | `fix` | The fixer gets all findings and fixes them, the changes are committed. If it changed nothing, it still costs a round. |
 | `recheck` | Autofix, then the red and the changed files are checked again. Red files run once more (flaky). If only flaky is red afterwards, the gate counts as green. |
 
-Details that are not drawn: red files are run once more (flaky). If **only** flaky is red afterwards, the gate counts as green. If the fixer changed nothing, it still costs a round. If the same finding has persisted three times, the loop stops.
-
 ### implement-issue
 
-For an issue without a parent and without subissues. The branch review (refactoring) runs **in the same job before the PR is opened**, because no epic takes it over later.
+For an issue without a parent and without sub-issues. The branch review (refactoring) runs **in the same job before the PR is opened**, because no epic takes it over later.
 
 ```mermaid
 %%{init: {"theme": "base", "securityLevel": "loose", "flowchart": {"curve": "linear", "htmlLabels": true}, "themeVariables": {"lineColor": "#3f3f46", "clusterBkg": "#f3faff", "clusterBorder": "#bae6fd"}}}%%
@@ -530,13 +528,13 @@ flowchart TB
         commit("Commit")
         implementer --> commit
         commit --> committed{"Did the agent commit<br/>anything?"}
-        committed -. yes .-> gate[["Hard Gate"]]
+        committed -. yes .-> gate[["Hard gate"]]
         gate --> gateOk{"Gate green?"}
         gateOk -. yes .-> merge
-        merge{"Can develop be merged?"}
+        merge{"Can the integration<br/>branch be merged?"}
         merge -. yes .-> refactor
         refactor{{"Refactoring agent"}}
-        refactor --> gate2[["Hard Gate"]]
+        refactor --> gate2[["Hard gate"]]
         gate2 --> gate2Ok{"Gate green?"}
     end
     labels --> implementer
@@ -562,15 +560,15 @@ flowchart TB
 | `labels` | Removes the label `agent:ready`, sets `agent:running` and comments that the run has started. |
 | `implementer` | The agent gets the issue text and implements the task. |
 | `refactor` | Branch review: the agent revises the diff of the branch, the changes are committed. |
-| `conflict` | Sets `needs-human` and comments that develop cannot be merged. |
+| `conflict` | Sets `needs-human` and comments that the integration branch cannot be merged. |
 | `failed` | Sets `needs-human`, removes `agent:running` and comments the reason. |
-| `openPr` | Pushes the branch and opens the PR into develop: title with issue number, body with `Closes #n`. |
+| `openPr` | Pushes the branch and opens the PR into the integration branch: title with issue number, body with `Closes #n`. |
 
-After the refactoring the Hard Gate runs once more: the refactoring changes code, and a red pipeline costs more fix rounds than a gate run.
+After the refactoring the hard gate runs once more: the refactoring changes code, and a red pipeline costs more fix rounds than a gate run.
 
 ### implement-subissue
 
-For a subissue of an epic. The epic branch is created if needed, and develop is merged into the epic before every ticket.
+For a sub-issue of an epic. The epic branch is created if needed, and the integration branch is merged into the epic before every ticket.
 
 ```mermaid
 %%{init: {"theme": "base", "securityLevel": "loose", "flowchart": {"curve": "linear", "htmlLabels": true}, "themeVariables": {"lineColor": "#3f3f46", "clusterBkg": "#f3faff", "clusterBorder": "#bae6fd"}}}%%
@@ -588,14 +586,14 @@ flowchart TB
     labels --> exists
 
     exists{"Does the epic branch<br/>exist on GitHub?"}
-    create("Create epic branch from develop")
+    create("Create epic branch from the integration branch")
     exists -. no .-> create
     exists -. yes .-> sync
     create --> sync
 
     subgraph container["In container"]
-        sync("Merge develop into the epic")
-        syncOk{"Can develop be merged?"}
+        sync("Merge the integration branch into the epic")
+        syncOk{"Can the integration<br/>branch be merged?"}
         sync --> syncOk
         syncOk -. no .-> skip("Skip sync")
         syncOk -. yes .-> pushEpic("Push epic branch")
@@ -605,7 +603,7 @@ flowchart TB
         pushEpic --> implementer
         implementer --> commit
         commit --> committed{"Did the agent commit<br/>anything?"}
-        committed -. yes .-> gate[["Hard Gate"]]
+        committed -. yes .-> gate[["Hard gate"]]
         gate --> gateOk{"Gate green?"}
     end
 
@@ -625,7 +623,7 @@ flowchart TB
 | Node | Effect |
 |---|---|
 | `labels` | Removes the label `agent:ready`, sets `agent:running` and comments that the run has started. |
-| `sync` | `git merge` of develop into the epic branch, no agent. |
+| `sync` | `git merge` of the integration branch into the epic branch, no agent. |
 | `skip` | The merge failed. The conflicts are left for the epic PR, the job continues without the sync. |
 | `implementer` | The agent gets the issue text and the epic text and implements the task. |
 | `failed` | Sets `needs-human`, removes `agent:running` and comments the reason. |
@@ -637,7 +635,7 @@ Notes:
 
 ### epic-finish
 
-All subissues of an epic are done. The job brings them together, revises the code as a whole and opens the epic PR.
+All sub-issues of an epic are done. The job brings them together, revises the code as a whole and opens the epic PR.
 
 ```mermaid
 %%{init: {"theme": "base", "securityLevel": "loose", "flowchart": {"curve": "linear", "htmlLabels": true}, "themeVariables": {"lineColor": "#3f3f46", "clusterBkg": "#f3faff", "clusterBorder": "#bae6fd"}}}%%
@@ -652,10 +650,10 @@ flowchart TB
     start(("Job starts"))
 
     subgraph container["In container"]
-        merge{"Can develop be merged?"}
+        merge{"Can the integration<br/>branch be merged?"}
         merge -. yes .-> refactor
         refactor{{"Refactoring agent"}}
-        refactor --> gate[["Hard Gate"]]
+        refactor --> gate[["Hard gate"]]
         gate --> gateOk{"Gate green?"}
     end
     start --> merge
@@ -676,9 +674,9 @@ flowchart TB
 | Node | Effect |
 |---|---|
 | `refactor` | Branch review: the agent revises the diff of the whole epic, the changes are committed. |
-| `conflict` | Sets `needs-human` and comments that develop cannot be merged. |
+| `conflict` | Sets `needs-human` and comments that the integration branch cannot be merged. |
 | `gateRed` | Sets `needs-human` and comments that the gate is red after the refactoring. |
-| `openPr` | Pushes the epic branch and opens the epic PR into develop: list of subissues, journeys or live verification, note that it is not merged automatically. |
+| `openPr` | Pushes the epic branch and opens the epic PR into the integration branch: list of sub-issues, journeys or live verification, note that it is not merged automatically. |
 
 The limit applies in the job: if `epic-finish` has already ended twice without a PR (marker `finish_attempts`), it sets `needs-human` instead of starting again. If the epic PR already exists, it is reused instead of created anew.
 
@@ -705,7 +703,7 @@ flowchart TB
         resolver{{"Resolver agent"}}
         resolver --> check{"Merge clean?"}
         check -. yes .-> gate
-        gate[["Hard Gate"]]
+        gate[["Hard gate"]]
     end
     start --> merge
 
@@ -734,7 +732,7 @@ On failure nothing else happens: the counter has gone up, and the next tick stil
 
 ### pipeline-error-fix
 
-Replaces `pr-fix` and `epic-fix`. One job for **every** red check, no matter which pipeline job failed. The fix counter runs per check (max 2).
+One job for **every** red check, no matter which pipeline job failed. The fix counter runs per check (`limits.check_fix_attempts`, default 2).
 
 ```mermaid
 %%{init: {"theme": "base", "securityLevel": "loose", "flowchart": {"curve": "linear", "htmlLabels": true}, "themeVariables": {"lineColor": "#3f3f46", "clusterBkg": "#f3faff", "clusterBorder": "#bae6fd"}}}%%
@@ -754,7 +752,7 @@ flowchart TB
     stuck -. no .-> pre
 
     subgraph container["In container"]
-        pre{"Are the same errors<br/>also red on develop?"}
+        pre{"Are the same errors<br/>also red on the<br/>integration branch?"}
         pre -. yes .-> preexisting(("Result: preexisting"))
         pre -. no .-> fixer
         fixer{{"Implementer agent"}}
@@ -778,17 +776,17 @@ flowchart TB
 |---|---|
 | `noProgress` | Sets `needs-human` and comments that there is no progress. |
 | `fixer` | The agent gets the red checks (logs, for a live review the verifier's report). Then it checks locally whatever can be checked locally. |
-| `humanPre` | Sets `needs-human` and comments that the errors are also red on develop and do not belong in this PR. |
+| `humanPre` | Sets `needs-human` and comments that the errors are also red on the integration branch and do not belong in this PR. |
 | `noChange` | Comments on the PR that this round changed nothing. |
 | `push` | Pushes the branch. The CI on the PR decides afterwards. |
 
 Notes:
-- The limit "a red check already has 2 fix attempts" is in the question `pipelineFixesSpent` in the workflow Handle PR. The counter runs per check (`fix_attempts` in the marker).
+- The limit on fix attempts per red check (`limits.check_fix_attempts`) is in the question `pipelineFixesSpent` in the workflow Handle PR. The counter runs per check (`fix_attempts` in the marker).
 - A failed live review is a red check without CI logs. Instead of the logs, the fixer gets the verifier's comment (verdict table) as the finding.
 
 ### fix-comments
 
-Replaces `review-fix`. Works through **all** open review threads of the PR, whether they come from the agent review or from humans.
+Works through **all** open review threads of the PR, whether they come from the agent review or from humans.
 
 ```mermaid
 %%{init: {"theme": "base", "securityLevel": "loose", "flowchart": {"curve": "linear", "htmlLabels": true}, "themeVariables": {"lineColor": "#3f3f46", "clusterBkg": "#f3faff", "clusterBorder": "#bae6fd"}}}%%
@@ -808,7 +806,7 @@ flowchart TB
         implementer{{"Implementer agent"}}
         commit("Commit")
         implementer --> commit
-        commit --> gate[["Hard Gate"]]
+        commit --> gate[["Hard gate"]]
         gate --> gateOk{"Gate green?"}
     end
     threads --> implementer
@@ -969,7 +967,7 @@ flowchart TB
 
 | Node | Effect |
 |---|---|
-| `verifier` | Claude Code runs the app with Playwright and the project's `verify` skill. |
+| `verifier` | Claude Code runs the app with Playwright and the project's verify skill (`live.skill`). |
 | `noVerdict` | Comments that the verifier gave no verdict, with its output. |
 | `evidence` | Uploads the screenshots to the evidence repo. |
 | `comment` | Comment with the verdict, table of the steps, coverage and screenshots. |
@@ -987,12 +985,12 @@ No container, only GitHub calls by the supervisor. All of them always run, wheth
 | Action | Started by | What exactly happens |
 |---|---|---|
 | Workflow chart update PR | Main diagram | Propose the picture of the workflow (`FLOWS.md`, `FLOWS.html`, `mermaid.min.js`) on its own branch. The flows PR gets the status `live-verification: success` ("not applicable"). |
-| Clean up crashed agent | Cleanup | If the issue has no open PR: delete branch. Remove `agent:running`, set `ready`, comment. |
-| Reject violated contract | Cleanup | Remove `ready`, set `needs-human`, comment with the reason and the format. Afterwards a human has to correct it, remove `needs-human` and set `ready`. |
+| Clean up crashed agent | Cleanup | If the issue has no open PR: delete branch. Remove `agent:running`, set `agent:ready`, comment. |
+| Reject violated contract | Cleanup | Remove `agent:ready`, set `needs-human`, comment with the reason and the format. Afterwards a human has to correct it, remove `needs-human` and set `agent:ready`. |
 | Epic without a valid branch name | Cleanup | `needs-human` on the epic, comment why. |
-| Close issue | Cleanup | Remove labels `running` and `ready`, close the issue with a comment. For an epic PR additionally marker `merged = true`. |
+| Close issue | Cleanup | Remove labels `agent:running` and `agent:ready`, close the issue with a comment. For an epic PR additionally marker `merged = true`. |
 | Update branch (`update-branch`) | Handle PR | GitHub API "update branch" with the head state. If it fails on a conflict, the PR becomes `dirty` in the next tick and goes to `resolve`. |
-| Discard branch (`discard`) | Handle PR | Close the PR with a comment, delete the branch. On the issue: `restarts` + 1, remove `running` and `needs-human`, set `ready`. |
+| Discard branch (`discard`) | Handle PR | Close the PR with a comment, delete the branch. On the issue: `restarts` + 1, remove `agent:running` and `needs-human`, set `agent:ready`. |
 | Set `needs-human` | Handle PR | Label on the PR and on the issue (for an epic PR on the epic issue), comment with the reason. |
 | Merge sub-PR (`merge-sub-pr`) | Handle PR | Squash merge into the epic, **only if the head is still the checked one** (`sha` as guard). A new head or a conflict: the next tick decides anew. |
 | Mark as `ready-for-merge` | Handle PR | Label on the PR so that a human merges. The head is remembered in the marker (`ready_sha`), a comment names it. |

@@ -1,7 +1,7 @@
 # The monitoring stack of the agent server (ADR-0009): Grafana, Prometheus, Loki, Tempo, Alloy and
 # the OpenTelemetry Collector. Grafana listens on GRAFANA_BIND (the server's overlay network address,
 # e.g. Tailscale); the collector on 127.0.0.1:4318 only, for the loop's processes on the host.
-# Docker-published ports bypass UFW: never bind to 0.0.0.0. Setup: docs/operations.md, "Monitoring".
+# Docker-published ports bypass UFW: never bind to 0.0.0.0. Setup: docs/setup.md, "Set up monitoring".
 name: ticketloop-monitoring
 
 services:

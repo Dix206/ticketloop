@@ -183,7 +183,7 @@ def run_step(
     directory, next to the job's.
 
     A box may run several steps of one job, one after the other (a chain, see
-    docs/design.md §6.1): each step clones /vol/work afresh and
+    docs/architecture.md, "Jobs"): each step clones /vol/work afresh and
     gets its own /job. `ci_dir` (pr-fix) goes into the container as /job/ci: the red checks'
     logs and test reports.
     """

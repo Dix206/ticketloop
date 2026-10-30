@@ -1,6 +1,6 @@
 # Handle PR
 
-Applies to every open PR the tick asks about (see Tick). There are three kinds: a **sub-PR** (a task of an epic, goes into the epic branch) and two **main PRs** that go into the integration branch, the **standalone PR** (a task without an epic) and the **epic PR** (all subissues of an epic together). Everything is the same up to the review; after it, the sub-PR parts ways with the main PRs.
+Applies to every open PR the tick asks about (see Tick). There are three kinds: a **sub-PR** (a task of an epic, goes into the epic branch) and two **main PRs** that go into the integration branch, the **standalone PR** (a task without an epic) and the **epic PR** (all sub-issues of an epic together). Everything is the same up to the review; after it, the sub-PR parts ways with the main PRs.
 
 A job ends the PR's path, and so does every action. "Nothing to do" means: nothing happens for this PR in this tick, and the tick checks the next one. `Set needs-human` appears several times in the drawing; the reason hangs on the question before it (see table).
 
@@ -88,7 +88,7 @@ The reason for `Set needs-human` (node `human`) hangs on the question the path c
 |---|---|
 | `conflict` | GitHub reports the PR's merge state as `dirty` (conflict with the base). |
 | `resolverLeft` | The PR has fewer resolver attempts stored than the setting `limits.resolver_attempts` allows. |
-| `restartsLeft` | A sub-PR or standalone PR of an issue, and the PR has fewer restarts stored than `limits.restarts` allows. An epic PR is never discarded (it carries the work of all subissues); it goes to `needs-human`. |
+| `restartsLeft` | A sub-PR or standalone PR of an issue, and the PR has fewer restarts stored than `limits.restarts` allows. An epic PR is never discarded (it carries the work of all sub-issues); it goes to `needs-human`. |
 | `behind` | The PR goes into the integration branch (standalone PR or epic PR) and its branch is behind it (the project's rules require the current state). The action updates the branch via GitHub. For the epic PR (protected branch), the supervisor merges the integration branch into the epic branch itself. A conflict there shows up in the next tick as `conflict`. |
 | `isPipelineRunning` | At least one check of the head is running (`pending`). For a PR into the integration branch, "no check reported yet" also counts as running. For a sub-PR it does not (there are projects without checks there). The `live-verification` status does not count. |
 | `pipelineError` | At least one check is red (`failure`, `cancelled`, `timed_out`, `action_required`, `error`, `startup_failure`), or the head's live review failed (status `live-verification` is `failure` or `error`). A failed live review is thus a red check named `live-verification`. |

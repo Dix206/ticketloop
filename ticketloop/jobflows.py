@@ -1,4 +1,4 @@
-"""The flows inside a job's container run, declared (docs/design.md §4.2, §6).
+"""The flows inside a job's container run, declared (docs/architecture.md, "Flows inside a job").
 
 One flow per kind of container run: `implement`, `review`, `review-fix`, `resolve`, `sync`,
 `branch-review`, `pr-fix`, `live-verify`, `pr-describe`, plus two that others run as a step:
