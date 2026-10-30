@@ -59,6 +59,8 @@ reach); what only a complete run can show is the CI's on the PR, where the fix l
 - **Refactoring pass (`branch-review`).** The gate checks the whole change statically, but runs only the tests of what the
   refactoring changed (`tests_since`: the head before the reviewer ran). The tickets of the branch passed their own gates;
   diff coverage is not measured again here, CI measures it on the PR.
-- **Complete jest runs** that remain (`suite_wide.tests: all`) can be split into sequential processes with
-  `tests.shards`, so one process does not grow over hundreds of files.
+- **Jest runs are always split** (complete, related or by file) into sequential processes: the runner lists the
+  test files the run would run (`--listTests`) and runs `tests.suites_per_process` of them (25) per process, or
+  `tests.shards` processes when that is set, so one process does not grow over hundreds of files. The processes run
+  one after the other, not in parallel (the e2e specs share a database). If the listing fails, the run is one process.
 

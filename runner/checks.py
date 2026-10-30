@@ -186,11 +186,11 @@ def test_command(
     report: Path,
     coverage_dir: Path | None,
     coverage_include: Sequence[str],
-    shard: tuple[int, int] | None = None,
+    paths: Sequence[str] = (),
 ) -> tuple[list[str], dict[str, str]]:
     """argv and extra environment of one test run; `files` and `coverage_include` are app-relative.
 
-    `shard` is (index, count) of a complete jest run split into sequential processes."""
+    `paths`: the test files one process of a split jest run runs (see list_command), whatever the mode."""
     base = shlex.split(tests.command)
     env: dict[str, str] = dict(tests.env)
     if tests.runner == "jest":
@@ -198,12 +198,12 @@ def test_command(
         if coverage_dir is not None:
             args += ["--coverage", f"--coverageDirectory={coverage_dir}", "--coverageReporters=lcov", "--coverageThreshold={}"]
             args += [f"--collectCoverageFrom={include}" for include in coverage_include]
-        if mode == "related":
+        if paths:
+            args += ["--runTestsByPath", *paths]
+        elif mode == "related":
             args += ["--findRelatedTests", *files]
         elif mode == "files":
             args += ["--runTestsByPath", *files]
-        elif shard is not None:
-            args.append(f"--shard={shard[0]}/{shard[1]}")
         return args, env
     if tests.runner == "vitest":
         verb = {"all": ["run"], "related": ["related", "--run", "--passWithNoTests"], "files": ["run", "--passWithNoTests"]}[mode]
@@ -232,6 +232,29 @@ def test_command(
     # playwright: the JSON reporter writes where these variables say.
     env.update(PLAYWRIGHT_JSON_OUTPUT_FILE=str(report), PLAYWRIGHT_JSON_OUTPUT_NAME=str(report))
     return [*base, *tests.args, "--reporter=list,json", *(files if mode != "all" else ())], env
+
+
+def list_command(tests: P.Tests, *, mode: str, files: Sequence[str]) -> list[str]:
+    """The jest command that prints the test files a run of this mode would run, one absolute path per line."""
+    args = [*shlex.split(tests.command), *tests.args, "--listTests"]
+    if mode == "related":
+        args += ["--findRelatedTests", *files]
+    elif mode == "files":
+        args += ["--runTestsByPath", *files]
+    return args
+
+
+def listed_tests(output: str) -> list[str]:
+    """The test files in jest's `--listTests` output; warnings and other noise in it are not paths of files."""
+    return [line for line in output.splitlines() if line.startswith("/") and os.path.isfile(line)]
+
+
+def split_tests(paths: Sequence[str], tests: P.Tests) -> list[list[str]]:
+    """The test files as the sequential processes that run them: `tests.shards` of them, else one per
+    `tests.suites_per_process` files. Dealt out in turn, so the slow files of one directory do not end up in one process."""
+    count = tests.shards or -(-len(paths) // tests.suites_per_process)
+    count = max(1, min(count, len(paths)))
+    return [list(paths[index::count]) for index in range(count)]
 
 
 # ── running checks ───────────────────────────────────────────────────────────
@@ -368,26 +391,27 @@ class Checker:
         if mode != "all" and not existing:
             log(f"tests {app}: no existing files for mode '{mode}'; nothing to run")
             return []
-        # A complete jest run is a series of processes, so the memory one process piles up over hundreds of files is given back.
-        shards = spec.tests.shards if spec.tests.runner == "jest" and mode == "all" else 1
         include = [app_inner(app, path) for path in coverage]
-        runs = []
-        for index in range(1, shards + 1):
-            suffix = f"-{index}" if shards > 1 else ""
-            report = directory / f"tests-{app}{suffix}.json"
-            coverage_dir = directory / f"coverage-{app}{suffix}" if coverage else None
-            cmd, env = test_command(
-                spec.tests,
-                mode=mode,
-                files=existing,
-                report=report,
-                coverage_dir=coverage_dir,
-                coverage_include=include,
-                shard=(index, shards) if shards > 1 else None,
-            )
-            runs.append(_TestRun(cmd, env, report, coverage_dir, directory / f"output{suffix}.log"))
         outcomes: list[tuple[int, _TestRun]] = []
         with self._timed(directory, "tests", app) as timer:
+            groups, suites = self._test_groups(spec.tests, app_dir, mode, existing, directory)
+            shards = len(groups)
+            # A jest run is a series of processes, so the memory one process piles up over hundreds of files is given back.
+            runs = []
+            for index, group in enumerate(groups, 1):
+                suffix = f"-{index}" if shards > 1 else ""
+                report = directory / f"tests-{app}{suffix}.json"
+                coverage_dir = directory / f"coverage-{app}{suffix}" if coverage else None
+                cmd, env = test_command(
+                    spec.tests,
+                    mode=mode,
+                    files=existing,
+                    report=report,
+                    coverage_dir=coverage_dir,
+                    coverage_include=include,
+                    paths=group,
+                )
+                runs.append(_TestRun(cmd, env, report, coverage_dir, directory / f"output{suffix}.log"))
             code = 0
             if spec.tests.before:
                 code = self._run(["bash", "-c", spec.tests.before], cwd=app_dir, out_path=runs[0].out_path, env=runs[0].env)
@@ -395,7 +419,7 @@ class Checker:
                 outcomes.append((code, runs[0]))
             else:
                 for position, run in enumerate(runs, 1):
-                    part = f" (shard {position}/{shards})" if shards > 1 else ""
+                    part = f" (process {position}/{shards}, {len(groups[position - 1])} suites)" if shards > 1 else ""
                     log(f"tests {app}: {mode}{part}{f' ({why})' if why else ''} {' '.join(existing)}".rstrip())
                     outcomes.append((self._run(run.cmd, cwd=app_dir, out_path=run.out_path, env=run.env), run))
             codes = [code for code, _ in outcomes]
@@ -405,6 +429,7 @@ class Checker:
                 "ok": all(code == 0 for code in codes),
                 "mode": mode,
                 "files": len(existing),
+                **({"suites": suites} if suites else {}),
                 "shards": shards,
                 **({"why": why[:300]} if why else {}),
             }
@@ -429,6 +454,26 @@ class Checker:
                 part_found = [Finding(app, "test", "", "(run)", F.clean(tail(run.out_path, 20_000), tail=True))]
             found += part_found
         return found
+
+    def _test_groups(
+        self, tests: P.Tests, app_dir: Path, mode: str, existing: Sequence[str], directory: Path
+    ) -> tuple[list[list[str]], int]:
+        """The test files of each process of a run, and how many there are in all (0: not known).
+
+        A jest run lists the files it would run (`--listTests`) and splits them. If the listing fails, it is one process in
+        the mode's own way, as it would be without the split: a run that cannot be split is still run."""
+        if tests.runner != "jest":
+            return [[]], 0
+        if mode == "files":
+            paths = list(existing)
+        else:
+            out_path = directory / "list.log"
+            code = self._run(list_command(tests, mode=mode, files=existing), cwd=app_dir, out_path=out_path, env=tests.env)
+            paths = listed_tests(tail(out_path, 4_000_000)) if code == 0 else []
+        if not paths:
+            log(f"tests: the test files could not be listed; one process in mode '{mode}'")
+            return [[]], 0
+        return split_tests(paths, tests), len(paths)
 
     def diff_coverage(self, app: str) -> list[Finding]:
         directory = self._next(f"diff-coverage-{app}")

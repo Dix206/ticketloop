@@ -50,9 +50,11 @@ class TestSpec:
     coverage: bool = False
     # A shell command run in the app directory before the tests (e.g. free the ports a web server needs).
     before: str = ""
-    # A complete jest run is split into this many sequential processes (`--shard=i/n`): one process
-    # that runs hundreds of files keeps growing in memory.
-    shards: int = 1
+    # A jest run is always split into sequential processes, so the memory one process piles up over hundreds of
+    # files is given back: this many test files per process ...
+    suites_per_process: int = 25
+    # ... or, when set (not 0), exactly this many processes whatever the number of files.
+    shards: int = 0
 
 
 @dataclass(frozen=True)
@@ -315,10 +317,11 @@ def _test_spec(reader: _Reader) -> TestSpec:
         env=reader.env("env"),
         coverage=reader.bool_("coverage", False),
         before=reader.str_("before"),
-        shards=reader.int_("shards", 1, minimum=1),
+        suites_per_process=reader.int_("suites_per_process", 25, minimum=1),
+        shards=reader.int_("shards", 0, minimum=0),
     )
-    if spec.shards > 1 and spec.runner != "jest":
-        reader._problem("shards", "only jest can be sharded")
+    if (spec.shards or spec.suites_per_process != 25) and spec.runner != "jest":
+        reader._problem("shards" if spec.shards else "suites_per_process", "only jest runs are split into processes")
     reader.done()
     return spec
 

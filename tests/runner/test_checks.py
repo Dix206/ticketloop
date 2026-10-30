@@ -59,80 +59,153 @@ class Lcov(unittest.TestCase):
 
 
 class Shards(unittest.TestCase):
+    """A jest run is always split into sequential processes, in every mode."""
+
     @staticmethod
-    def project(count: int) -> P.Project:
-        backend = dataclasses.replace(TEST_PROJECT.app("backend"), tests=dataclasses.replace(JEST, shards=count))
+    def project(**tests) -> P.Project:
+        backend = dataclasses.replace(TEST_PROJECT.app("backend"), tests=dataclasses.replace(JEST, **tests))
         return dataclasses.replace(TEST_PROJECT, apps=(backend,))
 
-    def test_only_a_complete_jest_run_gets_the_shard_flag(self):
-        def command(mode, shard):
-            return checks.test_command(
-                JEST, mode=mode, files=["a.spec.ts"], report=Path("r.json"), coverage_dir=None, coverage_include=[], shard=shard
-            )[0]
+    @staticmethod
+    def workspace(tmp: str, count: int) -> list[str]:
+        """`count` test files in the backend; their absolute paths, as jest lists them."""
+        source = Path(tmp) / "apps/backend/src"
+        source.mkdir(parents=True)
+        (source / "a.ts").write_text("")
+        paths = []
+        for number in range(count):
+            spec = source / f"s{number:02d}.spec.ts"
+            spec.write_text("")
+            paths.append(str(spec))
+        return paths
 
-        self.assertIn("--shard=2/4", command("all", (2, 4)))
-        self.assertFalse([part for part in command("all", None) if part.startswith("--shard")])
-        self.assertFalse([part for part in command("files", (2, 4)) if part.startswith("--shard")])
+    @staticmethod
+    def fake_run(listed: list[str], commands: list[list[str]], *, list_code: int = 0, crash: int | None = None):
+        """A `_run` that answers `--listTests` with `listed` and writes the reports of the test processes."""
 
-    def test_a_complete_run_is_one_process_per_shard_and_their_results_are_combined(self):
-        with tempfile.TemporaryDirectory() as tmp, P.use(self.project(3)):
+        def run(cmd, *, cwd, out_path, env=None):
+            commands.append(list(cmd))
+            if "--listTests" in cmd:
+                out_path.write_text("\n".join(["warning: haste map is slow", *listed]) + "\n")
+                return list_code
+            index = len([c for c in commands if "--listTests" not in c])
+            if crash == index:
+                out_path.write_text("Jest: a worker crashed")
+                return 1
+            for part in cmd:
+                if part.startswith("--outputFile="):
+                    Path(part.removeprefix("--outputFile=")).write_text(json.dumps({"testResults": []}))
+                if part.startswith("--coverageDirectory="):
+                    coverage = Path(part.removeprefix("--coverageDirectory="))
+                    coverage.mkdir(parents=True, exist_ok=True)
+                    (coverage / "lcov.info").write_text(f"SF:src/a.ts\nDA:1,{index}\nend_of_record\n")
+            return 0
+
+        return run
+
+    def test_the_test_files_go_to_the_processes_by_path(self):
+        command = checks.test_command(
+            JEST,
+            mode="related",
+            files=["a.ts"],
+            report=Path("r.json"),
+            coverage_dir=None,
+            coverage_include=[],
+            paths=["/w/a.spec.ts", "/w/b.spec.ts"],
+        )[0]
+        self.assertEqual(command[command.index("--runTestsByPath") + 1 :], ["/w/a.spec.ts", "/w/b.spec.ts"])
+        self.assertNotIn("--findRelatedTests", command)
+        # Without paths the mode is run its own way (the listing failed).
+        alone = checks.test_command(JEST, mode="related", files=["a.ts"], report=Path("r.json"), coverage_dir=None, coverage_include=[])[0]
+        self.assertEqual(alone[alone.index("--findRelatedTests") + 1 :], ["a.ts"])
+
+    def test_the_files_are_dealt_out_by_the_size_of_a_process_or_a_fixed_count(self):
+        paths = [f"/w/{number}.spec.ts" for number in range(60)]
+        by_size = checks.split_tests(paths, dataclasses.replace(JEST, suites_per_process=25))
+        self.assertEqual([len(group) for group in by_size], [20, 20, 20])
+        self.assertEqual(sorted(path for group in by_size for path in group), sorted(paths))
+        self.assertEqual(len(checks.split_tests(paths, dataclasses.replace(JEST, shards=4))), 4)
+        self.assertEqual(checks.split_tests(paths[:5], dataclasses.replace(JEST, suites_per_process=25)), [paths[:5]])
+        self.assertEqual(len(checks.split_tests(paths[:2], dataclasses.replace(JEST, shards=4))), 2)
+
+    def test_only_paths_are_taken_from_the_listing(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            real = Path(tmp) / "a.spec.ts"
+            real.write_text("")
+            self.assertEqual(checks.listed_tests(f"warning: slow\n{real}\n/not/there.spec.ts\n"), [str(real)])
+
+    def test_a_related_run_is_split_too_and_each_process_runs_its_files(self):
+        with tempfile.TemporaryDirectory() as tmp, P.use(self.project(suites_per_process=4)):
+            listed = self.workspace(tmp, 10)
             checker = checks.Checker(Path(tmp), Path(tmp) / "out", compare_ref="base", deadline=time.monotonic() + 600)
-            seen = []
+            commands: list[list[str]] = []
+            with mock.patch.object(checker, "_run", side_effect=self.fake_run(listed, commands)):
+                checker.tests("backend", "related", ["apps/backend/src/a.ts"], why="1 changed code file(s)")
+        listing, *processes = commands
+        self.assertIn("--findRelatedTests", listing)
+        self.assertEqual(len(processes), 3)
+        run_files = [cmd[cmd.index("--runTestsByPath") + 1 :] for cmd in processes]
+        self.assertEqual(sorted(path for files in run_files for path in files), sorted(listed))
+        self.assertTrue(all("--findRelatedTests" not in cmd for cmd in processes))
+        (step,) = checker.take_steps()
+        self.assertEqual((step["mode"], step["files"], step["suites"], step["shards"]), ("related", 1, 10, 3))
 
-            def run_tests(cmd, *, cwd, out_path, env=None):
-                shard = next(part for part in cmd if part.startswith("--shard="))
-                seen.append(shard)
-                index = int(shard.removeprefix("--shard=").split("/")[0])
-                directory = out_path.parent
-                (directory / f"coverage-backend-{index}").mkdir()
-                (directory / f"coverage-backend-{index}" / "lcov.info").write_text(f"SF:src/a.ts\nDA:1,{index}\nend_of_record\n")
-                if index == 2:
-                    out_path.write_text("Jest: a worker crashed")
-                    return 1
-                (directory / f"tests-backend-{index}.json").write_text(json.dumps({"testResults": []}))
-                return 0
-
-            with mock.patch.object(checker, "_run", side_effect=run_tests):
+    def test_a_complete_run_is_split_and_their_results_are_combined(self):
+        with tempfile.TemporaryDirectory() as tmp, P.use(self.project(shards=3)):
+            listed = self.workspace(tmp, 9)
+            checker = checks.Checker(Path(tmp), Path(tmp) / "out", compare_ref="base", deadline=time.monotonic() + 600)
+            commands: list[list[str]] = []
+            with mock.patch.object(checker, "_run", side_effect=self.fake_run(listed, commands, crash=2)):
                 found = checker.tests("backend", "all", coverage=["apps/backend/src/a.ts"])
-        self.assertEqual(seen, ["--shard=1/3", "--shard=2/3", "--shard=3/3"])
-        # A crashed shard is a finding of its own; the others' green reports do not hide it.
+        self.assertNotIn("--findRelatedTests", commands[0])
+        self.assertEqual(len(commands) - 1, 3)
+        # A crashed process is a finding of its own; the others' green reports do not hide it.
         self.assertEqual([(f.app, f.check, f.name) for f in found], [("backend", "test", "(run)")])
         self.assertIn("a worker crashed", found[0].message)
-        self.assertEqual(checker.coverage["backend"], {"apps/backend/src/a.ts": {1: 6}})
+        self.assertEqual(checker.coverage["backend"], {"apps/backend/src/a.ts": {1: 4}})
 
-    def test_related_tests_stay_one_process(self):
-        with tempfile.TemporaryDirectory() as tmp, P.use(self.project(3)):
+    def test_files_given_by_path_are_split_without_listing(self):
+        with tempfile.TemporaryDirectory() as tmp, P.use(self.project(suites_per_process=1)):
+            self.workspace(tmp, 2)
             checker = checks.Checker(Path(tmp), Path(tmp) / "out", compare_ref="base", deadline=time.monotonic() + 600)
-            (Path(tmp) / "apps/backend/src").mkdir(parents=True)
-            (Path(tmp) / "apps/backend/src/a.ts").write_text("")
-            commands = []
+            commands: list[list[str]] = []
+            with mock.patch.object(checker, "_run", side_effect=self.fake_run([], commands)):
+                checker.tests("backend", "files", ["apps/backend/src/s00.spec.ts", "apps/backend/src/s01.spec.ts"])
+        self.assertEqual(len(commands), 2)
+        self.assertTrue(all("--listTests" not in cmd for cmd in commands))
 
-            def run_tests(cmd, *, cwd, out_path, env=None):
-                commands.append(cmd)
-                (out_path.parent / "tests-backend.json").write_text(json.dumps({"testResults": []}))
-                return 0
-
-            with mock.patch.object(checker, "_run", side_effect=run_tests):
+    def test_a_listing_that_fails_runs_the_mode_in_one_process(self):
+        with tempfile.TemporaryDirectory() as tmp, P.use(self.project()):
+            self.workspace(tmp, 3)
+            checker = checks.Checker(Path(tmp), Path(tmp) / "out", compare_ref="base", deadline=time.monotonic() + 600)
+            commands: list[list[str]] = []
+            with mock.patch.object(checker, "_run", side_effect=self.fake_run([], commands, list_code=1)):
                 checker.tests("backend", "related", ["apps/backend/src/a.ts"])
-        self.assertEqual(len(commands), 1)
-        self.assertFalse([part for part in commands[0] if part.startswith("--shard")])
+        self.assertEqual(len(commands), 2)
+        self.assertIn("--findRelatedTests", commands[1])
+        self.assertNotIn("--runTestsByPath", commands[1])
 
-    def test_a_test_run_reports_its_mode_files_shards_and_why(self):
-        with tempfile.TemporaryDirectory() as tmp, P.use(self.project(3)):
+    def test_a_test_run_reports_its_mode_files_suites_shards_and_why(self):
+        with tempfile.TemporaryDirectory() as tmp, P.use(self.project(shards=3)):
+            listed = self.workspace(tmp, 6)
             checker = checks.Checker(Path(tmp), Path(tmp) / "out", compare_ref="base", deadline=time.monotonic() + 600)
-            (Path(tmp) / "apps/backend/src").mkdir(parents=True)
-            (Path(tmp) / "apps/backend/src/a.ts").write_text("")
-
-            def run_tests(cmd, *, cwd, out_path, env=None):
-                (out_path.parent / "tests-backend.json").write_text(json.dumps({"testResults": []}))
-                return 0
-
-            with mock.patch.object(checker, "_run", side_effect=run_tests):
+            commands: list[list[str]] = []
+            with mock.patch.object(checker, "_run", side_effect=self.fake_run(listed, commands)):
                 checker.tests("backend", "related", ["apps/backend/src/a.ts"], why="1 changed code file(s)")
         (step,) = checker.take_steps()
         self.assertEqual(
-            (step["check"], step["app"], step["mode"], step["files"], step["shards"], step["why"], step["exit_code"], step["ok"]),
-            ("tests", "backend", "related", 1, 1, "1 changed code file(s)", 0, True),
+            (
+                step["check"],
+                step["app"],
+                step["mode"],
+                step["files"],
+                step["suites"],
+                step["shards"],
+                step["why"],
+                step["exit_code"],
+                step["ok"],
+            ),
+            ("tests", "backend", "related", 1, 6, 3, "1 changed code file(s)", 0, True),
         )
         self.assertIn("jest", step["command"])
 
