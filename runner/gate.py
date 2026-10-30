@@ -5,7 +5,8 @@ The loop itself (fixer rounds, budgets, the no-progress rule) is a flow on the s
 
 1. autofix: prettier --write and eslint --fix on the changed files, committed; formatting
    never costs a fixer round;
-2. verify: the static checks of every touched app; the tests related to the change (module
+2. verify: the static checks of every touched app (eslint only on the app's changed files, unless the change
+   touches eslint's configuration; the others look at the whole app); the tests related to the change (module
    graph), once, with coverage where the project measures it; diff coverage and specs coverage
    where the project's gate checks name them. The tests of an app whose typecheck is red do
    not run: ts-jest would only report the same errors;
@@ -244,9 +245,10 @@ class Checks:
     def execute(self, plan: Plan, *, previous: list[Finding]) -> list[Finding]:
         project = P.active()
         found: list[Finding] = []
+        change = self.change() if plan.static else []
         for app in project.app_names:
             if app in plan.static:
-                found += self.checker.static(app)
+                found += self.checker.static(app, change)
         types_red = {f.app for f in found if f.check == "typecheck"}
         planned = [f"{app} tests" for app in project.test_apps if app in plan.tests and app not in types_red]
         planned += ["journeys"] if plan.e2e else []

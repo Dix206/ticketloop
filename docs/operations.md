@@ -216,7 +216,7 @@ The gate checks' times are measured by the run (`runner/checks.py`, one entry pe
 kind and app), reported per primitive (`checks.ended`) and drawn as one span each below the
 `verify`, `recheck` or `autofix` step; the collector turns them into metrics by `ticketloop.check`
 and `ticketloop.app`. A check's span also carries what it ran (command, exit code, for tests the mode,
-number of files, shards and why that run was chosen, e.g. "the whole suite: package.json can reach
+number of files, test suites, processes (shards) and why that run was chosen, e.g. "the whole suite: package.json can reach
 every test"); the same reason is in the job log line of the run. Only names, numbers and these short
 texts leave the container, never a check's output. Jobs run
 before this was deployed have none, so the table fills from the next job on.

@@ -423,9 +423,9 @@ apps:
       eslint: pnpm exec eslint "{src,test}/**/*.ts"
       typecheck: pnpm typecheck
     format: ["src/*.ts", "test/*.ts"]    # fnmatch, relative to the app; prettier --write
-    lint: ["src/*.ts", "test/*.ts"]      # eslint --fix (default: every js/ts file)
+    lint: ["src/*.ts", "test/*.ts"]      # the files eslint looks at in a change: eslint --fix, and the gate's eslint check (default: every js/ts file)
     autofix_extra: ["pnpm run openapi:export"]
-    tests: {runner: jest, command: node ./node_modules/jest/bin/jest.js, args: [], env: {}, coverage: false, before: "", shards: 1}
+    tests: {runner: jest, command: node ./node_modules/jest/bin/jest.js, args: [], env: {}, coverage: false, before: "", suites_per_process: 25, shards: 0}
     suite_wide: {paths: [src/test/], names: [package.json, pnpm-lock.yaml], tests: related, smoke: []}
 script_checks: {}                        # name → script path (from trusted_paths)
 ci: {check_apps: {backend: backend}, check_scripts: {}, test_step: '\btests?\b', ci_only: 'semgrep|vulnerab|jscpd|duplication|coverage'}

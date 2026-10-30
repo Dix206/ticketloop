@@ -34,7 +34,7 @@ class FakeChecker:
     def autofix(self, files):
         self.calls.append(("autofix", tuple(files)))
 
-    def static(self, app):
+    def static(self, app, files=None):
         self.calls.append(("static", app))
         return self._next(f"static:{app}")
 

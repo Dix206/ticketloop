@@ -59,6 +59,13 @@ reach); what only a complete run can show is the CI's on the PR, where the fix l
 - **Refactoring pass (`branch-review`).** The gate checks the whole change statically, but runs only the tests of what the
   refactoring changed (`tests_since`: the head before the reviewer ran). The tickets of the branch passed their own gates;
   diff coverage is not measured again here, CI measures it on the PR.
-- **Complete jest runs** that remain (`suite_wide.tests: all`) can be split into sequential processes with
-  `tests.shards`, so one process does not grow over hundreds of files.
+- **eslint looks only at the change.** The gate's eslint check is the project's command with its paths replaced
+  by the lintable files (`lint:`) of the change and `--no-warn-ignored`; it lints the whole app when the change touches
+  eslint's configuration (`eslint.config.*`, `.eslintrc*`, `package.json`, the lockfile, `tsconfig*.json`), when the
+  command is not a plain eslint call, or when eslint cannot run on the files (exit 2). typecheck, knip and depcruise
+  see the whole app; CI lints everything on the PR.
+- **Jest runs are always split** (complete, related or by file) into sequential processes: the runner lists the
+  test files the run would run (`--listTests`) and runs `tests.suites_per_process` of them (25) per process, or
+  `tests.shards` processes when that is set, so one process does not grow over hundreds of files. The processes run
+  one after the other, not in parallel (the e2e specs share a database). If the listing fails, the run is one process.
 
