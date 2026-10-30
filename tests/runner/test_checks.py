@@ -210,6 +210,83 @@ class Shards(unittest.TestCase):
         self.assertIn("jest", step["command"])
 
 
+class ScopedLint(unittest.TestCase):
+    def test_eslint_is_pointed_at_the_changed_files_and_keeps_its_options(self):
+        files = ["src/a.ts", "src/b c.ts"]
+        for command in ("pnpm exec eslint . --max-warnings=0", 'pnpm exec eslint "{src,test}/**/*.ts" --max-warnings 0 --fix'):
+            line = checks.eslint_on_files(command, files)
+            self.assertTrue(line.startswith("pnpm exec eslint"), line)
+            self.assertNotIn(" . ", f"{line} ")
+            self.assertNotIn("**", line)
+            self.assertTrue(line.endswith("--no-warn-ignored src/a.ts 'src/b c.ts'"), line)
+        self.assertIn("--max-warnings 0", checks.eslint_on_files("eslint --max-warnings 0 src", files))
+        self.assertIn("--config eslint.custom.mjs", checks.eslint_on_files("eslint --config eslint.custom.mjs .", files))
+
+    def test_anything_but_a_plain_eslint_call_is_left_alone(self):
+        self.assertIsNone(checks.eslint_on_files("pnpm run lint", ["a.ts"]))
+        self.assertIsNone(checks.eslint_on_files("eslint . && prettier --check .", ["a.ts"]))
+        self.assertIsNone(checks.eslint_on_files("eslint 'unclosed", ["a.ts"]))
+
+    def test_a_config_change_in_the_app_or_at_the_root_lints_everything(self):
+        self.assertTrue(checks.lint_config_changed("backend", ["apps/backend/eslint.config.mjs"]))
+        self.assertTrue(checks.lint_config_changed("backend", ["apps/backend/package.json"]))
+        self.assertTrue(checks.lint_config_changed("backend", ["pnpm-lock.yaml"]))
+        self.assertFalse(checks.lint_config_changed("backend", ["apps/web-app/package.json", "apps/backend/src/a.ts"]))
+
+    @staticmethod
+    def workspace(tmp: str) -> None:
+        source = Path(tmp) / "apps/backend/src"
+        source.mkdir(parents=True)
+        for name in ("a.ts", "b.ts", "notes.md"):
+            (source / name).write_text("")
+
+    def static(self, files, *, codes=None):
+        """The commands `static("backend", files)` ran, and the steps it timed."""
+        commands: list[str] = []
+        with tempfile.TemporaryDirectory() as tmp:
+            self.workspace(tmp)
+            checker = checks.Checker(Path(tmp), Path(tmp) / "out", compare_ref="base", deadline=time.monotonic() + 600)
+
+            def run(cmd, *, cwd, out_path, env=None):
+                commands.append(cmd[-1])
+                return (codes or {}).get(len([c for c in commands if "eslint" in c]) if "eslint" in cmd[-1] else 0, 0)
+
+            with mock.patch.object(checker, "_run", side_effect=run):
+                checker.static("backend", files)
+        return commands, checker.take_steps()
+
+    def test_only_the_changed_lintable_files_are_linted_the_other_checks_look_at_the_whole_app(self):
+        commands, steps = self.static(["apps/backend/src/a.ts", "apps/backend/src/notes.md", "apps/backend/src/gone.ts", "docs/x.md"])
+        eslint, *others = commands
+        self.assertIn("src/a.ts", eslint)
+        self.assertNotIn("notes.md", eslint)
+        self.assertNotIn("gone.ts", eslint)
+        self.assertEqual(len(others), 3)
+        self.assertFalse([line for line in others if "src/a.ts" in line])
+        self.assertEqual(steps[0]["files"], 1)
+
+    def test_no_lintable_change_skips_eslint_and_no_change_given_lints_the_app(self):
+        commands, steps = self.static(["apps/backend/src/notes.md"])
+        self.assertFalse([line for line in commands if "eslint" in line])
+        self.assertEqual([step["check"] for step in steps], ["typecheck", "knip", "depcruise"])
+        commands, _ = self.static(None)
+        self.assertEqual(len(commands), 4)
+        self.assertIn("eslint", commands[0])
+        self.assertNotIn("src/a.ts", commands[0])
+
+    def test_a_config_change_lints_the_whole_app(self):
+        commands, _ = self.static(["apps/backend/src/a.ts", "apps/backend/eslint.config.mjs"])
+        self.assertNotIn("--no-warn-ignored", commands[0])
+
+    def test_eslint_that_cannot_run_on_the_files_is_run_on_the_whole_app(self):
+        commands, steps = self.static(["apps/backend/src/a.ts"], codes={1: 2})
+        eslint = [line for line in commands if "eslint" in line]
+        self.assertEqual(len(eslint), 2)
+        self.assertIn("--no-warn-ignored", eslint[0])
+        self.assertNotIn("--no-warn-ignored", eslint[1])
+        self.assertEqual((steps[0]["exit_code"], steps[0]["ok"]), (0, True))
+
+
 class Coverage(unittest.TestCase):
     def test_a_run_replaces_only_the_files_it_measured_completely(self):
         with tempfile.TemporaryDirectory() as tmp:

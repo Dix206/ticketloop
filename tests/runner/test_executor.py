@@ -296,10 +296,10 @@ class Gate(unittest.TestCase):
 
     def test_a_spent_budget_reports_the_last_complete_pass(self):
         class Slow(FakeChecker):
-            def static(self, app):
+            def static(self, app, files=None):
                 if len(self.calls) > 2:
                     raise GateTimeout()
-                return super().static(app)
+                return super().static(app, files)
 
         checker = Slow(**{"static:web-app": [[TYPES]]})
         h = Harness(self, checker=checker, change=["apps/web-app/src/a.tsx"], fixer_changes=[["apps/web-app/src/a.tsx"]])

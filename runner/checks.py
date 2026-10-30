@@ -257,6 +257,43 @@ def split_tests(paths: Sequence[str], tests: P.Tests) -> list[list[str]]:
     return [list(paths[index::count]) for index in range(count)]
 
 
+# eslint options that take the next word as their value (`--max-warnings 0`), so it is not mistaken for a file.
+_ESLINT_VALUE_FLAGS = frozenset(
+    "-c --config --ext --parser --parser-options --plugin --rulesdir --resolve-plugins-relative-to -f --format -o --output-file "
+    "--ignore-path --ignore-pattern --rule --env --global --max-warnings --cache-location --cache-strategy "
+    "--report-unused-disable-directives-severity --stdin-filename --flag --concurrency".split()
+)
+# Files whose change can change what eslint says about files that did not change.
+_LINT_CONFIG = ("eslint.config.*", ".eslintrc*", ".eslintignore", "package.json", "pnpm-lock.yaml", "tsconfig*.json")
+
+
+def eslint_on_files(command: str, files: Sequence[str]) -> str | None:
+    """`command`, an eslint call, with the paths it lints replaced by `files`; None if it is not a plain eslint call."""
+    try:
+        parts = shlex.split(command)
+    except ValueError:
+        return None
+    if any(part in ("&&", "||", "|", ";", "&") or "$(" in part or "`" in part for part in parts):
+        return None
+    start = next((index for index, part in enumerate(parts) if os.path.basename(part) == "eslint"), None)
+    if start is None:
+        return None
+    kept, takes_value = parts[: start + 1], False
+    for part in parts[start + 1 :]:
+        if takes_value or part.startswith("-"):
+            kept.append(part)
+            takes_value = not takes_value and part in _ESLINT_VALUE_FLAGS
+    # Named files that eslint ignores are not a warning of their own.
+    return " ".join(shlex.quote(part) for part in [*kept, "--no-warn-ignored", *files])
+
+
+def lint_config_changed(app: str, files: Iterable[str]) -> bool:
+    """Whether the change touches eslint's or the package's configuration, in the app or at the repo root."""
+    spec = P.active().app(app)
+    prefix = spec.prefix if spec else ""
+    return any((path.startswith(prefix) or "/" not in path) and _matches(os.path.basename(path), _LINT_CONFIG) for path in files)
+
+
 # ── running checks ───────────────────────────────────────────────────────────
 
 
@@ -354,26 +391,53 @@ class Checker:
                         if self._run(["bash", "-c", extra], cwd=app_dir, out_path=out_path) != 0:
                             log(f"autofix {app}: `{extra}` failed (the static checks will say why)")
 
-    def static(self, app: str) -> list[Finding]:
+    def _lint_files(self, spec: P.App, app: str, files: Sequence[str] | None) -> list[str] | None:
+        """The files eslint looks at: the app's lintable files of the change, app-relative; None: the whole app.
+
+        The whole app when there is no change to look at or the change touches eslint's configuration."""
+        if files is None or lint_config_changed(app, files):
+            return None
+        app_dir = self._app_dir(spec)
+        inner = (app_inner(app, path) for path in files_of(app, files))
+        return [path for path in inner if (app_dir / path).is_file() and _matches(path, spec.lint)]
+
+    def static(self, app: str, files: Sequence[str] | None = None) -> list[Finding]:
+        """The static checks of `app`. eslint looks only at the lintable files of `files` (the change), the others at the whole app."""
         spec = P.active().app(app)
         directory = self._next(f"static-{app}")
         if spec is None or not spec.static:
             return []
+        lint_files = self._lint_files(spec, app, files)
         checks = []
         for check, command in spec.static:
             log_path = directory / f"static-{app}-{check}.log"
             report = ""
             extra: list[str] = []
+            scoped = None
             if check == "eslint":
                 report = str(directory / f"eslint-{app}.json")
                 extra = ["--format", "json", "--output-file", report]
+                if lint_files is not None:
+                    if not lint_files:
+                        log(f"static {app}: eslint: no lintable file changed; nothing to lint")
+                        continue
+                    scoped = eslint_on_files(command, lint_files)
+                    if scoped is None:
+                        log(f"static {app}: eslint: not a plain eslint command; the whole app")
             elif check == "typecheck":
                 extra = ["--pretty", "false"]
-            log(f"static {app}: {check}")
-            line = " ".join([command, *(shlex.quote(part) for part in extra)])
+            log(f"static {app}: {check}" + (f" ({len(lint_files or ())} changed file(s))" if scoped else ""))
+            tail_args = " ".join(shlex.quote(part) for part in extra)
             with self._timed(directory, check, app, label=f"static-{app}-{check}") as timer:
-                code = self._run(["bash", "-c", line], cwd=self._app_dir(spec), out_path=log_path)
-                timer.detail = {"command": command, "exit_code": code, "ok": code == 0}
+                code = self._run(["bash", "-c", f"{scoped or command} {tail_args}".rstrip()], cwd=self._app_dir(spec), out_path=log_path)
+                if scoped and code == 2:
+                    # eslint's own failure (a flag it did not take, a config error), not a finding: look at the whole app as before.
+                    log(f"static {app}: eslint on the changed files failed to run; the whole app")
+                    scoped = None
+                    code = self._run(["bash", "-c", f"{command} {tail_args}".rstrip()], cwd=self._app_dir(spec), out_path=log_path)
+                timer.detail = {"command": (scoped or command)[:300], "exit_code": code, "ok": code == 0}
+                if scoped:
+                    timer.detail["files"] = len(lint_files or ())
             checks.append({"check": check, "ok": code == 0, "exit_code": code, "log": str(log_path), "report": report or None})
         manifest = {"app": app, "checks": checks}
         (directory / f"static-{app}.json").write_text(json.dumps(manifest, indent=2), encoding="utf-8")
