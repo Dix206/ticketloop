@@ -44,7 +44,7 @@ def _check(item: dict[str, Any]) -> dict[str, Any]:
     for key, limit in (("command", 300), ("mode", 20), ("why", 300)):
         if isinstance(item.get(key), str) and item[key]:
             checked[key] = item[key][:limit]
-    for key in ("exit_code", "files", "shards"):
+    for key in ("exit_code", "files", "suites", "shards"):
         if _number(item.get(key)):
             checked[key] = int(item[key])
     if isinstance(item.get("ok"), bool):

@@ -99,15 +99,22 @@ class Parse(unittest.TestCase):
     def test_bad_regular_expressions_are_caught(self):
         self.assertTrue(any(p.startswith("ci.ci_only:") for p in problems(MINIMAL + "ci:\n  ci_only: '(unclosed'\n")))
 
-    def test_a_jest_run_can_be_sharded_but_a_vitest_run_cannot(self):
+    def test_a_jest_run_is_split_by_suites_per_process_or_a_fixed_count_but_a_vitest_run_is_not(self):
         def with_tests(tests: str) -> str:
             return MINIMAL.replace("    static:", f"    tests: {tests}\n    static:", 1)
 
-        sharded = project.loads(with_tests("{runner: jest, command: jest, shards: 4}"))
-        self.assertEqual(sharded.apps[0].tests.shards, 4)
-        self.assertEqual(project.loads(with_tests("{runner: jest, command: jest}")).apps[0].tests.shards, 1)
-        self.assertTrue(any("only jest can be sharded" in p for p in problems(with_tests("{runner: vitest, command: v, shards: 2}"))))
-        self.assertTrue(any("must be at least 1" in p for p in problems(with_tests("{runner: jest, command: jest, shards: 0}"))))
+        plain = project.loads(with_tests("{runner: jest, command: jest}")).apps[0].tests
+        self.assertEqual((plain.suites_per_process, plain.shards), (25, 0))
+        tuned = project.loads(with_tests("{runner: jest, command: jest, suites_per_process: 10, shards: 4}")).apps[0].tests
+        self.assertEqual((tuned.suites_per_process, tuned.shards), (10, 4))
+        self.assertTrue(any("only jest runs are split" in p for p in problems(with_tests("{runner: vitest, command: v, shards: 2}"))))
+        self.assertTrue(
+            any("only jest runs are split" in p for p in problems(with_tests("{runner: vitest, command: v, suites_per_process: 5}")))
+        )
+        self.assertTrue(
+            any("must be at least 1" in p for p in problems(with_tests("{runner: jest, command: jest, suites_per_process: 0}")))
+        )
+        self.assertTrue(any("must be at least 0" in p for p in problems(with_tests("{runner: jest, command: jest, shards: -1}"))))
 
     def test_a_suite_wide_change_runs_the_related_tests_unless_the_app_asks_for_all(self):
         def with_suite(text: str) -> str:

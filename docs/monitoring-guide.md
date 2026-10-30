@@ -224,7 +224,7 @@ job implement-subissue
 ```
 
 A bar's length is its duration. Click a bar for its attributes: outcome, model, tokens, and for a
-gate check the command, exit code and, for tests, the mode, the number of files and shards, and why
+gate check the command, exit code and, for tests, the mode, the number of files, test suites and processes (shards), and why
 that run was chosen ("the whole suite: `package.json` can reach every test"). The span detail also
 has a link to the job's log for that time. For `verify` it shows the commands that ran with
 their time stamps. Use **View** (`v` over the panel) for full height, and the collapse buttons to

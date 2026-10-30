@@ -124,12 +124,14 @@ kept. After a change on `main`, the deploy updates the checkout; apply it with
 | host | Alloy | disk, memory, CPU |
 
 The run measures the time of each gate check (`runner/checks.py`, one entry per check with its kind
-and app) and reports it per primitive; each check becomes a span below the `verify`, `recheck` or
-`autofix` step, and the collector turns them into metrics by `ticketloop.check` and
-`ticketloop.app`. A check's span also carries what it ran: the command, the exit code, and for tests
-the mode, the number of files and shards, and why that run was chosen (for example "the whole
-suite: package.json can reach every test"). Only names, numbers and these short texts leave the
-container, never a check's output.
+and app) and reports it per primitive (`checks.ended`); each check becomes a span below the
+`verify`, `recheck` or `autofix` step, and the collector turns them into metrics by
+`ticketloop.check` and `ticketloop.app`. A check's span also carries what it ran: the command, the
+exit code, and for tests the mode, the number of files, test suites and processes (shards), and why
+that run was chosen (for example "the whole suite: package.json can reach every test"); the same
+reason is in the job log line of the run. Only names, numbers and these short texts leave the
+container, never a check's output. Jobs run before this was deployed have none, so the table fills
+from the next job on.
 
 Tokens, stated cost, tool calls and refusals come from the agent CLIs' JSON output inside the run
 container (`runner/telemetry.py`). Claude Code states a cost at list price; opencode subscriptions

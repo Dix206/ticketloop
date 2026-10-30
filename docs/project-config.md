@@ -130,7 +130,7 @@ with its own `package.json`.
 | `install` | `true` | Run `pnpm install --frozen-lockfile --prefer-offline` in the app's directory. |
 | `static` | empty | Check name to command, run in order with bash in the app's directory. A check named `eslint` gets `--format json` and its report becomes findings; one named `typecheck` gets `--pretty false` and its `tsc` output becomes findings; any other check is judged by its exit code. |
 | `format` | empty | fnmatch patterns, relative to the app (`*` crosses `/`): files that Prettier formats in the gate's autofix. |
-| `lint` | `["*.ts", "*.tsx", "*.js", "*.jsx", "*.mjs", "*.cjs"]` | Files that `eslint --fix` touches in the autofix. |
+| `lint` | `["*.ts", "*.tsx", "*.js", "*.jsx", "*.mjs", "*.cjs"]` | Files eslint looks at in a change: what `eslint --fix` touches in the autofix and what the gate's `eslint` check lints. |
 | `autofix_extra` | empty | Commands run after `eslint --fix` touched files, for generated files that are regenerated and not judged. |
 | `tests.runner` | required with `tests` | `jest`, `vitest` or `playwright`. |
 | `tests.command` | required with `tests` | The test runner as run from the app's directory, e.g. `./node_modules/.bin/vitest`. |
@@ -138,7 +138,8 @@ with its own `package.json`.
 | `tests.env` | empty | Environment for the test runs. |
 | `tests.coverage` | `false` | Measure coverage for the gate check `diff-coverage`; requires that check. |
 | `tests.before` | empty | Shell command run in the app's directory before the tests, e.g. to free ports. |
-| `tests.shards` | `1` | Split a complete Jest run into this many sequential processes; Jest only. |
+| `tests.suites_per_process` | `25` | Jest runs are always split into sequential processes of at most this many test suites, related runs too; Jest only. |
+| `tests.shards` | `0` | A fixed number of sequential processes for a Jest run instead; `0` splits by `suites_per_process`; Jest only. |
 | `suite_wide.paths` | empty | Paths whose change can reach every test of the app. |
 | `suite_wide.names` | `[package.json, pnpm-lock.yaml]` | Top-level file names with the same effect. |
 | `suite_wide.tests` | `related` | What the gate runs for such a change: `related` (the tests related to the rest of the change plus `smoke`; CI runs the rest) or `all`. |
@@ -202,7 +203,7 @@ example `opencode-go/deepseek-v4.1-flash`; the three Claude Code roles name a Cl
 
 Besides the per-key checks, `validate` rejects these combinations: `journey` without `req-ids` or
 without `journeys.app` and `journeys.glob`; `diff-coverage` or `specs-coverage` without its script;
-`tests.coverage` without `diff-coverage`; `tests.shards` above 1 for a runner other than Jest; and
+`tests.coverage` without `diff-coverage`; `tests.shards` or `tests.suites_per_process` set for a runner other than Jest; and
 a `ci.check_apps`, `ci.check_scripts` or `journeys.app` entry that names an unknown app or script.
 
 ## Prompt slots
