@@ -656,8 +656,19 @@ BRANCH_REVIEW = flow(
     [
         step("prepare", _branch_review_prepare, {"done": "merge"}, label="clone at the branch, install"),
         step("merge", _branch_review_merge, {"merged": "reviewer", "conflict": "resolver"}, label="merge the integration branch"),
-        step("resolver", _branch_review_resolver, {"done": "resolved"}, does=AGENT, label="resolver agent on the conflicts with the integration branch"),
-        step("resolved", _branch_review_resolved, {"ok": "reviewer", "problem": end("conflict")}, label="merge concluded, no markers, no commits lost"),
+        step(
+            "resolver",
+            _branch_review_resolver,
+            {"done": "resolved"},
+            does=AGENT,
+            label="resolver agent on the conflicts with the integration branch",
+        ),
+        step(
+            "resolved",
+            _branch_review_resolved,
+            {"ok": "reviewer", "problem": end("conflict")},
+            label="merge concluded, no markers, no commits lost",
+        ),
         step(
             "reviewer",
             _branch_review_agent,
