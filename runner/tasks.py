@@ -171,10 +171,9 @@ def resolve(job: Job, payload: dict[str, Any]) -> Ran:
             agent=job.settings["resolver_agent"],
             prompt=prompt(
                 "resolve",
-                branch=i["head"],
-                pr=i["pr"],
-                issue=i["issue"],
-                base=i["base"],
+                branch=i.get("head") or i["branch"],
+                subject=f"pull request #{i['pr']}, issue #{i['issue']}" if "pr" in i else i["subject"],
+                base=i.get("base") or job.develop,
                 conflicts="\n".join(f"- `{name}`" for name in conflicts),
             ),
             workspace=job.work,

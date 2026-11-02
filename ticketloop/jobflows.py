@@ -595,12 +595,29 @@ def _branch_review_prepare(j: Job) -> str:
 
 
 def _branch_review_merge(j: Job) -> str:
-    if j.box.call("merge", ref=f"origin/{j.config.develop}", abort=True).get("merged") is not True:
-        j.fail("conflict")
+    raw = j.box.call("merge", ref=f"origin/{j.config.develop}")
+    if raw.get("merged") is not True:
+        # The merge stays in progress: the resolver finishes it, the same one as for a PR.
+        j.data["conflicts"] = [str(name) for name in _list(raw.get("conflicts"))]
         return "conflict"
     # The tickets of the branch passed their own gates; the gate after the refactoring runs the tests of what the refactoring changed.
     j.data["tests_since"] = str(j.box.call("head").get("sha") or "")
     return "merged"
+
+
+def _branch_review_resolver(j: Job) -> str:
+    _agent(j, "resolve", conflicts=j.data.get("conflicts") or [])
+    return "done"
+
+
+def _branch_review_resolved(j: Job) -> str:
+    problem = j.box.call("merge-problem", base=j.config.develop).get("problem")
+    if problem:
+        # Still a conflict the loop cannot settle: the container is dropped, nothing is pushed; a human looks at it.
+        j.fail("conflict", str(problem))
+        return "problem"
+    j.data["tests_since"] = str(j.box.call("head").get("sha") or "")
+    return "ok"
 
 
 def _branch_review_agent(j: Job) -> str:
@@ -638,7 +655,9 @@ BRANCH_REVIEW = flow(
     "branch-review",
     [
         step("prepare", _branch_review_prepare, {"done": "merge"}, label="clone at the branch, install"),
-        step("merge", _branch_review_merge, {"merged": "reviewer", "conflict": end("conflict")}, label="merge the integration branch"),
+        step("merge", _branch_review_merge, {"merged": "reviewer", "conflict": "resolver"}, label="merge the integration branch"),
+        step("resolver", _branch_review_resolver, {"done": "resolved"}, does=AGENT, label="resolver agent on the conflicts with the integration branch"),
+        step("resolved", _branch_review_resolved, {"ok": "reviewer", "problem": end("conflict")}, label="merge concluded, no markers, no commits lost"),
         step(
             "reviewer",
             _branch_review_agent,

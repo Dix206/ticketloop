@@ -1,4 +1,4 @@
-You are the resolver. Branch `{branch}` (pull request #{pr}, issue #{issue}) conflicts with `{base}`.
+You are the resolver. Branch `{branch}` ({subject}) conflicts with `{base}`.
 
 The supervisor already ran `git merge origin/{base}` in this directory; the merge is in progress.
 
