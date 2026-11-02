@@ -34,13 +34,13 @@ flowchart LR
     readyStale -. no .-> flowsForeign
     unmarkReady --> flowsForeign
 
-    flowsForeign{"Flows PR that changes more than the image files?"}
+    flowsForeign{"Flows PR that changes more than the picture files?"}
     flowsHuman("Set needs-human + comment why")
     flowsForeign -. yes .-> flowsHuman
     flowsForeign -. no .-> flowsUnmarked
     flowsHuman --> flowsUnmarked
 
-    flowsUnmarked{"Flows PR that changes only image files and has no live-verification status yet?"}
+    flowsUnmarked{"Flows PR that changes only picture files and has no live-verification status yet?"}
     markFlowsPr("Status live-verification: success (not applicable)")
     flowsUnmarked -. yes .-> markFlowsPr
     flowsUnmarked -. no .-> ende
@@ -54,11 +54,11 @@ flowchart LR
 |---|---|
 | `crashed` | The issue has the label `agent:running`, but no job is running on it (the run crashed: crash, OOM, restart). The action discards the ticket's branch if there is no open PR for it, removes `agent:running`, sets `agent:ready` and comments. |
 | `contractInvalid` | The issue has `agent:ready`, but its text violates the project's contract (section `## Agent` with `type`, depending on the strategy `reqs` or acceptance criteria). The action removes `agent:ready`, sets `needs-human` and comments the reason and format. A human corrects it, removes `needs-human` and sets `agent:ready`. |
-| `epicNameInvalid` | An epic (issue with subissues or with `- epic:` in its text) that has no valid branch name `- epic: epic/<slug>` and is not yet `needs-human`. |
+| `epicNameInvalid` | An epic (issue with sub-issues or with `- epic:` in its text) that has no valid branch name `- epic: epic/<slug>` and is not yet `needs-human`. |
 | `mergedIssue` | An open issue whose task PR was recently merged and for which no PR is open any more, or an epic whose epic PR was merged. The action removes `agent:running` and `agent:ready` and closes the issue with a comment. |
 | `readyStale` | An open PR has the label `ready-for-merge`, but its head is a different one from the head at which it was set (marker `ready_sha`). The label then no longer applies. |
-| `flowsForeign` | The PR from branch `ticketloop/flows` to develop changes more than `FLOWS.md`, `FLOWS.html` and `mermaid.min.js`, and is not yet `needs-human`. The supervisor proposes only these files; other changes come from someone else. |
-| `flowsUnmarked` | The flows PR changes only the image files, is not `needs-human` and has no status `live-verification: success` on its head yet. Setting it keeps a required live verification from blocking a PR that only changes the image. |
+| `flowsForeign` | The PR from branch `ticketloop/flows` to the integration branch changes more than `FLOWS.md`, `FLOWS.html` and `mermaid.min.js`, and is not yet `needs-human`. The supervisor proposes only these files; other changes come from someone else. |
+| `flowsUnmarked` | The flows PR changes only the picture files, is not `needs-human` and has no status `live-verification: success` on its head yet. Setting it keeps a required live verification from blocking a PR that only changes the picture. |
 
 ## Effect of actions and jobs
 
@@ -69,5 +69,5 @@ flowchart LR
 | `epicHuman` | Sets `needs-human` on the epic and comments that the branch name `- epic: epic/<slug>` is missing or invalid. |
 | `closeIssue` | Removes `agent:running` and `agent:ready`, comments and closes the issue. For an epic it remembers `merged` in the marker. |
 | `unmarkReady` | Removes `ready-for-merge` and forgets the remembered head (`ready_sha`). |
-| `flowsHuman` | Sets `needs-human` on the flows PR and comments that it changes more than the image files. |
+| `flowsHuman` | Sets `needs-human` on the flows PR and comments that it changes more than the picture files. |
 | `markFlowsPr` | Sets the status `live-verification: success` on the head of the flows PR with the note "not applicable". |

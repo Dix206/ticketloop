@@ -192,10 +192,10 @@ def job_info(kind: str, config: Config | None) -> dict[str, str]:
     """What a job is behind its node: the models its agents use, the counters it keeps, its time limit, what it shares a container with."""
     roles = pool.ROLES.get(kind, ())
     if config is None:
-        models = ", ".join(roles) or "–"
+        models = ", ".join(roles) or "none"
         limit = "`agent_timeout_sec` × 3" + (" × 2" if kind in CHAINS or kind in jobs.TWO_STEPS else "")
     else:
-        models = ", ".join(f"{role} `{getattr(config.spec.models, role)}`" for role in roles if getattr(config.spec.models, role)) or "–"
+        models = ", ".join(f"{role} `{getattr(config.spec.models, role)}`" for role in roles if getattr(config.spec.models, role)) or "none"
         limit = _duration(jobs.runtime_max_sec(kind, config))
     chained = []
     if kind in CHAINS:
@@ -209,10 +209,10 @@ def job_info(kind: str, config: Config | None) -> dict[str, str]:
         chained.append("two agent steps in one container")
     return {
         "Models": models,
-        "Counters": ", ".join(f"`{name}`" for name in jobs.COUNTERS.get(kind, ())) or "–",
+        "Counters": ", ".join(f"`{name}`" for name in jobs.COUNTERS.get(kind, ())) or "none",
         "Time limit": limit,
-        "Chaining": "; ".join(chained) or "–",
-        "Container": " → ".join(f"`{name}`" for name in JOB_FLOWS.get(kind, ())) or "–",
+        "Chaining": "; ".join(chained) or "none",
+        "Container": " → ".join(f"`{name}`" for name in JOB_FLOWS.get(kind, ())) or "none",
     }
 
 
@@ -239,7 +239,7 @@ def workflow_section(flow: Workflow, config: Config | None = None) -> str:
     parts += [workflow_picture(flow), ""]
     if flow.outro:
         parts += [_plain_heading(flow.outro), ""]
-    for heading, table in (("Einstellungen", settings_table(flow, config)), ("Jobs", jobs_table(flow, config))):
+    for heading, table in (("Settings", settings_table(flow, config)), ("Jobs", jobs_table(flow, config))):
         if table:
             parts += [f"**{heading}**", "", table, ""]
     return "\n".join(parts)

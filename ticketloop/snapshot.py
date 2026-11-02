@@ -206,7 +206,7 @@ def build(github: GitHub, config: Config, live_jobs: frozenset[str]) -> Snapshot
 
 # ── recording ────────────────────────────────────────────────────────────────
 # A snapshot as JSON: recorded on a real project (`ticketloop snapshot`), it is a fixture that
-# shows whether a change to decide keeps every decision (docs/design.md §12, step 2).
+# shows whether a change to decide keeps every decision.
 
 
 def to_json(snap: Snapshot) -> dict[str, Any]:

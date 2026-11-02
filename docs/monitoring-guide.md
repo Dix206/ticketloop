@@ -1,7 +1,8 @@
 # Reading the Grafana dashboards
 
 A guide for people who open Grafana for the first time: where to look for what, and what the
-numbers mean. How the stack is set up and what feeds it is in [operations.md](operations.md#6-monitoring);
+numbers mean. How the stack is set up is in [setup.md](setup.md#7-set-up-monitoring-optional), what
+feeds it and how to keep it healthy in [operations.md](operations.md#monitoring);
 the decision behind it is [ADR-0009](adr/0009-monitoring-as-a-side-channel.md). Terms are in the
 [glossary](glossary.md).
 

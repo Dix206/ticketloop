@@ -25,7 +25,7 @@ Terms as ticketloop uses them in code, docs and pictures. One term per concept; 
 | Term            | Meaning                                                                                                     | Not              |
 | --------------- | ----------------------------------------------------------------------------------------------------------- | ---------------- |
 | **Workflow**    | A drawing the tick runs: a flowchart of questions and the actions or jobs they lead to, with a table of the questions' conditions (`ticketloop/workflows/`). | lifecycle        |
-| **Question**    | A diamond of a workflow: a condition over the GitHub snapshot (or over one item of it), answered `ja` or `nein`; never stored. | state, status (that is GitHub's commit status) |
+| **Question**    | A diamond of a workflow: a condition over the GitHub snapshot (or over one item of it), answered `yes` or `no`; never stored. | state, status (that is GitHub's commit status) |
 | **Binding**     | The function in `rules.py` that answers a question or yields an action; the drawing fixes the structure, the binding the meaning. |                  |
 | **Limit**       | A configured bound on a loop (rounds, attempts, wall clock) and what happens once it is spent.              | budget (except for wall clock) |
 | **Action**      | A non-job step the tick performs itself: labels, comments, merges, branch updates. Costs no slot.           |                  |
@@ -54,7 +54,7 @@ Terms as ticketloop uses them in code, docs and pictures. One term per concept; 
 | **Runner**          | The library of primitives inside the run image (runner/primitives.py).                                  | job runner |
 | **Trusted clone**   | The supervisor's clone of a project, mounted read-only as `/mirror`; pushes leave from it.              | mirror (only as the mount point) |
 | **Marker**          | The supervisor's state comment on an issue or PR (`<!-- ticketloop {…} -->`).                           |              |
-| **Provenance block** | The section of a PR description that lists every job of its ticket or epic: run, agents and models, tokens, duration, result, trace. Replaced the timeline comment. | timeline (old) |
+| **Provenance block** | The section of a PR description that lists every job of its ticket or epic: run, agents and models, tokens, duration, result, trace. | timeline |
 | **Base image**      | `ticketloop-runner`, built from the core.                                                               |              |
 | **Project image**   | The project's `.ticketloop/Dockerfile` on top of the base image.                                        |              |
 
