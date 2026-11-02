@@ -255,7 +255,15 @@ flowchart LR
     updateBranch("Update branch")
     updateBranch --> idle
     behind -. yes .-> updateBranch
-    behind -. no .-> isPipelineRunning
+    behind -. no .-> openComments
+
+    openComments{"Does the PR still have<br/>open (unresolved)<br/>review threads?"}
+    openComments -. yes .-> commentRoundsLeft
+    openComments -. no .-> isPipelineRunning
+    commentRoundsLeft{"Comment rounds left?"}
+    fixComments("Fix open threads and mark them as resolved: Job fix-comments")
+    commentRoundsLeft -. yes .-> fixComments
+    commentRoundsLeft -. no .-> human
 
     isPipelineRunning{"Is the pipeline still<br/>running?"}
     isPipelineRunning -. yes .-> idle
@@ -263,19 +271,11 @@ flowchart LR
 
     pipelineError{"Does the<br/>pipeline/actions have<br/>errors?"}
     pipelineError -. yes .-> pipelineFixesSpent
-    pipelineError -. no .-> openComments
+    pipelineError -. no .-> noReview
     pipelineFixesSpent{"Are the fix attempts<br/>of a red check used<br/>up?"}
     pipelineErrorFix("Fix pipeline error: Job pipeline-error-fix")
     pipelineFixesSpent -. no .-> pipelineErrorFix
     pipelineFixesSpent -. yes .-> human
-
-    openComments{"Does the PR still have<br/>open (unresolved)<br/>review threads?"}
-    openComments -. yes .-> commentRoundsLeft
-    openComments -. no .-> noReview
-    commentRoundsLeft{"Comment rounds left?"}
-    fixComments("Fix open threads and mark them as resolved: Job fix-comments")
-    commentRoundsLeft -. yes .-> fixComments
-    commentRoundsLeft -. no .-> human
 
     noReview{"Does the PR still need<br/>an agent review?"}
     review("Review, findings as comments on the PR: Job review")
@@ -304,13 +304,13 @@ flowchart LR
     markAsReady4Merge --> idle
     hasLiveReview -. yes .-> markAsReady4Merge
     click resolve "#resolve" "resolve"
-    click pipelineErrorFix "#pipeline-error-fix" "pipeline-error-fix"
     click fixComments "#fix-comments" "fix-comments"
+    click pipelineErrorFix "#pipeline-error-fix" "pipeline-error-fix"
     click review "#review" "review"
     click prDescribe "#pr-describe" "pr-describe"
     click startLiveReview "#live-review" "live-review"
-    class conflict,resolverLeft,restartsLeft,behind,isPipelineRunning,pipelineError,pipelineFixesSpent,openComments,commentRoundsLeft,noReview,isSubPr,subMergeable,undescribed,hasLiveReview ask
-    class resolve,pipelineErrorFix,fixComments,review,prDescribe,startLiveReview job
+    class conflict,resolverLeft,restartsLeft,behind,openComments,commentRoundsLeft,isPipelineRunning,pipelineError,pipelineFixesSpent,noReview,isSubPr,subMergeable,undescribed,hasLiveReview ask
+    class resolve,fixComments,pipelineErrorFix,review,prDescribe,startLiveReview job
     class discard,updateBranch,mergeSub,markAsReady4Merge action
     class human handoff
     class idle ended
@@ -363,8 +363,8 @@ The reason for `Set needs-human` (node `human`) hangs on the question the path c
 |---|---|---|---|
 | `resolverLeft` | `limits.resolver_attempts` | Default 2 | Resolver attempts per PR |
 | `restartsLeft` | `limits.restarts` | Default 1 | Restarts of a ticket: discard the branch and start over |
-| `pipelineFixesSpent` | `limits.check_fix_attempts` | Default 2 | Fix attempts per red check |
 | `commentRoundsLeft` | `limits.comment_rounds` | Default 4 | Rounds in which open review threads are worked off |
+| `pipelineFixesSpent` | `limits.check_fix_attempts` | Default 2 | Fix attempts per red check |
 | `subMergeable` | `merge.sub_pr` | Default auto-merge | `supervisor`: the tick merges sub-PRs itself. `auto-merge`: GitHub merges as soon as the rules are met |
 
 **Jobs**
@@ -372,8 +372,8 @@ The reason for `Set needs-human` (node `human`) hangs on the question the path c
 | Node | Job | Models | Counters | Time limit | Chaining | Container |
 |---|---|---|---|---|---|---|
 | `resolve` | `resolve` | resolver, fixer | `resolver_attempts` | `agent_timeout_sec` × 3 | – | `resolve` |
-| `pipelineErrorFix` | `pipeline-error-fix` | implementer, fixer | `fix_attempts`, `fix_rounds` | `agent_timeout_sec` × 3 | – | `pr-fix` |
 | `fixComments` | `fix-comments` | implementer, fixer | `comment_rounds` | `agent_timeout_sec` × 3 | runs right after `review` in the same container, if the tick would start it then | `review-fix` |
+| `pipelineErrorFix` | `pipeline-error-fix` | implementer, fixer | `fix_attempts`, `fix_rounds` | `agent_timeout_sec` × 3 | – | `pr-fix` |
 | `review` | `review` | reviewer | – | `agent_timeout_sec` × 3 × 2 | then `fix-comments` in the same container, if the tick would start it next | `review` |
 | `prDescribe` | `pr-describe` | describer | `described` | `agent_timeout_sec` × 3 × 2 | then `live-review` in the same container, if the tick would start it next | `pr-describe` |
 | `startLiveReview` | `live-review` | verifier | `live`, `live_attempts` | `agent_timeout_sec` × 3 | runs right after `pr-describe` in the same container, if the tick would start it then | `live-verify` |
