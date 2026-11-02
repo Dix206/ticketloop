@@ -26,7 +26,15 @@ flowchart LR
     updateBranch("Update branch")
     updateBranch --> idle
     behind -. yes .-> updateBranch
-    behind -. no .-> isPipelineRunning
+    behind -. no .-> openComments
+
+    openComments{"Does the PR still have open (unresolved) review threads?"}
+    openComments -. yes .-> commentRoundsLeft
+    openComments -. no .-> isPipelineRunning
+    commentRoundsLeft{"Comment rounds left?"}
+    fixComments("Fix open threads and mark them as resolved: Job fix-comments")
+    commentRoundsLeft -. yes .-> fixComments
+    commentRoundsLeft -. no .-> human
 
     isPipelineRunning{"Is the pipeline still running?"}
     isPipelineRunning -. yes .-> idle
@@ -34,19 +42,11 @@ flowchart LR
 
     pipelineError{"Does the pipeline/actions have errors?"}
     pipelineError -. yes .-> pipelineFixesSpent
-    pipelineError -. no .-> openComments
+    pipelineError -. no .-> noReview
     pipelineFixesSpent{"Are the fix attempts of a red check used up?"}
     pipelineErrorFix("Fix pipeline error: Job pipeline-error-fix")
     pipelineFixesSpent -. no .-> pipelineErrorFix
     pipelineFixesSpent -. yes .-> human
-
-    openComments{"Does the PR still have open (unresolved) review threads?"}
-    openComments -. yes .-> commentRoundsLeft
-    openComments -. no .-> noReview
-    commentRoundsLeft{"Comment rounds left?"}
-    fixComments("Fix open threads and mark them as resolved: Job fix-comments")
-    commentRoundsLeft -. yes .-> fixComments
-    commentRoundsLeft -. no .-> human
 
     noReview{"Does the PR still need an agent review?"}
     review("Review, findings as comments on the PR: Job review")
