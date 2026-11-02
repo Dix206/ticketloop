@@ -328,7 +328,7 @@
           },
           "refId": "A",
           "queryType": "range",
-          "expr": "{source=\"transcript\"} | trace_id=~\"0*${trace_id}\" | json | line_format \"{{.role}}  {{if eq .entry \\\"tool\\\"}}→ {{.tool}} {{.text}}{{else if eq .entry \\\"denied\\\"}}DENIED {{.tool}} {{.text}}{{else if eq .entry \\\"flagged\\\"}}FLAGGED {{.tool}} {{.text}}{{else if eq .entry \\\"error\\\"}}ERROR {{.text}}{{else if eq .entry \\\"result\\\"}}   {{.text}}{{else}}{{.text}}{{end}}\""
+          "expr": "{source=\"transcript\"} | trace_id=~\"0*${trace_id}\" | entry!=\"prompt\" | json | line_format \"{{.role}}  {{if eq .entry \\\"tool\\\"}}→ {{.tool}} {{.text}}{{else if eq .entry \\\"denied\\\"}}DENIED {{.tool}} {{.text}}{{else if eq .entry \\\"flagged\\\"}}FLAGGED {{.tool}} {{.text}}{{else if eq .entry \\\"error\\\"}}ERROR {{.text}}{{else if eq .entry \\\"result\\\"}}   {{.text}}{{else}}{{.text}}{{end}}\""
         }
       ],
       "options": {
@@ -336,6 +336,41 @@
         "wrapLogMessage": true,
         "sortOrder": "Ascending",
         "enableLogDetails": true,
+        "dedupStrategy": "none",
+        "prettifyLogMessage": false
+      }
+    },
+    {
+      "id": 4,
+      "type": "logs",
+      "title": "Prompts",
+      "description": "The task each agent call was given, in full: the rendered prompt template with the project's prompt slots, the ticket and the findings it fixes. Not shown are the role's own instructions (runner/roles/, versioned with the core) and the CLI's built-in system prompt. Redacted on the server before it was stored; cut after 100 KB.",
+      "gridPos": {
+        "x": 0,
+        "y": 51,
+        "w": 24,
+        "h": 16
+      },
+      "datasource": {
+        "type": "loki",
+        "uid": "loki"
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "loki",
+            "uid": "loki"
+          },
+          "refId": "A",
+          "queryType": "range",
+          "expr": "{source=\"transcript\"} | trace_id=~\"0*${trace_id}\" | entry=\"prompt\" | json | line_format \"{{.role}}  PROMPT\\n{{.text}}\""
+        }
+      ],
+      "options": {
+        "showTime": true,
+        "wrapLogMessage": true,
+        "sortOrder": "Ascending",
+        "enableLogDetails": false,
         "dedupStrategy": "none",
         "prettifyLogMessage": false
       }

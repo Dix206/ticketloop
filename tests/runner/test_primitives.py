@@ -139,6 +139,16 @@ class Agents(unittest.TestCase):
             agents_.opencode(agent="ticketloop-fixer", prompt="p", workspace=Path("/tmp"))
         self.assertEqual(sorted(seen["unset"]), ["ANTHROPIC_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN"])
 
+    def test_the_transcript_records_the_full_prompt_also_when_it_travels_as_a_file(self):
+        job_dir, workspace = Path(tempfile.mkdtemp()), Path(tempfile.mkdtemp())
+        agents_ = agents_module.Agents(job_dir=job_dir, timeout_sec=60, models={"verifier": "opus"})
+        big = "Verify the change.\n" + "x" * agents_module.PROMPT_INLINE_MAX
+        with mock.patch.object(agents_module, "run_streamed", return_value=0):
+            small = agents_.opencode(agent="ticketloop-fixer", prompt="Fix it.", workspace=workspace)
+            large = agents_.claude(role="verifier", prompt=big, workspace=workspace)
+        first = [json.loads((job_dir / r.transcript).read_text().splitlines()[0]) for r in (small, large)]
+        self.assertEqual([(e["kind"], e["text"][:18]) for e in first], [("prompt", "Fix it."), ("prompt", "Verify the change.")])
+
     def test_section_reads_one_markdown_section(self):
         body = "## Agent\ntype: impl\n\n## Journeys\n- a.spec.ts\n\n## Other\nx"
         self.assertEqual(tasks._section(body, "Journeys"), "- a.spec.ts")
