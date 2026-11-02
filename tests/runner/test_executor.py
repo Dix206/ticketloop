@@ -118,6 +118,7 @@ class Harness:
         self.merge = p(mock.patch.object(work, "merge", return_value=True))
         p(mock.patch.object(work, "conflicts", return_value=["a.ts"]))
         p(mock.patch.object(work, "abort_merge"))
+        self.merge_problem = p(mock.patch.object(work, "merge_problem", return_value=None))
 
     def _checker(self, payload: dict[str, Any]) -> FakeChecker:
         self.checker.compare_ref = payload["compare_ref"]
@@ -392,12 +393,22 @@ class BranchReview(unittest.TestCase):
         self.assertEqual((result["ok"], result["commits"]), (True, 1))
         h.commit_all.assert_called_once_with("refactor(x): branch-review")
 
-    def test_a_conflict_with_the_integration_branch(self):
+    def test_a_conflict_with_the_integration_branch_goes_to_the_resolver(self):
         h = Harness(self)
         h.merge.return_value = False
+        h.merge_problem.return_value = None
+        result, box = h.run("branch-review", self.INPUTS)
+        self.assertTrue(result["ok"])
+        self.assertLess(box.calls.index("agent"), box.calls.index("commit"))
+        self.assertIn("conflicts with", h.agents.prompts[0])
+
+    def test_a_conflict_the_resolver_cannot_settle_stays_a_conflict(self):
+        h = Harness(self)
+        h.merge.return_value = False
+        h.merge_problem.return_value = "Conflict markers left in a.ts"
         result, box = h.run("branch-review", self.INPUTS)
         self.assertEqual(result["kind"], "conflict")
-        self.assertNotIn("agent", box.calls)
+        self.assertEqual(box.calls.count("agent"), 1)
 
     def test_the_gate_after_the_refactoring_runs_only_the_tests_of_what_it_changed(self):
         checker = FakeChecker()

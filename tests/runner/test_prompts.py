@@ -43,7 +43,7 @@ FLOW_ARGUMENTS = {
         "pr_text",
     },
     "review-fix": {"repo", "pr", "issue_line", "commit_suffix", "branch", "base", "claims_line", "findings"},
-    "resolve": {"branch", "pr", "issue", "base", "conflicts"},
+    "resolve": {"branch", "subject", "base", "conflicts"},
     "pr-fix": {"repo", "pr", "branch", "base", "round", "red", "count", "summary", "report", "previous", "contract_rule"},
     "fix": {"context", "round", "rounds", "count", "summary", "report", "previous", "contract_rule"},
     "branch-review": {"branch", "base", "subject", "slug"},
