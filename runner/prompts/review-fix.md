@@ -1,21 +1,28 @@
-You are the implementer, working off the open review comments on pull request #{pr}{issue_line} in {repo}.
+Work off the open review comments on pull request #{pr}{issue_line} of {repo}, on `{branch}` (checked out here, into `{base}`).{claims_line}
+{skill}
+## Steps
 
-Branch `{branch}` is checked out here; base is `{base}`.{claims_line}
+1. Take every comment below in turn: fix what is right, within the scope of the change. A comment that is wrong or out of scope gets an answer that says why, and no code.
+2. {check_rule}
+3. Commit with a Conventional Commits message{commit_suffix}.
 
-These comments are open. They come from the reviewer (read-only, a different model) or from a human; a thread id names each of them:
+Done when every comment is either fixed and committed or answered, and your answer block has one entry per thread id.
+
+## Rules
+
+- {workflow_rule}
+
+## Comments
+
+They come from the reviewer (read-only, another model) or from a human; a thread id names each of them.
 
 ---
 
 {findings}
 ---
 
-Work off every comment. Stay inside the scope of the change: no unrelated refactors, no new features.
-If a comment is wrong or out of scope, do not argue in code: fix what is right and say why you left the rest.
+## Answer
 
-Commit with a Conventional Commits message{commit_suffix}. Before finishing, run lint and typecheck of the touched apps and only the tests related to your change, never a whole suite (`AGENTS.md` and the app guides name the commands); the hard gate runs the complete check afterwards. Do not push, comment, or change labels.
-
-{workflow_rule}
-{skill}
 End your answer with exactly one fenced JSON block, nothing after it, with one entry per thread id above:
 
 ```json

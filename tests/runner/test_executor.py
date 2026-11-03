@@ -428,7 +428,7 @@ class BranchReview(unittest.TestCase):
         result, box = h.run("branch-review", self.INPUTS)
         self.assertTrue(result["ok"])
         self.assertLess(box.calls.index("agent"), box.calls.index("commit"))
-        self.assertIn("conflicts with", h.agents.prompts[0])
+        self.assertIn("Conclude the merge of `origin/develop`", h.agents.prompts[0])
 
     def test_a_conflict_the_resolver_cannot_settle_stays_a_conflict(self):
         h = Harness(self)

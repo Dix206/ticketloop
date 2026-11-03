@@ -1,8 +1,14 @@
-Judge pull request #{pr} in {repo} (head `{head}` at `{sha}`, base `{base}`). It implements issue #{issue}.
+Judge pull request #{pr} of {repo} (head `{head}` at `{sha}`, base `{base}`). It implements issue #{issue}, a ticket of type `{type}`. {claims_line}
 
-Ticket type: `{type}`. {claims_line}
+## Steps
 
-Issue #{issue} (title and body):
+1. {skill}
+2. Read the change: `git diff origin/{base}...HEAD` (this directory is checked out at the PR head).
+3. Judge every deliverable of the ticket the way the skill says for a ticket of type `{type}`.
+
+Done when every deliverable is judged and your verdict block says, for each one that falls short, what is missing.
+
+## Issue #{issue}
 
 ---
 
@@ -10,7 +16,7 @@ Issue #{issue} (title and body):
 
 ---
 
-Pull request #{pr} (title and body):
+## Pull request #{pr}
 
 ---
 
@@ -18,12 +24,7 @@ Pull request #{pr} (title and body):
 
 ---
 
-You have no GitHub access; everything you need from GitHub is above.
-{skill}
-Steps:
-
-1. `git diff origin/{base}...HEAD` in this directory (it is checked out at the PR head).
-2. Judge the change the way the skill above says for a `{type}` ticket: what to read, what the ticket must deliver, and what is a finding.
+## Verdict
 
 End your answer with exactly one fenced JSON block, nothing after it:
 

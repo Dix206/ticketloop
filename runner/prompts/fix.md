@@ -1,20 +1,24 @@
-You are the fixer in the hard gate of the agent loop. Fix round {round} of {rounds}.
+Make the {count} red finding(s) of the hard gate green: fix round {round} of {rounds}.
 
 {context}
+{skill}
+## Steps
 
-The gate ran the checks; these {count} finding(s) are red:
+1. Find the root cause of every finding in the report below and fix it there, within what the findings need.
+2. {check_rule}
+
+Done when every finding in the report would pass if its check ran again. The gate commits your changes after this round.
+
+## Rules
+
+- A **flaky** finding failed in a run and passed when re-run unchanged: the test is fragile under load. Make the test robust (wait for the state it asserts, fewer sequential awaits, no timing assumptions); the product code stays as it is.
+- A `diff-coverage` finding names a changed source file whose lines no test runs: add tests that run those lines.
+- A finding goes green through the code. Tests, thresholds and lint rules stay as strict as they are: no `eslint-disable`, no `@ts-expect-error`, no weaker or deleted test.
+- {workflow_rule}
+
+## Findings
 
 {summary}
 
 {report}
 {previous}
-Rules:
-
-- Fix every finding at its root cause. Stay inside what the findings need: no unrelated refactors, no new features.
-- A finding marked **flaky** failed in a run and passed when re-run without changes: the test is fragile under load. Make the test robust (wait for the state it asserts, fewer sequential awaits, no reliance on timing); do not change product code for it.
-- A `diff-coverage` finding names a changed source file whose lines no test runs: add tests that exercise them; do not exclude the file.
-- Do not weaken or delete tests, do not lower thresholds, do not add `eslint-disable` or `@ts-expect-error` to silence a finding.
-- Check your fix with exactly the affected files, never a whole suite (`AGENTS.md` and the app guides name the commands); the gate re-runs what it needs after you.
-- Do not commit and do not push; the gate commits your changes after this round.
-- {workflow_rule}
-{skill}

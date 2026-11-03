@@ -1,26 +1,31 @@
-You write the pull request description for {subject} in {repo}: `{branch}` at `{sha}`, pull request #{pr} into `{base}`. You did not write this code.
-{skill}
-Write the description the way the skill says, with its template exactly and in the language the template uses. A human reads only this description to decide whether the branch can be merged without risk.
+Write the pull request description for {subject} of {repo}: `{branch}` at `{sha}`, pull request #{pr} into `{base}`. A human reads only this description to decide whether the branch can be merged without risk.
 
-Material:
+## Steps
 
-- The change: `git diff origin/{base}...HEAD` and `git log origin/{base}..HEAD` in this checkout. Read the code, do not guess from commit titles.
-- What this work had to deliver{deliverables_note}:
+1. {skill}
+2. Read the change in this checkout: `git diff origin/{base}...HEAD` and `git log origin/{base}..HEAD`. The code, not the commit titles, is what you describe.
+3. Write the description with the skill's template, in the template's language, as Markdown to `{body_file}`. The supervisor puts the issue link in front of it.
+
+Done when `{body_file}` holds every section of the template and your answer block carries the template's recommendation.
+
+## Rules
+
+- Evidence is what really exists: the CI result below and the tests visible in the diff. Where proof is missing, say so.
+- The live verification (a real user path in the running app) runs after this description and posts its verdict as a PR comment: name it in the evidence section as still to come.
+- Judge the merge danger on the diff itself: migrations, data changes, public API, auth, consent and removed behaviour are one-way doors.
+- The repository stays as it is; the description goes into `{body_file}` only.
+
+## What this work had to deliver{deliverables_note}
 
 {deliverables}
 
-- CI result on this head (check → conclusion):
+## CI result on this head (check → conclusion)
 
 {checks}
 
-Rules:
+## Answer
 
-- Evidence is only what really exists: the CI result above and tests you can see in the diff. Never invent a screenshot or a run. Say so where proof is missing.
-- The live verification (a real user path in the running app) runs after this description and posts its verdict as a PR comment. Say so in the evidence section; do not claim its outcome.
-- Judge the merge danger on the diff itself: migrations, data changes, public API, auth, consent and removed behaviour are one-way doors.
-- Do not change any file in the repository. Do not push.
-
-Write the description as Markdown to `{body_file}`; the supervisor puts the issue link in front of it. Then end your answer with one fenced JSON block:
+End your answer with one fenced JSON block:
 
 ```json
 {{"verdict": "done", "recommendation": "ok"}}

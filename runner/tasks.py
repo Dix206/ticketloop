@@ -32,14 +32,25 @@ def _section(body: str, heading: str) -> str:
     return match.group(1).strip() if match else ""
 
 
+# The step every agent that changes code ends its work with; the gate (or CI) runs every suite after it.
+CHECK_RULE = (
+    "Check your change with lint and typecheck of every app you touched and the tests related to your change, with the "
+    "commands `AGENTS.md` and the app guides name; the gate runs every suite after you."
+)
+
+
 def workflow_rule(job: Job) -> str:
     """The rule every agent that changes code gets: the workflow files are a human's (work.hold_workflows)."""
     return (
-        f"Do not change anything under `{work.WORKFLOWS}/`: the loop may not push it, and the push of all your work would "
-        "fail. If the task needs a workflow change, do everything else, leave the workflow files as they are, and write "
-        f"into `{job.job_dir / work.WORKFLOW_NOTE}` which workflow file needs which change and why. The supervisor pushes "
-        "your work without it and hands the change to a human."
+        f"`{work.WORKFLOWS}/` stays as it is: the loop's token cannot push a change there, and one would block the push of "
+        "all your work. When the task needs a workflow change, finish everything else and write into "
+        f"`{job.job_dir / work.WORKFLOW_NOTE}` which workflow file needs which change, and why; the supervisor hands it to a human."
     )
+
+
+def _paragraph(text: str) -> str:
+    """An optional paragraph of a template, placed right after a line: empty, or the text between blank lines."""
+    return f"\n{text}\n" if text else ""
 
 
 def _epic_prd(body: str) -> str:
@@ -57,51 +68,44 @@ def implement(job: Job, payload: dict[str, Any]) -> Ran:
 
 def implement_prompt(job: Job) -> str:
     i = job.inputs
+    facts = [f"- Type: `{i['type']}`"]
     if job.project.contract == "req-ids":
-        claims_line = f"- REQ-IDs: {_reqs_line(i.get('reqs') or [], i.get('e2e_reqs') or [])}\n"
-        context_note = " and, for epic tickets, the epic's journey list"
-        epic_context = f"The epic's journey list (`## Journeys`):\n\n{_section(i.get('epic_body', ''), 'Journeys') or '(none)'}\n"
-    else:
-        claims_line = ""
-        context_note = " and, for epic tickets, the epic's PRD"
-        epic_context = f"The epic's PRD, for context (implement only this ticket):\n\n{_epic_prd(i.get('epic_body', ''))}\n"
-    epic_line = "- No epic: this ticket goes straight to the integration branch."
+        facts.append(f"- REQ-IDs: {', '.join(i.get('reqs') or []) or '(none listed)'}")
+        if i.get("e2e_reqs"):
+            facts.append(f"- e2e-reqs, proven by the epic's journey: {', '.join(i['e2e_reqs'])}")
+    epic = ""
     if i.get("epic_branch"):
-        epic_line = (
-            f"- Epic branch: `{i['epic_branch']}`"
-            + (f" (epic #{i['epic_number']})" if i.get("epic_number") else "")
-            + f"\n\n{epic_context}"
-        )
-    e2e_note = ""
+        number = f" #{i['epic_number']}" if i.get("epic_number") else ""
+        facts.append(f"- Epic{number}, branch `{i['epic_branch']}`: this ticket goes into it.")
+        if job.project.contract == "req-ids":
+            epic = f"\n## The epic's journey list\n\n{_section(i.get('epic_body', ''), 'Journeys') or '(none)'}\n"
+        else:
+            epic = f"\n## The epic's PRD\n\nContext for this ticket, which builds its own part.\n\n{_epic_prd(i.get('epic_body', ''))}\n"
+    else:
+        facts.append("- No epic: this ticket goes straight to the integration branch.")
+    journeys = ""
     if "journey" in job.project.ticket_types:
-        e2e_note = (
-            " End-to-end journeys: this ticket is the exception, run the epic's journeys."
+        journeys = (
+            "\n- This is the epic's journey ticket: it runs the epic's end-to-end journeys."
             if i["type"] == "journey"
-            else " End-to-end journeys: do not run them; they run only at the end of the epic."
+            else "\n- The epic's end-to-end journeys run in its journey ticket at the end; your checks are the related tests."
         )
     return prompt(
         "implement",
         repo=job.repo,
         issue=i["issue"],
         type=i["type"],
-        claims_line=claims_line,
+        facts="\n".join(facts),
         branch=i["branch"],
         base=i["base"],
-        epic_line=epic_line,
+        epic=epic,
         title=i["title"],
         body=i.get("body") or "",
-        context_note=context_note,
-        e2e_note=e2e_note,
+        journeys=journeys,
         skill=skills.instruction(job, "implement", i["type"]),
+        check_rule=CHECK_RULE,
         workflow_rule=workflow_rule(job),
     )
-
-
-def _reqs_line(reqs: list[str], e2e_reqs: list[str]) -> str:
-    line = ", ".join(reqs)
-    if e2e_reqs:
-        line += f"{'. ' if line else ''}Proven by the epic's journey (implement, no test of their own): {', '.join(e2e_reqs)}"
-    return line or "(none listed)"
 
 
 # ── review and its fix ───────────────────────────────────────────────────────
@@ -153,9 +157,10 @@ def review_fix(job: Job, payload: dict[str, Any]) -> Ran:
             commit_suffix=f" ending in `(#{i['issue']})`" if i.get("issue") else "",
             branch=i["head"],
             base=i["base"],
-            claims_line=f" REQ-IDs: {i.get('claims') or '(see the issue)'}" if job.project.contract == "req-ids" else "",
+            claims_line=f" REQ-IDs: {i.get('claims') or '(see the issue)'}." if job.project.contract == "req-ids" else "",
             findings=i["findings"],
-            skill=skills.instruction(job, "review-fix"),
+            skill=_paragraph(skills.instruction(job, "review-fix")),
+            check_rule=CHECK_RULE,
             workflow_rule=workflow_rule(job),
         ),
         workspace=job.work,
@@ -180,7 +185,7 @@ def resolve(job: Job, payload: dict[str, Any]) -> Ran:
                 subject=f"pull request #{i['pr']}, issue #{i['issue']}" if "pr" in i else i["subject"],
                 base=i.get("base") or job.develop,
                 conflicts="\n".join(f"- `{name}`" for name in conflicts),
-                skill=skills.instruction(job, "resolve"),
+                skill=_paragraph(skills.instruction(job, "resolve")),
             ),
             workspace=job.work,
         )
@@ -221,7 +226,7 @@ def pr_fix(job: Job, payload: dict[str, Any]) -> Ran:
     previous = ""
     if payload.get("same_as_before") and i.get("previous_diff"):
         previous = (
-            "\nThe previous round tried this and left the same findings red. Take a different route:\n\n"
+            "\nThe previous round tried this and left the same findings red; take a different route:\n\n"
             f"```diff\n{str(i['previous_diff'])[-20_000:]}\n```\n"
         )
     return Ran(
@@ -245,7 +250,8 @@ def pr_fix(job: Job, payload: dict[str, Any]) -> Ran:
                     title=f"Red CI checks on PR #{i['pr']}",
                 ),
                 previous=previous,
-                skill=skills.instruction(job, "pr-fix"),
+                skill=_paragraph(skills.instruction(job, "pr-fix")),
+                check_rule=CHECK_RULE,
                 workflow_rule=workflow_rule(job),
             ),
             workspace=job.work,
@@ -270,8 +276,8 @@ def fix(job: Job, payload: dict[str, Any]) -> Ran:
     previous = ""
     if payload.get("previous_diff"):
         previous = (
-            "\nThe previous round changed the code like this and left the same findings red. "
-            f"Take a different route:\n\n```diff\n{str(payload['previous_diff'])[-20_000:]}\n```\n"
+            "\nThe previous round changed the code like this and left the same findings red; take a different route:"
+            f"\n\n```diff\n{str(payload['previous_diff'])[-20_000:]}\n```\n"
         )
     text = prompt(
         "fix",
@@ -282,7 +288,8 @@ def fix(job: Job, payload: dict[str, Any]) -> Ran:
         summary=F.summary(found),
         report=block,
         previous=previous,
-        skill=skills.instruction(job, "fix"),
+        skill=_paragraph(skills.instruction(job, "fix")),
+        check_rule=CHECK_RULE,
         workflow_rule=workflow_rule(job),
     )
     agent = str(job.settings.get("fixer_agent") or "ticketloop-fixer")
@@ -327,17 +334,18 @@ def live_verify(job: Job, payload: dict[str, Any]) -> Ran:
 
 
 def _ui_coverage(job: Job) -> str:
+    """The UI coverage section of the live verification: what a human sees of the changed UI without opening the branch."""
     paths = job.project.live_ui_paths
     if not paths:
-        return 'UI coverage: this project names no UI paths; report `"ui_coverage": []`.'
+        return 'This project names no UI paths: report `"ui_coverage": []`.'
     listed = " ".join(paths)
     return (
-        "UI coverage — after the flows and scenarios, show the changed UI so a human sees it without opening the branch:\n\n"
-        f"- List the changed files: `git diff --name-only origin/{job.develop}...HEAD -- {listed}`, without tests "
-        "(`*.test.*`, `*.spec.*`, `src/test/`). Every one of them gets an entry in `ui_coverage`, also files without any visible effect.\n"
-        "- Per file, either a screenshot in the evidence directory that shows its change, or the reason there is none "
-        "(e.g. `no visible change`, `not reachable: <state>`). Which screenshots to take and how to name them is the skill's.\n"
-        "- A file without screenshot and without reason caps the verdict at `PASS+NOTES`; UI coverage never makes it `FAIL`."
+        "Show the changed UI, so a human sees it without opening the branch.\n\n"
+        f"- The changed UI files: `git diff --name-only origin/{job.develop}...HEAD -- {listed}`, without tests "
+        "(`*.test.*`, `*.spec.*`, `src/test/`). Each one gets an entry in `ui_coverage`, a file without visible effect too.\n"
+        "- Each entry names a screenshot in the evidence directory that shows the file's change, or the reason there is none "
+        "(e.g. `no visible change`, `not reachable: <state>`). The skill says which screenshots to take and how to name them.\n"
+        "- A file with neither caps the verdict at `PASS+NOTES`; UI coverage never makes it `FAIL`."
     )
 
 

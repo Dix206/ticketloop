@@ -36,7 +36,7 @@ def materialize(path: str, develop: str, workspace: Path) -> Path | None:
 
 
 def instruction(job: Job, task: str, ticket_type: str = "") -> str:
-    """The prompt paragraph that hands the agent the project's skill for `task`; empty when the project names none."""
+    """The sentence that hands the agent the project's skill for `task`; empty when the project names none."""
     path = job.project.skill(task, ticket_type)
     if not path:
         return ""
@@ -44,15 +44,14 @@ def instruction(job: Job, task: str, ticket_type: str = "") -> str:
     copy = materialize(path, job.develop, job.work)
     if copy is None:
         entry = path if path.endswith(".md") else f"{path}/SKILL.md"
-        return f"\nWork by the project's skill `{name}`: read `{entry}` completely before you start, and follow it.\n"
+        return f"Read the project's skill `{name}` completely before anything else, and work by it: `{entry}`."
     if copy.is_file():
         return (
-            f"\nWork by the project's skill `{name}`: read `{copy}` completely before you start, and follow it. "
-            f"It is `{path}` as on `{job.develop}`; this checkout's copy may differ on this branch and does not count.\n"
+            f"Read the project's skill `{name}` completely before anything else, and work by it: `{copy}`. "
+            f"That copy is `{path}` as on `{job.develop}`, and it is the one that counts."
         )
     return (
-        f"\nWork by the project's skill `{name}`: read `{copy}/SKILL.md` completely before you start, and follow it. "
-        f"That directory is `{path}` as on `{job.develop}`: read the skill's instructions and reference files there, "
-        "not in this checkout's copy, which may differ on this branch. Commands the skill names run in this checkout, "
-        "as it writes them.\n"
+        f"Read the project's skill `{name}` completely before anything else, and work by it: `{copy}/SKILL.md`, with the "
+        f"reference files next to it. That copy is `{path}` as on `{job.develop}`, and it is the one that counts; the "
+        "commands it names run in this checkout."
     )
