@@ -80,7 +80,17 @@ class Harness:
     """Fakes for checks, agents and git; `fixer_changes`: what each fixer round changes."""
 
     def __init__(
-        self, test: unittest.TestCase, *, checker=None, agents=None, change=(), fixer_changes=(), preflight=None, ahead=1, delta=None
+        self,
+        test: unittest.TestCase,
+        *,
+        checker=None,
+        agents=None,
+        change=(),
+        fixer_changes=(),
+        preflight=None,
+        ahead=1,
+        delta=None,
+        held=((), ""),
     ):
         tmp = tempfile.TemporaryDirectory()
         test.addCleanup(tmp.cleanup)
@@ -113,6 +123,8 @@ class Harness:
         self.prepare = p(mock.patch.object(work, "prepare", return_value={"clone": 4.4, "install": 60.2}))
         self.commit_all = p(mock.patch.object(work, "commit_all", return_value=True))
         p(mock.patch.object(work, "commits_ahead", side_effect=lambda base: self.ahead))
+        # Workflow files the run's commits changed, and their diff (work.hold_workflows takes them out).
+        self.hold_workflows = p(mock.patch.object(work, "hold_workflows", return_value=(list(held[0]), held[1])))
         p(mock.patch.object(work, "diff", return_value="diff of the round"))
         p(mock.patch.object(work, "epic_journeys", return_value=[]))
         self.merge = p(mock.patch.object(work, "merge", return_value=True))
@@ -319,6 +331,22 @@ class Implement(unittest.TestCase):
         self.assertIn("agent_sec", result["extra"])
         self.assertEqual(box.calls[:4], ["setup", "prepare", "agent", "commit"])
         h.commit_all.assert_any_call("feat: T (#7)")
+
+    def test_workflow_changes_leave_the_container_held_back_with_what_the_agent_wrote(self):
+        h = Harness(self, held=([".github/workflows/ci.yml"], "+on: pull_request"))
+        (h.dir / work.WORKFLOW_NOTE).write_text("ci.yml must also run on pull requests.\n")
+        result, box = h.run("implement", IMPLEMENT_INPUTS)
+        self.assertTrue(result["ok"])
+        h.hold_workflows.assert_called_once_with("origin/epic/x")  # a new ticket branch sits on its base
+        self.assertLess(box.calls.index("hold-workflows"), len(box.calls) - 1)  # before the commits are counted
+        self.assertEqual(
+            result["extra"]["workflow_change"],
+            {"files": [".github/workflows/ci.yml"], "patch": "+on: pull_request", "note": "ci.yml must also run on pull requests."},
+        )
+
+    def test_without_a_workflow_change_the_result_names_none(self):
+        result, _ = Harness(self).run("implement", IMPLEMENT_INPUTS)
+        self.assertNotIn("workflow_change", result["extra"])
 
     def test_nothing_committed_is_empty_infra_or_a_quota(self):
         for agent, kind in (

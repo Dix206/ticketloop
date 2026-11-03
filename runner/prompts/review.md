@@ -19,17 +19,12 @@ Pull request #{pr} (title and body):
 ---
 
 You have no GitHub access; everything you need from GitHub is above.
-
+{skill}
 Steps:
 
 1. `git diff origin/{base}...HEAD` in this directory (it is checked out at the PR head).
-2. {read_step}
-3. Judge by the ticket type:
+2. Judge the change the way the skill above says for a `{type}` ticket: what to read, what the ticket must deliver, and what is a finding.
 
-   {criteria}
-
-Judge only what the ticket type and {judged_by} demand. Style, naming and refactoring ideas are not findings.
-{review_notes}
 End your answer with exactly one fenced JSON block, nothing after it:
 
 ```json
@@ -37,7 +32,7 @@ End your answer with exactly one fenced JSON block, nothing after it:
   "verdict": "pass",
   "summary": "one or two sentences",
   "findings": [
-    {{"path": "apps/backend/src/...", "line": 42, "body": "{finding_example}"}}
+    {{"path": "apps/backend/src/...", "line": 42, "body": "what is missing or wrong"}}
   ]
 }}
 ```

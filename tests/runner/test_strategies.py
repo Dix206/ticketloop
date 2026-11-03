@@ -157,14 +157,14 @@ class FromContext(unittest.TestCase):
 
         examples = Path(__file__).resolve().parents[2] / "examples"
         spec = spec_module.load(examples / "spec-driven/.ticketloop/project.yaml")
-        project = P.from_context(json.loads(json.dumps(spec.runner_view())), {"rules": "R"})
+        project = P.from_context(json.loads(json.dumps(spec.runner_view())))
         self.assertEqual(project.app_names, spec.app_names)
         self.assertEqual(project.app("auth-theme").dir, "apps/auth/theme")
         self.assertEqual(project.app_of("apps/auth/theme/src/x.ts"), "auth-theme")
         self.assertEqual(project.test_apps, ("backend", "web-app", "cms", "auth-theme"))
         self.assertEqual(project.coverage_apps, ("backend", "web-app"))
         self.assertEqual(project.script("legal-documents"), "scripts/quality/legal-documents-check.sh")
-        self.assertEqual(project.slots, {"rules": "R"})
+        self.assertEqual(project.skill("review", "journey"), ".agents/skills/journey-review")
 
 
 if __name__ == "__main__":

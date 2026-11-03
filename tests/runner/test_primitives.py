@@ -91,6 +91,80 @@ class Merge(unittest.TestCase):
             abort.assert_called_once()
 
 
+class HoldWorkflows(unittest.TestCase):
+    """The loop's token may not push workflow files: a run's changes to them stay behind (work.hold_workflows)."""
+
+    def setUp(self):
+        import subprocess
+
+        self.repo = Path(tempfile.mkdtemp())
+        self.run = lambda *args: subprocess.run(["git", "-C", str(self.repo), *args], check=True, capture_output=True, text=True).stdout
+        self.run("init", "-q", "-b", "main")
+        self.run("config", "user.name", "t")
+        self.run("config", "user.email", "t@t")
+        self.write(".github/workflows/ci.yml", "on: push\n")
+        self.write("app.ts", "a\n")
+        self.commit("base")
+        self.run("update-ref", "refs/remotes/origin/develop", "HEAD")
+        patcher = mock.patch.object(work, "WORK", self.repo)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def write(self, name: str, text: str) -> None:
+        (self.repo / name).parent.mkdir(parents=True, exist_ok=True)
+        (self.repo / name).write_text(text)
+
+    def commit(self, message: str) -> None:
+        self.run("add", "-A")
+        self.run("commit", "-q", "-m", message)
+
+    def test_the_code_stays_committed_and_the_workflow_change_is_handed_back(self):
+        self.write("app.ts", "b\n")
+        self.write(".github/workflows/ci.yml", "on: [push, pull_request]\n")
+        self.commit("feat: b (#1)")
+        self.write(".github/workflows/new.yml", "on: push\n")
+        self.write("app.ts", "c\n")
+        self.commit("fix: c")
+        files, patch = work.hold_workflows("origin/develop")
+        self.assertEqual(files, [".github/workflows/ci.yml", ".github/workflows/new.yml"])
+        self.assertIn("+on: [push, pull_request]", patch)
+        self.assertEqual(self.run("diff", "--name-only", "origin/develop", "HEAD").split(), ["app.ts"])
+        self.assertEqual((self.repo / "app.ts").read_text(), "c\n")
+        self.assertEqual((self.repo / ".github/workflows/ci.yml").read_text(), "on: push\n")
+        self.assertFalse((self.repo / ".github/workflows/new.yml").exists())
+        self.assertEqual(self.run("log", "--format=%B", "-n", "1").strip(), "feat: b (#1)\n\nAlso:\n- fix: c")
+
+    def test_a_merge_brings_in_what_its_base_has_and_is_left_alone(self):
+        self.run("checkout", "-q", "-b", "feature")
+        self.write("app.ts", "feature\n")
+        self.commit("feat: the ticket")
+        self.run("update-ref", "refs/remotes/origin/feature", "HEAD")
+        self.run("checkout", "-q", "main")
+        self.write(".github/workflows/ci.yml", "on: develop's change\n")
+        self.commit("ci: on develop")
+        self.run("checkout", "-q", "feature")
+        self.run("merge", "-q", "--no-edit", "main")
+        self.write("app.ts", "refactored\n")
+        self.commit("refactor")
+        head = self.run("rev-parse", "HEAD")
+        self.assertEqual(work.hold_workflows("origin/feature"), ([], ""))
+        self.assertEqual(self.run("rev-parse", "HEAD"), head)
+
+    def test_a_run_that_only_changed_workflows_leaves_no_commit(self):
+        self.write(".github/workflows/ci.yml", "on: [push]\n")
+        self.commit("ci: change")
+        files, _ = work.hold_workflows("origin/develop")
+        self.assertEqual(files, [".github/workflows/ci.yml"])
+        self.assertEqual(work.commits_ahead("origin/develop"), 0)
+
+    def test_the_primitive_hands_on_what_the_agent_wrote_it_needs(self):
+        job_dir = Path(tempfile.mkdtemp())
+        (job_dir / work.WORKFLOW_NOTE).write_text("ci.yml must run the new app's tests.\n")
+        job = context.Job(kind="implement", run_id="r", repo="o/r", develop="develop", settings={}, inputs={}, job_dir=job_dir)
+        out = primitives.hold_workflows(job, {"upstream": "origin/develop"})
+        self.assertEqual(out, {"files": [], "patch": "", "note": "ci.yml must run the new app's tests."})
+
+
 class Agents(unittest.TestCase):
     def test_last_valid_json_block_wins(self):
         text = 'thinking\n```json\n{"verdict": "fail"}\n```\nmore\n```json\n{"verdict": "pass"}\n```\n'

@@ -118,6 +118,37 @@ def commits_ahead(base_ref: str) -> int:
     return int(git("rev-list", "--count", f"{base_ref}..HEAD"))
 
 
+# GitHub refuses a push that creates or changes a file here unless the token has the `workflow` scope, which the
+# loop's token lacks on purpose: CI judges the agents' work, so they must not change it.
+WORKFLOWS = ".github/workflows"
+# Where an agent describes a workflow change it needs but must not make (tasks.workflow_rule), in its job directory.
+WORKFLOW_NOTE = "workflow-change.md"
+
+
+def hold_workflows(upstream: str) -> tuple[list[str], str]:
+    """Take changes to the workflow files out of the commits since `upstream`; returns the files and their diff.
+
+    The commits after `upstream` (after the last merge among them: a merge brings in what its base already has)
+    become one commit without those changes, so the branch can be pushed; a human brings the diff in. Nothing
+    changes when no workflow file changed."""
+    start = git("rev-list", "--merges", "-n", "1", f"{upstream}..HEAD") or git("rev-parse", upstream)
+    files = git("diff", "--name-only", start, "HEAD", "--", WORKFLOWS).splitlines()
+    if not files:
+        return [], ""
+    patch = git("diff", start, "HEAD", "--", WORKFLOWS)
+    messages = [text.strip() for text in git("log", "--reverse", "--format=%B%x00", f"{start}..HEAD").split("\0") if text.strip()]
+    git("reset", "--soft", start)
+    git("rm", "-r", "-q", "--cached", "--ignore-unmatch", "--", WORKFLOWS)
+    run(["rm", "-rf", "--", str(WORK / WORKFLOWS)])
+    if git("ls-tree", start, "--", WORKFLOWS):
+        git("checkout", start, "--", WORKFLOWS)
+    if run(["git", "-C", str(WORK), "diff", "--cached", "--quiet"], check=False).returncode != 0:
+        first, *rest = messages or ["chore: changes without the workflow files"]
+        more = "\n".join(f"- {text.splitlines()[0]}" for text in rest)
+        git("commit", "--no-verify", "-m", f"{first}\n\nAlso:\n{more}" if more else first)
+    return files, patch
+
+
 def merge(ref: str) -> bool:
     """`git merge ref`; False (merge left in progress) on a conflict."""
     return run(["git", "-C", str(WORK), "merge", "--no-edit", ref], check=False).returncode == 0

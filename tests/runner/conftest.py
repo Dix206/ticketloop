@@ -91,7 +91,7 @@ TEST_PROJECT = P.Project(
     ),
     journeys_app="e2e",
     journeys_glob="apps/e2e/tests/journeys/*.spec.ts",
-    live_skill="verify-shop",
+    skills={"live-verify": ".agents/skills/verify-shop", "implement.journey": ".agents/skills/journey"},
     live_ui_paths=("apps/web-app/src",),
     protected=("develop", "stage", "main"),
 )

@@ -113,8 +113,24 @@ journeys:
   glob: apps/e2e/tests/journeys/*.spec.ts
 
 live:
-  skill: verify-shop
   ui_paths: [apps/web-app/src]
+
+# The project's skills per task, at any path in the repository: a directory with a SKILL.md or one
+# Markdown file. The agents read them as they are on the integration branch. How a ticket is built
+# and judged is the project's alone: every ticket type needs an implement and a review skill.
+skills:
+  branch-review: .agents/skills/branch-review
+  pr-describe: .agents/skills/pr
+  live-verify: .agents/skills/verify-shop
+  implement:
+    impl: .agents/skills/implement-ticket
+    fix: .agents/skills/implement-ticket
+    journey: .agents/skills/journey
+  review:
+    impl: .agents/skills/review-ticket
+    fix: .agents/skills/review-ticket
+    # How this project writes journeys (page objects, seed helpers) and what a reviewer demands of them.
+    journey: .agents/skills/journey-review
 
 models:
   implementer: opencode-go/deepseek-v4.1-flash

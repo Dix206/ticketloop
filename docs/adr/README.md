@@ -16,3 +16,4 @@ Consequences. A superseded record stays and names its successor.
 | [0009](0009-monitoring-as-a-side-channel.md)                         | Monitoring as a side channel: OpenTelemetry into a self-hosted Grafana stack |
 | [0010](0010-agent-credentials-withheld-tripwire-and-record.md)       | Agent credentials: withheld where not needed, a tripwire, and a record   |
 | [0011](0011-workflows-as-drawings-the-tick-runs.md)                  | Workflows as drawings the tick runs                                      |
+| [0012](0012-project-skills-per-task-from-the-integration-branch.md)  | Project skills per agent task, read from the integration branch          |

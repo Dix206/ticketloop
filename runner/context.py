@@ -51,5 +51,5 @@ def load(path: Path) -> Job:
         develop=data["develop"],
         settings=data["settings"],
         inputs=data["inputs"],
-        project=P.from_context(data.get("project"), data.get("prompt_slots")),
+        project=P.from_context(data.get("project")),
     )

@@ -344,7 +344,7 @@ The reason for `Set needs-human` (node `human`) hangs on the question the path c
 | `noReview` | The head has no `agent-review` status yet (neither `success` nor `failure`). This applies to **all** PRs: the verdict belongs to the head, every new head is reviewed again, also after pipeline fixes, comment fixes, branch updates and resolved conflicts. |
 | `isSubPr` | The PR goes into an epic branch (`epic/…`). |
 | `subMergeable` | Only with `merge.sub_pr: supervisor`: the head's review is green (`agent-review: success`) and GitHub reports the PR as mergeable (`clean`, `unstable`, `has_hooks` or `behind`). With `auto-merge`, GitHub merges by itself. |
-| `undescribed` | Main PRs only. Pipeline green and review passed (the questions before), and the PR text has not yet been written by the `pr` skill (once per PR, not per head). The header line `Closes #n` or `Epic #n` and the provenance block are kept in the new text. |
+| `undescribed` | Main PRs only. Pipeline green and review passed (the questions before), and the PR text has not yet been written by the project's PR skill (once per PR, not per head). The header line `Closes #n` or `Epic #n` and the provenance block are kept in the new text. |
 | `hasLiveReview` | The head has the status `live-verification: success`. A failed live review is a red check and was already caught at `pipelineError`. The action sets the label `ready-for-merge` only if it is still missing (otherwise nothing happens), and remembers the head (`ready_sha`). |
 
 **Effect of actions and jobs**
@@ -887,7 +887,7 @@ Notes:
 
 ### pr-describe
 
-The `pr` skill writes the PR text for the human who decides whether to merge. It runs only for main PRs, after pipeline and review are green.
+The project's PR skill (`skills.pr-describe`) writes the PR text for the human who decides whether to merge. It runs only for main PRs, after pipeline and review are green.
 
 ```mermaid
 %%{init: {"theme": "base", "securityLevel": "loose", "flowchart": {"curve": "linear", "htmlLabels": true}, "themeVariables": {"lineColor": "#3f3f46", "clusterBkg": "#f3faff", "clusterBorder": "#bae6fd"}}}%%
@@ -918,7 +918,7 @@ flowchart TB
 
 | Node | Effect |
 |---|---|
-| `describer` | Claude Code writes the PR text with the project's `pr` skill from the diff, commits, deliverables and the checks. |
+| `describer` | Claude Code writes the PR text with the project's PR skill from the diff, commits, deliverables and the checks. |
 | `failed` | The job fails and comments the output. |
 | `body` | Sets the new PR text. The header line `Closes #n` or `Epic #n` and the provenance block are kept. |
 | `recommendation` | Notes the skill's recommendation (for example merge) in the result of the job. |
@@ -967,7 +967,7 @@ flowchart TB
 
 | Node | Effect |
 |---|---|
-| `verifier` | Claude Code runs the app with Playwright and the project's verify skill (`live.skill`). |
+| `verifier` | Claude Code runs the app with Playwright and the project's verify skill (`skills.live-verify`). |
 | `noVerdict` | Comments that the verifier gave no verdict, with its output. |
 | `evidence` | Uploads the screenshots to the evidence repo. |
 | `comment` | Comment with the verdict, table of the steps, coverage and screenshots. |

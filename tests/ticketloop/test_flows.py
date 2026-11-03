@@ -46,11 +46,14 @@ class RunStep(unittest.TestCase):
 
 
 class ImplementChain(unittest.TestCase):
-    def run_implement(self, tmp: Path, outcomes: list[str], *, epic_branch="epic/x", merge="auto-merge", push_error=None):
+    def run_implement(
+        self, tmp: Path, outcomes: list[str], *, epic_branch="epic/x", merge="auto-merge", push_error=None, extras=(), sha="a" * 40
+    ):
         ctx = _ctx(tmp)
         ctx.config = dataclasses.replace(ctx.config, spec=dataclasses.replace(ctx.config.spec, sub_pr_merge=merge))
         self.ctx = ctx
         opened, steps = [], []
+        extras = list(extras)
 
         @contextlib.contextmanager
         def container(config, job_id, step=""):
@@ -66,11 +69,12 @@ class ImplementChain(unittest.TestCase):
                 ok=kind_ == "",
                 kind=kind_,
                 detail="",
-                commits=1,
+                commits=1 if sha else 0,
                 gate_ok=True,
                 verdict=None,
-                sha="a" * 40 if kind_ == "" else None,
+                sha=sha if kind_ == "" else None,
                 job_dir=tmp,
+                extra=extras.pop(0) if extras else {},
             )
 
         raw = {"title": "T", "body": ""}
@@ -114,6 +118,34 @@ class ImplementChain(unittest.TestCase):
         self.assertIn("sets `agent:ready`", text)
         self.assertNotIn("Postmortem", text)
         github.create_pull_request.assert_not_called()
+        self.assertTrue(self.ctx.result.startswith("🙋"))
+
+    WORKFLOW = {"workflow_change": {"files": [".github/workflows/ci.yml"], "patch": "+on: pull_request", "note": "ci.yml must run on PRs."}}
+
+    def test_a_held_back_workflow_change_goes_to_a_human_after_the_push(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            self.run_implement(Path(tmp), [""], extras=[self.WORKFLOW])
+        github = self.ctx.github
+        github.add_labels.assert_any_call(7, "needs-human")
+        github.add_labels.assert_any_call(30, "needs-human")  # the PR waits for the change too
+        text = github.comment.call_args.args[1]
+        self.assertEqual(github.comment.call_args.args[0], 7)
+        self.assertIn("ci.yml must run on PRs.", text)
+        self.assertIn("+on: pull_request", text)
+        self.assertIn("pushed without it", text)
+
+    def test_the_implementations_workflow_change_survives_the_refactoring_step(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            self.run_implement(Path(tmp), ["", ""], epic_branch=None, extras=[self.WORKFLOW, {}])
+        self.assertIn("ci.yml must run on PRs.", self.ctx.github.comment.call_args.args[1])
+
+    def test_a_run_that_only_needed_a_workflow_change_opens_no_pr(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            self.run_implement(Path(tmp), [""], extras=[self.WORKFLOW], sha=None)
+        github = self.ctx.github
+        github.find_pull_request.assert_not_called()
+        github.add_labels.assert_any_call(7, "needs-human")
+        self.assertIn("nothing was pushed", github.comment.call_args.args[1])
         self.assertTrue(self.ctx.result.startswith("🙋"))
 
     def test_auto_merge_is_armed_only_where_rulesets_merge(self):
@@ -448,10 +480,9 @@ class ProposalNote(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             evidence = Path(tmp) / "evidence"
             evidence.mkdir()
-            (evidence / "map-proposals.md").write_text("REQ-…-S1\n", encoding="utf-8")
+            (evidence / "skill-proposals.md").write_text("REQ-…-S1\n", encoding="utf-8")
             note = flows._proposal_note(evidence)
-            self.assertIn("map-proposals.md", note)
-            self.assertIn("/maintain-verification-skill", note)
+            self.assertIn("skill-proposals.md", note)
             self.assertIn("<details>", note)
             self.assertIn("REQ-…-S1", note)
 
@@ -459,7 +490,7 @@ class ProposalNote(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             evidence = Path(tmp) / "evidence"
             evidence.mkdir()
-            (evidence / "map-proposals.md").write_text("x" * 100_000, encoding="utf-8")
+            (evidence / "skill-proposals.md").write_text("x" * 100_000, encoding="utf-8")
             note = flows._proposal_note(evidence)
             self.assertIn("(cut)", note)
             self.assertLess(len(note), 62_000)

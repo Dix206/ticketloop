@@ -248,7 +248,7 @@ This table searches traces, so a long time range can be refused; the dashboard s
 | plain lines | Text of the agent. |
 
 **Prompts**. The task each agent call was given, in full, headed `<role>  PROMPT`: the rendered
-prompt template with the project's prompt slots and the job's input (ticket, findings, report).
+prompt template with the project's skill for the task and the job's input (ticket, findings, report).
 A prompt over 100 KB is cut there. Not shown: the role's own instructions (`runner/roles/`,
 versioned with the core, so the `Ticketloop-Core` trailer names them) and the CLI's built-in
 system prompt.

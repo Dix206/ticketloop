@@ -8,7 +8,7 @@ from pathlib import Path
 from ticketloop import project, registry
 from ticketloop.project import ConfigError
 
-MINIMAL = """
+BARE = """
 apps:
   backend:
     static:
@@ -19,6 +19,7 @@ models:
   resolver: m-resolve
   fixer: m-fix
 """
+MINIMAL = BARE + "skills:\n  implement: skills/implement\n  review: skills/review\n"
 
 
 def problems(text: str) -> list[str]:
@@ -132,6 +133,91 @@ class Parse(unittest.TestCase):
         json.dumps(project.loads(MINIMAL).runner_view())
 
 
+class Skills(unittest.TestCase):
+    JOURNEYS = "contract: req-ids\nticket_types: [impl, fix, journey]\njourneys: {app: backend, glob: 'e2e/*.ts'}\n"
+
+    def test_without_skills_the_former_fixed_paths_stay_the_default(self):
+        spec = project.loads(MINIMAL)
+        self.assertEqual(
+            {task: spec.skill(task) for task in ("branch-review", "pr-describe", "live-verify")},
+            {"branch-review": ".claude/skills/branch-review", "pr-describe": ".claude/skills/pr", "live-verify": ".claude/skills/verify"},
+        )
+
+    def test_every_ticket_type_needs_an_implement_and_a_review_skill(self):
+        found = problems(BARE + self.JOURNEYS + "skills:\n  implement: a\n  review: {impl: b, fix: c}\n")
+        self.assertEqual(found, ["skills.review: no skill for ticket type `journey`; the core has no review instructions of its own"])
+        self.assertEqual(len(problems(BARE)), 4)
+
+    def test_a_project_names_its_skills_anywhere_per_task_and_per_ticket_type(self):
+        spec = project.loads(
+            BARE
+            + self.JOURNEYS
+            + textwrap.dedent(
+                """
+                skills:
+                  branch-review: ./.agents/skills/tidy/
+                  live-verify: docs/verify.md
+                  implement: .agents/skills/tdd
+                  review:
+                    impl: .agents/skills/review
+                    fix: .agents/skills/review
+                    journey: .agents/skills/journey-review
+                """
+            )
+        )
+        self.assertEqual(spec.skill("branch-review"), ".agents/skills/tidy")
+        self.assertEqual(spec.skill("live-verify"), "docs/verify.md")
+        self.assertEqual(spec.skill("implement", "journey"), ".agents/skills/tdd")
+        self.assertEqual(spec.skill("review", "journey"), ".agents/skills/journey-review")
+        self.assertEqual(spec.skill("review", "impl"), ".agents/skills/review")
+        self.assertEqual(spec.skill("pr-describe"), ".claude/skills/pr")
+
+    def test_the_deprecated_live_skill_still_names_the_verify_skill(self):
+        self.assertEqual(project.loads(MINIMAL + "live:\n  skill: verify-shop\n").skill("live-verify"), ".claude/skills/verify-shop")
+        found = problems(MINIMAL + "  live-verify: x/verify\nlive:\n  skill: verify-shop\n")
+        self.assertTrue(any("live.skill" in problem for problem in found), found)
+
+    def test_bad_skill_entries_are_errors(self):
+        found = problems(
+            MINIMAL
+            + textwrap.dedent(
+                """
+                skills:
+                  reviews: a
+                  resolve: /etc/skill
+                  fix: ../outside
+                  pr-fix: {impl: a}
+                  review: {journey: a}
+                """
+            )
+        )
+        joined = "\n".join(found)
+        self.assertIn("skills.reviews: unknown key", joined)
+        self.assertIn("skills.resolve: must be a path inside the repository", joined)
+        self.assertIn("skills.fix: must be a path inside the repository", joined)
+        self.assertIn("skills.pr-fix: must be a path; only implement and review take one per ticket type", joined)
+        self.assertIn("skills.review.journey: is not one of this project's ticket_types", joined)
+
+    def test_validate_names_a_skill_that_is_not_in_the_repository(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "skills" / "tidy").mkdir(parents=True)
+            (root / "skills" / "tidy" / "SKILL.md").write_text("x")
+            (root / "skills" / "empty").mkdir()
+            (root / "skills" / "implement.md").write_text("x")
+            spec = project.loads(
+                BARE + "skills:\n  implement: skills/implement.md\n  review: skills/tidy\n"
+                "  branch-review: skills/tidy\n  pr-describe: skills/empty\n  live-verify: v.md\n"
+            )
+            self.assertEqual(
+                project.missing_skills(spec, root),
+                [
+                    "skills.live-verify: v.md is neither a file nor a directory with a SKILL.md",
+                    "skills.pr-describe: skills/empty is neither a file nor a directory with a SKILL.md",
+                ],
+            )
+
+
 class Examples(unittest.TestCase):
     """Every example configuration loads; together they use every strategy value."""
 
@@ -151,10 +237,6 @@ class Examples(unittest.TestCase):
         self.assertEqual({c for spec in specs for c in spec.gate.checks}, set(project.GATE_CHECKS))
         self.assertEqual({spec.lint_warnings_fail for spec in specs}, {True, False})
         self.assertEqual({app.tests.runner for spec in specs for app in spec.apps if app.tests}, set(project.TEST_RUNNERS))
-
-    def test_example_prompt_files_name_known_slots(self):
-        for prompts in self.EXAMPLES.glob("*/.ticketloop/prompts"):
-            self.assertEqual(project.unknown_slots(prompts), [], prompts)
 
 
 class Registry(unittest.TestCase):
@@ -223,4 +305,47 @@ class ConfigOverride(unittest.TestCase):
         self.assertEqual(config.spec.contract, "acceptance-criteria")
         self.assertEqual(config.token, "secret")
         self.assertEqual(config.run_image, "ticketloop-news:latest")
-        self.assertIn("CONTEXT.md", config.prompt_slots["domain_docs"])
+
+
+class IntegrationBranch(unittest.TestCase):
+    """Skills as the supervisor reads them: from the integration branch of its clone."""
+
+    def setUp(self):
+        import subprocess
+
+        self.repo = Path(tempfile.mkdtemp())
+        skill = self.repo / ".agents" / "skills" / "pr"
+        skill.mkdir(parents=True)
+        (skill / "SKILL.md").write_text("Template.\n")
+        (self.repo / ".agents" / "skills" / "branch-review").mkdir()
+        (self.repo / ".agents" / "skills" / "branch-review" / "SKILL.md").write_text("Tidy up.\n")
+        (self.repo / ".agents" / "skills" / "loose").mkdir()
+        (self.repo / ".agents" / "skills" / "loose" / "notes.md").write_text("No SKILL.md here.\n")
+        (self.repo / ".claude").mkdir()
+        (self.repo / ".claude" / "skills").symlink_to("../.agents/skills")
+        (self.repo / "escape").symlink_to("../../outside")
+        for args in (["init", "-q"], ["add", "."], ["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "x"]):
+            subprocess.run(["git", "-C", str(self.repo), *args], check=True, capture_output=True)
+
+    def test_a_skill_path_through_a_symlink_resolves_to_the_real_directory(self):
+        from ticketloop import projects
+
+        self.assertEqual(projects.resolve_in_tree(self.repo, "HEAD", ".claude/skills/pr"), ".agents/skills/pr")
+        self.assertEqual(projects.resolve_in_tree(self.repo, "HEAD", ".agents/skills/pr/SKILL.md"), ".agents/skills/pr/SKILL.md")
+        self.assertIsNone(projects.resolve_in_tree(self.repo, "HEAD", ".claude/skills/missing"))
+        self.assertIsNone(projects.resolve_in_tree(self.repo, "HEAD", "escape/skill"))
+
+    def test_the_supervisor_hands_on_resolved_skills_and_stops_at_a_missing_one(self):
+        from ticketloop import projects
+
+        own = "skills:\n  implement: .agents/skills/pr\n  review: .agents/skills/pr\n"
+        spec = project.loads(BARE + own + "  live-verify: .claude/skills/loose/notes.md\n")
+        resolved = projects.resolve_skills(self.repo, "HEAD", spec, "p")
+        self.assertEqual(resolved.skill("pr-describe"), ".agents/skills/pr")
+        self.assertEqual(resolved.skill("live-verify"), ".agents/skills/loose/notes.md")
+        with self.assertRaises(ConfigError) as caught:
+            projects.resolve_skills(self.repo, "HEAD", project.loads(BARE + own + "  live-verify: .claude/skills/loose\n"), "p")
+        self.assertEqual(
+            caught.exception.problems,
+            ["skills.live-verify: .claude/skills/loose is neither a file nor a directory with a SKILL.md on HEAD"],
+        )

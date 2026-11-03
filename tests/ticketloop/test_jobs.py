@@ -127,6 +127,18 @@ class FixComments(unittest.TestCase):
         workspace.push_protected.assert_called_once_with(ctx.config, "a" * 40, "epic/x", ctx.github, "comment fix")
         workspace.push.assert_not_called()
 
+    def test_a_workflow_change_the_fix_needs_goes_to_the_ticket_and_stops_the_pr(self) -> None:
+        change = {"files": [], "patch": "", "note": "The lint job needs `--max-warnings=0`."}
+        with tempfile.TemporaryDirectory() as tmp:
+            ctx, workspace, _ = self.run_job(Path(tmp), outcome(extra={"workflow_change": change}))
+        workspace.push.assert_called_once()
+        ctx.github.add_labels.assert_any_call(7, NEEDS_HUMAN)
+        ctx.github.add_labels.assert_any_call(12, NEEDS_HUMAN)
+        number, text = ctx.github.comment.call_args.args
+        self.assertEqual(number, 7)
+        self.assertIn("`--max-warnings=0`", text)
+        self.assertNotIn("Held back", text)  # the agent left the files alone, as told
+
     def test_a_red_gate_goes_to_a_human_and_pushes_nothing(self) -> None:
         with tempfile.TemporaryDirectory() as tmp, mock.patch.object(flows, "_fence", return_value=""):
             ctx, workspace, _ = self.run_job(Path(tmp), outcome(ok=False, kind="red", sha=None))

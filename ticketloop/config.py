@@ -158,8 +158,6 @@ class Config:
     # The project's bot token, handed to every `gh` and `git push` of this project.
     token: str = ""
     spec: ProjectSpec = field(default=DEFAULT_SPEC)
-    # Prompt slot texts from `.ticketloop/prompts/` (project.load_slots).
-    prompt_slots: dict[str, str] = field(default_factory=dict)
     # The core's state directory (model pauses for every project, pool.py); None: no pauses kept.
     core_state_dir: Path | None = None
     # Keep the flow picture files current via a bot PR; off where the configuration is local.
@@ -180,7 +178,6 @@ def for_project(
     evidence_repo: str,
     run_env_file: Path | None,
     spec: ProjectSpec,
-    prompt_slots: dict[str, str] | None = None,
     local_config: bool = False,
 ) -> Config:
     """A project's Config from the server's settings, its registry entry and its project.yaml."""
@@ -224,7 +221,6 @@ def for_project(
         project=name,
         token=token,
         spec=spec,
-        prompt_slots=dict(prompt_slots or {}),
         core_state_dir=core.state_dir,
         # A picture drawn from a local configuration must not land in the project.
         flows_pr=core.flows_pr and not local_config,

@@ -1,6 +1,6 @@
 You write the pull request description for {subject} in {repo}: `{branch}` at `{sha}`, pull request #{pr} into `{base}`. You did not write this code.
-
-Use the `pr` skill (`.claude/skills/pr/SKILL.md`) and its template exactly, in the language the template uses. A human reads only this description to decide whether the branch can be merged without risk.
+{skill}
+Write the description the way the skill says, with its template exactly and in the language the template uses. A human reads only this description to decide whether the branch can be merged without risk.
 
 Material:
 

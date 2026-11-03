@@ -108,6 +108,15 @@ def commit(job: Job, payload: dict[str, Any]) -> dict[str, Any]:
     return {"committed": committed, "ahead": work.commits_ahead(str(base)) if base else None}
 
 
+def hold_workflows(job: Job, payload: dict[str, Any]) -> dict[str, Any]:
+    """Changes to the workflow files out of the run's commits (work.hold_workflows), and what the agent wrote
+    about a workflow change it needs (`workflow-change.md` in the job directory, as its prompt says)."""
+    files, patch = work.hold_workflows(str(payload["upstream"]))
+    note = job.job_dir / work.WORKFLOW_NOTE
+    text = note.read_text(encoding="utf-8").strip() if note.is_file() else ""
+    return {"files": files, "patch": patch[-20_000:], "note": text[-8_000:]}
+
+
 def ahead(job: Job, payload: dict[str, Any]) -> dict[str, Any]:
     return {"ahead": work.commits_ahead(str(payload["base"]))}
 
@@ -283,6 +292,7 @@ PRIMITIVES: dict[str, Primitive] = {
     "setup": setup,
     "prepare": prepare,
     "commit": commit,
+    "hold-workflows": hold_workflows,
     "ahead": ahead,
     "head": head,
     "merge-base": merge_base,
