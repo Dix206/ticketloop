@@ -1,13 +1,16 @@
-You are the resolver. Branch `{branch}` ({subject}) conflicts with `{base}`.
-
-The supervisor already ran `git merge origin/{base}` in this directory; the merge is in progress.
-
-Conflicted files:
+Conclude the merge of `origin/{base}` into `{branch}` ({subject}). The supervisor started it in this directory; these files conflict:
 
 {conflicts}
-
-Resolve every conflict hunk so that **both intents survive**: what `{base}` changed and what this ticket changed. Never pick one side to make the conflict go away. Read the commits on both sides (`git log --oneline HEAD...origin/{base}`) to understand each intent.
-
-Then `git add` the files and finish the merge with `git commit --no-edit`. Run lint and typecheck of the touched apps.
 {skill}
-Do not push, do not merge PRs, do not start another merge or rebase.
+## Steps
+
+1. Read the commits on both sides (`git log --oneline HEAD...origin/{base}`) for each side's intent.
+2. Resolve every conflict hunk so that **both intents survive**: what `{base}` changed and what this branch changed.
+3. `git add` the files and conclude the merge with `git commit --no-edit`.
+4. Run lint and typecheck of the apps you touched, with the commands `AGENTS.md` and the app guides name.
+
+Done when no conflict marker is left, the merge is committed, `git log --oneline origin/{base} ^HEAD` prints nothing, and lint and typecheck are green.
+
+## Rules
+
+- This one merge is the whole task: the supervisor verifies it and pushes.
