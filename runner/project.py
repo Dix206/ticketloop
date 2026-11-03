@@ -1,8 +1,7 @@
 """The project's configuration inside the run container.
 
 The supervisor reads `.ticketloop/project.yaml` from the integration branch and hands the
-parsed result over in context.json (`project`), together with the prompt slot texts
-(`prompt_slots`). The runner reads no YAML and nothing of the branch under work decides what
+parsed result over in context.json (`project`). The runner reads no YAML and nothing of the branch under work decides what
 the checks are.
 
 One job per process: the active project is set once when the job loads (`use`) and read
@@ -70,10 +69,10 @@ class Project:
     ci_only: str = r"semgrep|vulnerab|jscpd|duplication|coverage"
     journeys_app: str = ""
     journeys_glob: str = ""
-    live_skill: str = ""
     live_ui_paths: tuple[str, ...] = ()
+    # Skill path per task (`<task>`) or task and ticket type (`<task>.<type>`), resolved by the supervisor.
+    skills: Mapping[str, str] = field(default_factory=dict)
     protected: tuple[str, ...] = ("develop", "main")
-    slots: Mapping[str, str] = field(default_factory=dict)
 
     # ── apps ─────────────────────────────────────────────────────────────────
 
@@ -107,6 +106,10 @@ class Project:
                 best = app
         return best.name if best else None
 
+    def skill(self, task: str, ticket_type: str = "") -> str:
+        """The skill path for a task: the ticket type's own first, then the task's; empty for none."""
+        return (ticket_type and self.skills.get(f"{task}.{ticket_type}")) or self.skills.get(task) or ""
+
     def script(self, name: str) -> str | None:
         return dict(self.script_checks).get(name)
 
@@ -115,10 +118,10 @@ class Project:
         return tuple(name for name, _ in self.script_checks) if "script-checks" in self.gate_checks else ()
 
 
-def from_context(data: Mapping[str, Any] | None, slots: Mapping[str, str] | None = None) -> Project:
+def from_context(data: Mapping[str, Any] | None) -> Project:
     """Project from context.json's `project` (ticketloop.project.ProjectSpec.runner_view)."""
     if not data:
-        return Project(slots=dict(slots or {}))
+        return Project()
 
     def tests(raw: Mapping[str, Any] | None) -> Tests | None:
         if not raw:
@@ -174,10 +177,9 @@ def from_context(data: Mapping[str, Any] | None, slots: Mapping[str, str] | None
         ci_only=str(ci.get("ci_only") or Project.ci_only),
         journeys_app=str(journeys.get("app") or ""),
         journeys_glob=str(journeys.get("glob") or ""),
-        live_skill=str(live.get("skill") or ""),
         live_ui_paths=tuple(live.get("ui_paths") or ()),
+        skills={str(k): str(v) for k, v in (data.get("skills") or {}).items()},
         protected=tuple(data.get("protected") or ()),
-        slots=dict(slots or {}),
     )
 
 

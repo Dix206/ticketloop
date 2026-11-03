@@ -60,8 +60,19 @@ ci:
   test_step: '\btests?\b'
 
 live:
-  skill: verify-news
   ui_paths: [apps/web-app/src]
+
+skills:
+  branch-review: .agents/skills/branch-review
+  pr-describe: .agents/skills/pr
+  live-verify: .agents/skills/verify-news
+  # How a ticket is built and judged, per ticket type; every fix ticket and every gate round starts
+  # from a reproduction.
+  implement:
+    impl: .agents/skills/implement-ticket
+    fix: .agents/skills/diagnose
+  review: .agents/skills/review-ticket
+  fix: .agents/skills/diagnose
 
 models:
   implementer: opencode-go/deepseek-v4.1-flash

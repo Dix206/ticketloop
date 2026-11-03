@@ -37,6 +37,8 @@ Terms as ticketloop uses them in code, docs and pictures. One term per concept; 
 | **Primitive**   | A single step the run container offers (`python3 -m runner <primitive>`): `prepare`, `agent`, `verify`, …; no control flow of its own. | command |
 | **Container run** | One context in a run container: the flow of one kind (`implement`, the `sync` before it), primitive by primitive. | segment (only in code) |
 | **Strategy**    | A core-defined choice with fixed values that a project selects (`contract`, `merge.sub_pr`, …).             | plugin, override |
+| **Agent task**  | One kind of agent call with its own core prompt (`implement`, `review`, `fix`, `live-verify`, …; `runner/tasks.py`). | step |
+| **Skill**       | The project's instructions for an agent task, at a path it names in `project.yaml` `skills`; the agent reads it as on the integration branch. | prompt |
 | **Chain**       | A job running the next job's step in its own container when the next tick would start exactly that step.    |                  |
 | **Observer**    | A receiver of events from the tick and the executor (log, live state, traces, transcripts; ADR-0009).        | hook (in docs)   |
 

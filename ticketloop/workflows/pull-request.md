@@ -98,7 +98,7 @@ The reason for `Set needs-human` (node `human`) hangs on the question the path c
 | `noReview` | The head has no `agent-review` status yet (neither `success` nor `failure`). This applies to **all** PRs: the verdict belongs to the head, every new head is reviewed again, also after pipeline fixes, comment fixes, branch updates and resolved conflicts. |
 | `isSubPr` | The PR goes into an epic branch (`epic/…`). |
 | `subMergeable` | Only with `merge.sub_pr: supervisor`: the head's review is green (`agent-review: success`) and GitHub reports the PR as mergeable (`clean`, `unstable`, `has_hooks` or `behind`). With `auto-merge`, GitHub merges by itself. |
-| `undescribed` | Main PRs only. Pipeline green and review passed (the questions before), and the PR text has not yet been written by the `pr` skill (once per PR, not per head). The header line `Closes #n` or `Epic #n` and the provenance block are kept in the new text. |
+| `undescribed` | Main PRs only. Pipeline green and review passed (the questions before), and the PR text has not yet been written by the project's PR skill (once per PR, not per head). The header line `Closes #n` or `Epic #n` and the provenance block are kept in the new text. |
 | `hasLiveReview` | The head has the status `live-verification: success`. A failed live review is a red check and was already caught at `pipelineError`. The action sets the label `ready-for-merge` only if it is still missing (otherwise nothing happens), and remembers the head (`ready_sha`). |
 
 ## Effect of actions and jobs

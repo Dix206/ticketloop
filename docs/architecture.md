@@ -174,7 +174,13 @@ gets the model credentials from `run.env` and the opencode login, never a GitHub
 fails when `run.env` sets one. Context goes in and results come out over `docker exec`, and the
 commits leave as a git bundle that the supervisor imports, adding `Ticketloop-*` trailers to each
 commit. A push that touches `.github/workflows/` is refused by GitHub, because the bot token has no
-`workflow` scope; the item gets `needs-human`.
+`workflow` scope. Every agent that changes code is therefore told to leave `.github/workflows/`
+alone and to write a workflow change it needs into `workflow-change.md` in its job directory
+(`runner/tasks.py`, `workflow_rule`). Before a run's commits leave the container, the runner takes
+any change to those files out of them all the same (`runner/work.py`, `hold_workflows`); the
+supervisor pushes the rest and gives the ticket and its pull request `needs-human` with what the
+agent wrote and the held-back diff (`ticketloop/flows.py`, `hand_over_workflows`). A push refused
+anyway, for example a merge that brings workflow changes in, gets `needs-human` with the commit.
 
 Starting a container takes minutes (its dockerd, the pnpm store copied onto its volume). The tick
 therefore keeps at most one warm container per project with queued or running work, and the next
@@ -198,9 +204,15 @@ Two agent CLIs run inside the container, both headless with JSON output (`runner
 
 The opencode roles and their permissions belong to the core (`runner/roles/`): a project picks a
 model per role in `project.yaml`, but cannot weaken a role, for example by letting the reviewer
-write. The prompts are in `runner/prompts/`. A project adds its own text through five prompt slots
-(`.ticketloop/prompts/<slot>.md`), and its ticket contract adds the contract's wording. Claude Code
-runs the project's own skills (`pr`, `branch-review`, the verify skill).
+write. Each agent task's prompt is in `runner/prompts/` and holds what the supervisor relies on:
+the inputs it hands over, the result it parses and the rules the gate and the statuses depend on;
+the ticket contract only names the deliverables (`runner/contracts.py`). How an agent works is the
+project's: `project.yaml` `skills` names a skill per task, at any path, for opencode and Claude
+Code alike, and every ticket type needs an `implement` and a `review` skill, and `runner/skills.py`
+copies it from the integration branch of `/mirror` into the workspace's git directory, so a branch
+under work cannot rewrite the instructions it is judged by
+([ADR-0012](adr/0012-project-skills-per-task-from-the-integration-branch.md)). The prompts carry no
+other project text: commands and conventions come from the project's `AGENTS.md`.
 
 ## Strategies
 
@@ -209,7 +221,7 @@ A strategy is a core-defined choice with fixed values that a project selects in 
 
 | Strategy | Values | What it switches |
 | --- | --- | --- |
-| `contract` | `req-ids`, `acceptance-criteria` | the ticket parser and its checks, the implement and review instructions, the inputs of the reviewer, the verifier and the describer |
+| `contract` | `req-ids`, `acceptance-criteria` | the ticket parser and its checks, the inputs of the implementer, the reviewer, the verifier and the describer; how a ticket is built and judged is the project's `implement` and `review` skill |
 | `ticket_types` | a subset of `impl`, `fix`, `journey` | which ticket types are accepted; `journey` needs `req-ids` and adds the epic's journey specs to the gate |
 | `merge.sub_pr` | `auto-merge`, `supervisor` | whether GitHub's auto-merge merges a reviewed sub-PR, or the supervisor squash-merges it bound to the reviewed head |
 | `gate.checks` | `static`, `related-tests`, `diff-coverage`, `specs-coverage`, `script-checks` | which checks the gate runs |

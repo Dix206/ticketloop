@@ -76,7 +76,6 @@ supervisor's clone, never from a branch under work.
 | File | Written by | Content |
 | --- | --- | --- |
 | `project.yaml` | the project | What the loop does in this project; see below. |
-| `prompts/<slot>.md` | the project, optional | Project text for the core's prompts; see [prompt slots](#prompt-slots). |
 | `Dockerfile` | the project | The project's layer on the base image: `ARG BASE_IMAGE=ticketloop-runner:latest`, `FROM ${BASE_IMAGE}`, then the toolchain and a seeded pnpm store (`pnpm fetch --store-dir /opt/pnpm-store`). Build context: a clean export of the integration branch. |
 | `FLOWS.md`, `FLOWS.html`, `mermaid.min.js` | the supervisor, through a bot pull request | The project's flow picture; generated. |
 
@@ -87,7 +86,7 @@ with, on a developer machine as well as in CI.
 
 ## `project.yaml`
 
-Schema version 1. Every key except `apps` and `models` has a default. An unknown key is an error,
+Schema version 1. Every key except `apps`, `models` and the `implement` and `review` skills has a default. An unknown key is an error,
 so a typo never falls back to a default silently, and `validate` reports every problem at once.
 
 ### Top level
@@ -163,8 +162,59 @@ keys.
 | --- | --- | --- |
 | `journeys.app` | empty | App that runs the epic's journey specs; required for the ticket type `journey`. |
 | `journeys.glob` | empty | Repository-relative glob of the journey specs; required for `journey`. |
-| `live.skill` | `verify` | Claude Code skill the verifier uses: `.claude/skills/<skill>/SKILL.md`. |
 | `live.ui_paths` | empty | Paths of UI code; the verifier shows every changed file under them with a screenshot or names why there is none. |
+| `live.skill` | empty | Deprecated: the verify skill's name under `.claude/skills/`. Use `skills.live-verify`; both together are an error. |
+
+### `skills`
+
+The project's skill for an agent task: how the agent works, in the project's words. The core's
+prompt keeps what the supervisor relies on (the result it parses, the rules the gate and the
+statuses depend on) and points the agent at the skill. A skill is a repository-relative path,
+named and placed as the project likes, whatever agent CLI and model run the task: a directory with
+a `SKILL.md` (the agent gets the whole directory, reference files included) or one Markdown file.
+A symlink on the path, such as `.claude/skills` → `.agents/skills`, is followed.
+
+The agent reads the skill as it is on the integration branch, copied into the run's workspace
+outside the commit, never the copy on the branch under work: a branch cannot rewrite the
+instructions it is built, judged or verified by. Commands the skill names still run in the
+checkout. A change to a skill therefore takes effect once it is merged.
+
+| Key | Default | Task |
+| --- | --- | --- |
+| `skills.implement` | required | Implements a ticket (opencode, `implementer`): how to read the ticket, build it and prove it. Also a mapping of ticket type to path. |
+| `skills.review` | required | The read-only review of a pull request head (`reviewer`): what a ticket must deliver and what is a finding. Also a mapping of ticket type to path. |
+| `skills.review-fix` | none | Works off a pull request's review threads (`implementer`). |
+| `skills.resolve` | none | Resolves merge conflicts (`resolver`). |
+| `skills.fix` | none | A fixer round of the hard gate (`fixer`). |
+| `skills.pr-fix` | none | Fixes red CI checks (`implementer`). |
+| `skills.branch-review` | `.claude/skills/branch-review` | The refactoring pass over a whole branch (Claude Code, `branch_reviewer`). |
+| `skills.pr-describe` | `.claude/skills/pr` | Writes the pull request description (Claude Code, `describer`). |
+| `skills.live-verify` | `.claude/skills/verify` | Starts the app and drives it (Claude Code, `verifier`). |
+
+`implement` and `review` take either one path for every ticket type or a mapping from ticket type
+to path, and every type in `ticket_types` needs one: the core has no instructions of its own for
+building or judging a ticket. Its prompts hand over the ticket, the contract's deliverables (REQ-IDs
+or acceptance criteria) and the epic's context, and read back the result. The skills say what
+proves a deliverable, where a spec is written down, and what a reviewer counts as a finding; keep
+the implement and review skill of a type in step, or the review sends back what the implementer
+was never asked for. The defaults of the other three are the paths the core required before
+`skills` existed. `ticketloop validate` and the supervisor reject a skill that is neither a file nor a
+directory with a `SKILL.md`.
+
+```yaml
+skills:
+  branch-review: .agents/skills/branch-review
+  pr-describe: .agents/skills/pr
+  live-verify: .agents/skills/verify-shop
+  implement:
+    impl: .agents/skills/implement-ticket
+    fix: .agents/skills/diagnose
+    journey: .agents/skills/journey
+  review:
+    impl: .agents/skills/review-ticket
+    fix: .agents/skills/review-ticket
+    journey: .agents/skills/journey-review
+```
 
 ### `models`
 
@@ -206,19 +256,13 @@ without `journeys.app` and `journeys.glob`; `diff-coverage` or `specs-coverage` 
 `tests.coverage` without `diff-coverage`; `tests.shards` or `tests.suites_per_process` set for a runner other than Jest; and
 a `ci.check_apps`, `ci.check_scripts` or `journeys.app` entry that names an unknown app or script.
 
-## Prompt slots
+## Project text in the prompts
 
-The prompts belong to the core (`runner/prompts/`). A project adds its own text through these
-slots, each a file `.ticketloop/prompts/<slot>.md`; a missing or empty file adds nothing, and
-`validate` warns about a file that names no slot.
-
-| Slot | Goes into | Typical content |
-| --- | --- | --- |
-| `test_commands` | the implement, fix, CI fix and review fix prompts | The project's commands to run single test files, lint and type checks. |
-| `rules` | the same prompts | Project rules the agents must follow. |
-| `domain_docs` | the implement prompt's reading step | Which domain documents to read, e.g. `CONTEXT.md` and `docs/adr/`. |
-| `review_notes` | the review prompt | What the reviewer should look for in this project. |
-| `seed_rule` | the live verification prompt | How the verifier may seed a starting state. |
+The prompts belong to the core (`runner/prompts/`) and carry no text of the project. What an
+agent needs to know about the project it finds where a developer would: in `AGENTS.md` and the
+app guides it points to (commands, conventions, domain documents), in the code, and in the
+project's [skill](#skills) for its task. A `.ticketloop/prompts/` directory is no longer read;
+`validate` warns about one.
 
 ## Ticket format
 
@@ -266,10 +310,12 @@ Besides `.ticketloop/`, the core relies on these parts of the project's reposito
 
 | Part | Path or setting | What the core expects |
 | --- | --- | --- |
-| Agent guide | `AGENTS.md` | The implementer and fixer roles follow it and the app guides it points to. |
-| PR skill | `.claude/skills/pr/SKILL.md` | A template for the pull request description; the describer fills it in the template's language. |
-| Branch review skill | `.claude/skills/branch-review/SKILL.md` | A refactoring review of a branch's diff against its base; the branch reviewer fixes its in-scope findings without changing behaviour. |
-| Verify skill | `.claude/skills/<live.skill>/SKILL.md` | Launches the app's stack from the checkout, runs its doctor, seeds a starting state, and has a feature map whose `README.md` holds a `Reachable states` catalogue. The verifier drives the app with it through the Playwright MCP. |
+| Agent guide | `AGENTS.md` | Every agent follows it and the app guides it points to: the commands to lint, type-check and run single test files, the conventions, where the domain documents are. The prompts carry none of that. |
+| Implement skill | `skills.implement`, for every ticket type | How a ticket of the type is read, built and proven (which tests, at what level, annotations such as `// Covers:`). |
+| Review skill | `skills.review`, for every ticket type | What a ticket of the type must deliver and what the reviewer counts as a finding, matching the implement skill. |
+| PR skill | `skills.pr-describe` | A template for the pull request description; the describer fills it in the template's language. |
+| Branch review skill | `skills.branch-review` | A refactoring review of a branch's diff against its base; the branch reviewer fixes its in-scope findings without changing behaviour. |
+| Verify skill | `skills.live-verify` | How to start the app's stack from the checkout, reach a scenario's starting state, which screenshots to take, and in what form to propose changes to the skill itself. The verifier drives the app with it through the Playwright MCP. |
 | Ticket skill | the project's choice | Writes issues in the [ticket format](#ticket-format); `contract_doc` names its format document. |
 | CI test reports | artifacts named `*-test-report` | JSON results of Jest, Vitest or Playwright, which the CI fix job reads. A run without them works, with less precise findings. |
 | CI on staging pushes | branches `supervisor-staging/**` | CI ignores pushes there; the supervisor uses them to set `agent-review` before it moves an `epic/**` branch. |

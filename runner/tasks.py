@@ -11,7 +11,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any
 
-from runner import ci, contracts, gate
+from runner import ci, contracts, gate, skills, work
 from runner import findings as F
 from runner.agents import AgentResult, last_json_block
 from runner.context import Job
@@ -32,6 +32,16 @@ def _section(body: str, heading: str) -> str:
     return match.group(1).strip() if match else ""
 
 
+def workflow_rule(job: Job) -> str:
+    """The rule every agent that changes code gets: the workflow files are a human's (work.hold_workflows)."""
+    return (
+        f"Do not change anything under `{work.WORKFLOWS}/`: the loop may not push it, and the push of all your work would "
+        "fail. If the task needs a workflow change, do everything else, leave the workflow files as they are, and write "
+        f"into `{job.job_dir / work.WORKFLOW_NOTE}` which workflow file needs which change and why. The supervisor pushes "
+        "your work without it and hands the change to a human."
+    )
+
+
 def _epic_prd(body: str) -> str:
     """The epic body without the `## Agent` section the supervisor reads."""
     text = re.sub(r"^##\s+Agent\s*$.*?(?=^##\s|\Z)", "", body or "", flags=re.MULTILINE | re.DOTALL).strip()
@@ -47,9 +57,7 @@ def implement(job: Job, payload: dict[str, Any]) -> Ran:
 
 def implement_prompt(job: Job) -> str:
     i = job.inputs
-    contract = job.project.contract
-    texts = contracts.texts(contract)
-    if contract == "req-ids":
+    if job.project.contract == "req-ids":
         claims_line = f"- REQ-IDs: {_reqs_line(i.get('reqs') or [], i.get('e2e_reqs') or [])}\n"
         context_note = " and, for epic tickets, the epic's journey list"
         epic_context = f"The epic's journey list (`## Journeys`):\n\n{_section(i.get('epic_body', ''), 'Journeys') or '(none)'}\n"
@@ -71,7 +79,6 @@ def implement_prompt(job: Job) -> str:
             if i["type"] == "journey"
             else " End-to-end journeys: do not run them; they run only at the end of the epic."
         )
-    domain_docs = str(job.project.slots.get("domain_docs") or "").strip()
     return prompt(
         "implement",
         repo=job.repo,
@@ -83,10 +90,10 @@ def implement_prompt(job: Job) -> str:
         epic_line=epic_line,
         title=i["title"],
         body=i.get("body") or "",
-        read_step=texts.read_step + (f" {domain_docs}" if domain_docs else ""),
-        type_instruction=contracts.type_instruction(contract, i["type"]),
         context_note=context_note,
         e2e_note=e2e_note,
+        skill=skills.instruction(job, "implement", i["type"]),
+        workflow_rule=workflow_rule(job),
     )
 
 
@@ -103,7 +110,6 @@ def _reqs_line(reqs: list[str], e2e_reqs: list[str]) -> str:
 def review(job: Job, payload: dict[str, Any]) -> Ran:
     """The read-only reviewer; `verdict` is its JSON verdict when it gave a usable one."""
     i = job.inputs
-    texts = contracts.texts(job.project.contract)
     output = job.agents.opencode(
         agent=job.settings["reviewer_agent"],
         prompt=prompt(
@@ -115,13 +121,10 @@ def review(job: Job, payload: dict[str, Any]) -> Ran:
             base=i["base"],
             issue=i["issue"],
             type=i.get("type") or "impl",
-            criteria=contracts.review_criteria(job.project.contract, i.get("type") or "impl"),
             claims_line=_review_claims(job),
-            read_step=texts.review_read_step,
-            judged_by=texts.judged_by,
-            finding_example=texts.finding_example,
             issue_text=i["issue_text"],
             pr_text=i["pr_text"],
+            skill=skills.instruction(job, "review", i.get("type") or "impl"),
         ),
         workspace=job.work,
         read_only=True,
@@ -152,6 +155,8 @@ def review_fix(job: Job, payload: dict[str, Any]) -> Ran:
             base=i["base"],
             claims_line=f" REQ-IDs: {i.get('claims') or '(see the issue)'}" if job.project.contract == "req-ids" else "",
             findings=i["findings"],
+            skill=skills.instruction(job, "review-fix"),
+            workflow_rule=workflow_rule(job),
         ),
         workspace=job.work,
     )
@@ -175,6 +180,7 @@ def resolve(job: Job, payload: dict[str, Any]) -> Ran:
                 subject=f"pull request #{i['pr']}, issue #{i['issue']}" if "pr" in i else i["subject"],
                 base=i.get("base") or job.develop,
                 conflicts="\n".join(f"- `{name}`" for name in conflicts),
+                skill=skills.instruction(job, "resolve"),
             ),
             workspace=job.work,
         )
@@ -190,7 +196,15 @@ def branch_review(job: Job, payload: dict[str, Any]) -> Ran:
     return Ran(
         job.agents.claude(
             role="branch_reviewer",
-            prompt=prompt("branch-review", branch=i["branch"], base=job.develop, subject=i["subject"], slug=i["slug"]),
+            prompt=prompt(
+                "branch-review",
+                branch=i["branch"],
+                base=job.develop,
+                subject=i["subject"],
+                slug=i["slug"],
+                skill=skills.instruction(job, "branch-review"),
+                workflow_rule=workflow_rule(job),
+            ),
             workspace=job.work,
         )
     )
@@ -223,7 +237,6 @@ def pr_fix(job: Job, payload: dict[str, Any]) -> Ran:
                 red=", ".join(i["red"]),
                 count=len(red),
                 summary=F.summary(red),
-                contract_rule=contracts.texts(job.project.contract).contract_rule,
                 report=gate.report_block(
                     red,
                     workspace=job.work,
@@ -232,6 +245,8 @@ def pr_fix(job: Job, payload: dict[str, Any]) -> Ran:
                     title=f"Red CI checks on PR #{i['pr']}",
                 ),
                 previous=previous,
+                skill=skills.instruction(job, "pr-fix"),
+                workflow_rule=workflow_rule(job),
             ),
             workspace=job.work,
         )
@@ -260,7 +275,6 @@ def fix(job: Job, payload: dict[str, Any]) -> Ran:
         )
     text = prompt(
         "fix",
-        contract_rule=contracts.texts(job.project.contract).contract_rule,
         context=str(payload["context"]),
         round=fix_round,
         rounds=rounds,
@@ -268,6 +282,8 @@ def fix(job: Job, payload: dict[str, Any]) -> Ran:
         summary=F.summary(found),
         report=block,
         previous=previous,
+        skill=skills.instruction(job, "fix"),
+        workflow_rule=workflow_rule(job),
     )
     agent = str(job.settings.get("fixer_agent") or "ticketloop-fixer")
     return Ran(job.agents.opencode(agent=agent, model=job.settings.get("fixer_model"), prompt=text, workspace=job.work))
@@ -291,7 +307,7 @@ def live_verify(job: Job, payload: dict[str, Any]) -> Ran:
             sha=i["sha"],
             pr=i["pr"],
             base=job.develop,
-            skill=job.project.live_skill or "verify",
+            skill=skills.instruction(job, "live-verify"),
             unit=texts.unit,
             deliverables_intro=texts.deliverables_intro,
             deliverables=i["deliverables"],
@@ -319,13 +335,8 @@ def _ui_coverage(job: Job) -> str:
         "UI coverage — after the flows and scenarios, show the changed UI so a human sees it without opening the branch:\n\n"
         f"- List the changed files: `git diff --name-only origin/{job.develop}...HEAD -- {listed}`, without tests "
         "(`*.test.*`, `*.spec.*`, `src/test/`). Every one of them gets an entry in `ui_coverage`, also files without any visible effect.\n"
-        "- Per file, either a screenshot that shows its change, or the reason there is none (`no visible change` for types, API "
-        "clients and logic without markup; `not reachable: <state>` for a state the seed cannot produce).\n"
-        "- A screenshot of a step that already shows the change counts. Otherwise take one and name it `ui-<screen>.png`; a "
-        "full-page screenshot when the change sits below the fold.\n"
-        "- A changed page or route needs its own screenshot. A shared component (a button, a dialog, a layout part) needs one "
-        "screenshot that shows it, not one per place it is used.\n"
-        "- Desktop only, the viewport you were started with. No before/after: the head is enough.\n"
+        "- Per file, either a screenshot in the evidence directory that shows its change, or the reason there is none "
+        "(e.g. `no visible change`, `not reachable: <state>`). Which screenshots to take and how to name them is the skill's.\n"
         "- A file without screenshot and without reason caps the verdict at `PASS+NOTES`; UI coverage never makes it `FAIL`."
     )
 
@@ -349,6 +360,7 @@ def pr_describe(job: Job, payload: dict[str, Any]) -> Ran:
             deliverables=i["deliverables"],
             checks=i["checks"],
             body_file=body_file,
+            skill=skills.instruction(job, "pr-describe"),
         ),
         workspace=job.work,
     )

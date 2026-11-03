@@ -5,7 +5,7 @@ import unittest
 from pathlib import Path
 
 from runner.agents import AgentResult, hit_rate_limit, last_json_block
-from runner.telemetry import Reader
+from runner.telemetry import PROMPT_MAX, TEXT_MAX, Reader
 
 # Real streams of Claude Code 2.1 and opencode 1.18, reduced to the fields the reader looks at.
 FIXTURES = Path(__file__).parent / "fixtures"
@@ -84,6 +84,22 @@ class OpencodeStream(unittest.TestCase):
         reader = Reader("opencode")
         self.assertEqual(reader.line("Warning: something\n"), "Warning: something")
         self.assertEqual(reader.text, "Warning: something")
+
+
+class Prompt(unittest.TestCase):
+    def test_the_prompt_heads_the_transcript_whole_and_is_not_the_agents_words(self) -> None:
+        reader, _ = read("claude", "claude-stream.jsonl")
+        reader.prompt("Fix the bug.\n" + "x" * (TEXT_MAX * 2))
+        self.assertEqual([entry["kind"] for entry in reader.transcript], ["prompt", "tool", "result", "text"])
+        self.assertEqual(len(reader.transcript[0]["text"]), len("Fix the bug.\n") + TEXT_MAX * 2)
+        self.assertNotIn("Fix the bug.", reader.text)
+
+    def test_an_oversized_prompt_is_cut_in_bytes_and_says_so(self) -> None:
+        reader = Reader("opencode")
+        reader.prompt("ä" * PROMPT_MAX)
+        text = reader.transcript[0]["text"]
+        self.assertLessEqual(len(text.encode("utf-8")), PROMPT_MAX + 40)
+        self.assertTrue(text.endswith(f"[… {PROMPT_MAX} more bytes]"))
 
 
 if __name__ == "__main__":

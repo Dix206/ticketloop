@@ -125,7 +125,6 @@ def _graph(args: argparse.Namespace) -> int:
         file = file / "project.yaml" if file.is_dir() else file
         core = config_module.load_core()
         spec = project.load(file)
-        slots = project.load_slots(file.parent / "prompts")
         name = args.name or file.resolve().parent.parent.name
         cfg = config_module.for_project(
             core,
@@ -137,7 +136,6 @@ def _graph(args: argparse.Namespace) -> int:
             evidence_repo="",
             run_env_file=None,
             spec=spec,
-            prompt_slots=slots,
         )
         text = graph.render(cfg)
     elif args.project:
@@ -185,9 +183,15 @@ def _validate(path: Path) -> int:
     except project.ConfigError as error:
         print(error, file=sys.stderr)
         return 1
-    stray = project.unknown_slots(file.parent / "prompts")
-    for name in stray:
-        print(f"warning: prompts/{name} names no prompt slot ({', '.join(project.PROMPT_SLOTS)})", file=sys.stderr)
+    missing = project.missing_skills(spec, file.parent.parent)
+    if missing:
+        print(project.ConfigError(str(file), missing), file=sys.stderr)
+        return 1
+    if (file.parent / "prompts").is_dir():
+        print(
+            "warning: prompts/ is no longer read: put project rules in AGENTS.md or a skill (docs/project-config.md)",
+            file=sys.stderr,
+        )
     print(f"{file}: ok (schema {spec.schema}, contract {spec.contract}, apps {', '.join(spec.app_names)})")
     return 0
 

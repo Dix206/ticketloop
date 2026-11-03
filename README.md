@@ -116,8 +116,9 @@ The project. The core's checks fit a specific kind of repository today:
   judges every other static check by its exit code.
 - CI on GitHub Actions: the CI fix job reads the failed logs and the `*-test-report` artifacts of a
   run through `gh run`.
-- The Claude Code skills `pr`, `branch-review` and a verify skill in the repository, plus an
-  `AGENTS.md` the agents follow. [docs/project-config.md](docs/project-config.md#what-a-project-provides)
+- Skills in the repository, at paths the project names in `project.yaml` (`skills`): how a ticket
+  is implemented and reviewed (per ticket type), a PR skill, a branch review skill and a verify
+  skill, plus an `AGENTS.md` the agents follow. Every other agent task can get a skill too. [docs/project-config.md](docs/project-config.md#what-a-project-provides)
   lists what each must do.
 
 ## Documentation

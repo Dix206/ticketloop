@@ -11,8 +11,8 @@ and at the end:
 - `text`: the agent's own words and any errors, as the old plain output was, for the verdict
   parsing (a fenced JSON block) and the rate-limit check;
 - `usage`: the model, tokens, cost as the CLI reports it, turns, tool calls and refused tool calls;
-- `transcript`: one entry per text, tool call, tool result, refusal and error, for the monitoring
-  stack (ADR-0009). The supervisor redacts and exports it; it never goes back into a prompt.
+- `transcript`: the prompt, then one entry per text, tool call, tool result, refusal and error, for
+  the monitoring stack (ADR-0009). The supervisor redacts and exports it; it never goes back into a prompt.
 
 A line that is not JSON (a CLI's own warning) is kept as text. Nothing here may fail the agent call.
 """
@@ -46,6 +46,9 @@ def credential_hint(value: Any) -> bool:
 
 TEXT_MAX = 4_000
 LOG_MAX = 300
+# The prompt is kept whole up to the size passed inline (agents.PROMPT_INLINE_MAX), in bytes: one
+# Loki line must stay below Loki's 256 KB, which refuses longer lines rather than cutting them.
+PROMPT_MAX = 100_000
 
 
 def _short(value: Any, limit: int = LOG_MAX) -> str:
@@ -97,6 +100,13 @@ class Reader:
             return self._claude(event) if self.cli == "claude" else self._opencode(event)
         except Exception as error:  # noqa: BLE001 - a format change must not stop the agent
             return f"[telemetry] unreadable event: {error!r}"
+
+    def prompt(self, text: str) -> None:
+        """The task the agent was given, as the first transcript entry: the CLIs' streams do not repeat it."""
+        size = len(text.encode("utf-8"))
+        if size > PROMPT_MAX:
+            text = text.encode("utf-8")[:PROMPT_MAX].decode("utf-8", errors="ignore") + f"\n[… {size - PROMPT_MAX} more bytes]"
+        self.transcript.insert(0, {"kind": "prompt", "tool": "", "text": text})
 
     def _entry(self, kind: str, text: str = "", tool: str = "", **extra: Any) -> None:
         self.transcript.append({"kind": kind, "tool": tool, "text": text[:TEXT_MAX], **extra})

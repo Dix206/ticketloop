@@ -1,14 +1,18 @@
 from __future__ import annotations
 
 import string
+import subprocess
+import tempfile
 import unittest
+from pathlib import Path
+from unittest import mock
 
-from runner import contracts, project, roles
-from runner.templates import INLINE_SLOTS, PARAGRAPH_SLOTS, PROMPTS_DIR, prompt
+from runner import contracts, project, roles, skills, tasks
+from runner.context import Job
+from runner.templates import PROMPTS_DIR, prompt
+from ticketloop import project as spec
 
-SLOTS = set(PARAGRAPH_SLOTS) | set(INLINE_SLOTS)
-
-# The keyword arguments each job passes to prompt() (slots come from the project); a template
+# The keyword arguments each job passes to prompt(); a template
 # using any other field would raise KeyError in production, mid-run.
 FLOW_ARGUMENTS = {
     "implement": {
@@ -21,10 +25,10 @@ FLOW_ARGUMENTS = {
         "epic_line",
         "title",
         "body",
-        "read_step",
-        "type_instruction",
         "context_note",
         "e2e_note",
+        "skill",
+        "workflow_rule",
     },
     "review": {
         "repo",
@@ -34,19 +38,16 @@ FLOW_ARGUMENTS = {
         "base",
         "issue",
         "type",
-        "criteria",
         "claims_line",
-        "read_step",
-        "judged_by",
-        "finding_example",
         "issue_text",
         "pr_text",
+        "skill",
     },
-    "review-fix": {"repo", "pr", "issue_line", "commit_suffix", "branch", "base", "claims_line", "findings"},
-    "resolve": {"branch", "subject", "base", "conflicts"},
-    "pr-fix": {"repo", "pr", "branch", "base", "round", "red", "count", "summary", "report", "previous", "contract_rule"},
-    "fix": {"context", "round", "rounds", "count", "summary", "report", "previous", "contract_rule"},
-    "branch-review": {"branch", "base", "subject", "slug"},
+    "review-fix": {"repo", "pr", "issue_line", "commit_suffix", "branch", "base", "claims_line", "findings", "skill", "workflow_rule"},
+    "resolve": {"branch", "subject", "base", "conflicts", "skill"},
+    "pr-fix": {"repo", "pr", "branch", "base", "round", "red", "count", "summary", "report", "previous", "skill", "workflow_rule"},
+    "fix": {"context", "round", "rounds", "count", "summary", "report", "previous", "skill", "workflow_rule"},
+    "branch-review": {"branch", "base", "subject", "slug", "skill", "workflow_rule"},
     "live-verify": {
         "repo",
         "subject",
@@ -65,72 +66,61 @@ FLOW_ARGUMENTS = {
         "ui_coverage",
         "evidence_dir",
     },
-    "pr-describe": {"repo", "subject", "branch", "sha", "pr", "base", "deliverables_note", "deliverables", "checks", "body_file"},
+    "pr-describe": {"repo", "subject", "branch", "sha", "pr", "base", "deliverables_note", "deliverables", "checks", "body_file", "skill"},
 }
 
 
 class Templates(unittest.TestCase):
     def test_every_template_has_a_flow(self):
         self.assertEqual({path.stem for path in PROMPTS_DIR.glob("*.md")}, set(FLOW_ARGUMENTS))
+        self.assertEqual(set(spec.TASKS), set(FLOW_ARGUMENTS))
 
-    def test_templates_use_exactly_the_fields_their_flow_passes_plus_slots(self):
+    def test_every_agent_that_changes_code_is_told_to_leave_the_workflows_alone(self):
+        changes_code = {"implement", "fix", "pr-fix", "review-fix", "branch-review"}
+        self.assertEqual({name for name, arguments in FLOW_ARGUMENTS.items() if "workflow_rule" in arguments}, changes_code)
+        job = Job(kind="implement", run_id="r", repo="o/r", develop="develop", settings={}, inputs={}, job_dir=Path("/job"))
+        rule = tasks.workflow_rule(job)
+        self.assertIn("`.github/workflows/`", rule)
+        self.assertIn("`/job/workflow-change.md`", rule)
+
+    def test_no_template_names_a_skill_path(self):
+        for path in PROMPTS_DIR.glob("*.md"):
+            self.assertNotIn("skills/", path.read_text(encoding="utf-8"), path.name)
+
+    def test_templates_use_exactly_the_fields_their_flow_passes(self):
         for name, arguments in FLOW_ARGUMENTS.items():
             with self.subTest(template=name):
                 text = (PROMPTS_DIR / f"{name}.md").read_text(encoding="utf-8")
                 used = {field for _, field, _, _ in string.Formatter().parse(text) if field}
-                self.assertEqual(used - SLOTS, arguments)
+                self.assertEqual(used, arguments)
                 rendered = prompt(name, **{key: f"<{key}>" for key in arguments})
                 self.assertNotIn("{", rendered.replace("{{", "").replace('{"', "").replace("{\n", ""))
-
-    def test_an_empty_slot_leaves_no_trace_and_a_filled_one_appears(self):
-        args = {key: "x" for key in FLOW_ARGUMENTS["fix"]}
-        bare = prompt("fix", **args)
-        with project.use(project.Project(slots={"test_commands": "Run `make test FILE=<file>`.", "rules": ""})):
-            filled = prompt("fix", **args)
-        self.assertNotIn("make test", bare)
-        self.assertIn("Run `make test FILE=<file>`.", filled)
 
     def test_json_examples_survive_formatting(self):
         rendered = prompt("review", **{key: "x" for key in FLOW_ARGUMENTS["review"]})
         self.assertIn('"verdict": "pass"', rendered)
 
-    def test_live_verify_prompts_map_proposals(self):
+    def test_live_verify_sends_skill_proposals_where_the_supervisor_reads_them(self):
         args = {key: "<x>" for key in FLOW_ARGUMENTS["live-verify"]}
         args["evidence_dir"] = "EVIDENCE"
         rendered = prompt("live-verify", **args)
-        self.assertIn("write `map-proposals.md` into `EVIDENCE`", rendered)
+        self.assertIn("`EVIDENCE/skill-proposals.md`", rendered)
 
 
 class ContractTexts(unittest.TestCase):
-    def test_every_ticket_type_of_a_contract_has_an_instruction_and_review_criteria(self):
-        self.assertEqual(set(contracts.REQ_IDS.type_instructions), {"impl", "journey", "fix"})
-        self.assertEqual(set(contracts.ACCEPTANCE_CRITERIA.type_instructions), {"impl", "fix"})
+    def test_the_core_says_nothing_about_how_a_ticket_is_built_or_judged(self):
+        # That is the project's implement and review skill (ADR-0012); the core only names the deliverables.
         for texts in (contracts.REQ_IDS, contracts.ACCEPTANCE_CRITERIA):
-            self.assertEqual(set(texts.review_criteria), set(texts.type_instructions))
+            text = " ".join(vars(texts).values())
+            for word in ("specs/", "Covers", "test", "journey"):
+                self.assertNotIn(word, text)
+        for name in ("implement", "review", "fix", "pr-fix"):
+            text = (PROMPTS_DIR / f"{name}.md").read_text(encoding="utf-8")
+            self.assertNotIn("REQ-", text, name)
+            self.assertNotIn("Covers", text, name)
 
-    def test_an_unknown_type_is_judged_as_impl(self):
-        self.assertEqual(contracts.review_criteria("acceptance-criteria", "journey"), contracts.ACCEPTANCE_CRITERIA.review_criteria["impl"])
-
-    def test_journey_review_leaves_unit_proven_scenarios_alone(self):
-        # The journey reviewer once demanded layout assertions that a component test owns.
-        criteria = contracts.review_criteria("req-ids", "journey")
-        self.assertIn("is never a finding here", criteria)
-        self.assertIn("layout, styling, sizes or positions", criteria)
-
-    def test_journey_review_accepts_visibility_for_appearance_then_lines(self):
-        criteria = contracts.review_criteria("req-ids", "journey")
-        self.assertIn("counts as asserted once the journey finds the named element by its visible text", criteria)
-        self.assertIn("never demand its role, position or style", criteria)
-
-    def test_impl_review_demands_no_test_for_journey_proven_scenarios(self):
-        self.assertIn("a missing test for them is not a finding", contracts.review_criteria("req-ids", "impl"))
-
-    def test_live_criteria_need_no_test(self):
-        self.assertIn("a missing test for it is not a finding", contracts.review_criteria("acceptance-criteria", "impl"))
-
-    def test_only_req_ids_protects_covers_annotations(self):
-        self.assertIn("// Covers:", contracts.REQ_IDS.contract_rule)
-        self.assertEqual(contracts.ACCEPTANCE_CRITERIA.contract_rule, "")
+    def test_the_verdict_step_key_is_the_one_the_supervisor_reads_back(self):
+        self.assertEqual((contracts.REQ_IDS.step_key, contracts.ACCEPTANCE_CRITERIA.step_key), ("req", "criterion"))
 
 
 class Roles(unittest.TestCase):
@@ -152,6 +142,71 @@ class Roles(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             written = roles.install({"implementer": "a", "reviewer": "b", "resolver": "c", "fixer": "d"}, ("main",), Path(tmp))
             self.assertEqual(sorted(path.name for path in written), [f"ticketloop-{role}.md" for role in sorted(roles.ROLES)])
+
+
+def git(repo: Path, *args: str) -> None:
+    subprocess.run(["git", "-C", str(repo), *args], check=True, capture_output=True)
+
+
+class Skills(unittest.TestCase):
+    """A skill is read from the integration branch of /mirror, never from the branch under work."""
+
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp())
+        self.mirror, self.work = self.tmp / "mirror", self.tmp / "work"
+        skill = self.mirror / "tools" / "review-rules"
+        skill.mkdir(parents=True)
+        (skill / "SKILL.md").write_text("Develop's rules.\n")
+        (skill / "CHECKLIST.md").write_text("Develop's checklist.\n")
+        (self.mirror / "notes.md").write_text("One file.\n")
+        git(self.mirror, "init", "-q")
+        git(self.mirror, "add", ".")
+        git(self.mirror, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "skills")
+        git(self.mirror, "update-ref", "refs/remotes/origin/develop", "HEAD")
+        (self.work / ".git").mkdir(parents=True)
+        (self.work / "tools" / "review-rules").mkdir(parents=True)
+        (self.work / "tools" / "review-rules" / "SKILL.md").write_text("The branch's rewritten rules.\n")
+
+    def job(self, skills_: dict[str, str]) -> Job:
+        return Job(
+            kind="k",
+            run_id="r",
+            repo="o/r",
+            develop="develop",
+            settings={},
+            inputs={},
+            work=self.work,
+            project=project.Project(skills=skills_),
+        )
+
+    def instruction(self, skills_: dict[str, str], task: str, ticket_type: str = "") -> str:
+        with mock.patch.object(skills, "MIRROR", self.mirror):
+            return skills.instruction(self.job(skills_), task, ticket_type)
+
+    def test_a_skill_directory_is_copied_whole_from_the_integration_branch(self):
+        text = self.instruction({"review": "tools/review-rules"}, "review")
+        copy = self.work / ".git" / "ticketloop-runner" / "skills" / "tools" / "review-rules"
+        self.assertIn(f"`{copy}/SKILL.md`", text)
+        self.assertEqual((copy / "SKILL.md").read_text(), "Develop's rules.\n")
+        self.assertTrue((copy / "CHECKLIST.md").is_file())
+        self.assertIn("skill `review-rules`", text)
+
+    def test_a_single_file_is_a_skill_too(self):
+        text = self.instruction({"fix": "notes.md"}, "fix")
+        self.assertIn("skill `notes`", text)
+        self.assertIn("ticketloop-runner/skills/notes.md`", text)
+
+    def test_the_ticket_type_picks_its_own_skill_before_the_tasks(self):
+        skills_ = {"implement": "notes.md", "implement.journey": "tools/review-rules"}
+        self.assertIn("review-rules", self.instruction(skills_, "implement", "journey"))
+        self.assertIn("`notes`", self.instruction(skills_, "implement", "impl"))
+
+    def test_no_skill_no_paragraph(self):
+        self.assertEqual(self.instruction({"review": "notes.md"}, "resolve"), "")
+
+    def test_a_skill_missing_on_the_branch_falls_back_to_the_checkout(self):
+        text = self.instruction({"review": "tools/elsewhere"}, "review")
+        self.assertIn("`tools/elsewhere/SKILL.md`", text)
 
 
 if __name__ == "__main__":

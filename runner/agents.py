@@ -3,7 +3,7 @@
 Both run headless with structured output (JSON, one event per line). runner/telemetry.py reads
 it as it comes: readable lines go into the job log (and so into the live log on the host), the
 agent's own words back to the task for its verdict, and what the call used and did (tokens, tool
-calls, refusals, the transcript) into files next to the raw stream under the job directory, for
+calls, refusals, the transcript headed by the full prompt) into files next to the raw stream under the job directory, for
 the monitoring stack (ADR-0009).
 
 A prompt travels as one argv string, which Linux caps at 128 KiB (MAX_ARG_STRLEN). A larger
@@ -68,17 +68,17 @@ class Agents:
             cmd.append("--dangerously-skip-permissions")
         cmd.append(self._deliverable(prompt, workspace, name=agent))
         reader = Reader("opencode", model=model or str(self.models.get(role) or ""), role=role)
+        reader.prompt(prompt)
         unset = [name for name in os.environ if name.startswith(FOREIGN_CREDENTIALS)]
         return self._headless(cmd, workspace, name=agent, reader=reader, unset=unset)
 
     def claude(self, *, role: str, prompt: str, workspace: Path, evidence_dir: Path | None = None) -> AgentResult:
         """Claude Code headless as `role` (branch_reviewer, verifier, describer; its model from `models`). With evidence_dir, also the Playwright MCP browser writing there."""
         model = str(self.models[role])
-        prompt = self._deliverable(prompt, workspace, name=role)
         cmd = [
             "claude",
             "-p",
-            prompt,
+            self._deliverable(prompt, workspace, name=role),
             "--model",
             model,
             "--dangerously-skip-permissions",
@@ -90,7 +90,9 @@ class Agents:
         if evidence_dir is not None:
             cmd += ["--mcp-config", str(PLAYWRIGHT_MCP_CONFIG)]
             env["VERIFY_EVIDENCE_DIR"] = str(evidence_dir)
-        return self._headless(cmd, workspace, name=role, env=env, reader=Reader("claude", model=model, role=role))
+        reader = Reader("claude", model=model, role=role)
+        reader.prompt(prompt)
+        return self._headless(cmd, workspace, name=role, env=env, reader=reader)
 
     def _deliverable(self, prompt: str, workspace: Path, *, name: str) -> str:
         """The prompt itself, or for an oversized one the instruction to read it from a file."""

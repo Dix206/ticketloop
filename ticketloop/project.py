@@ -24,7 +24,17 @@ TICKET_TYPES = ("impl", "fix", "journey")
 SUB_PR_MERGES = ("auto-merge", "supervisor")
 GATE_CHECKS = ("static", "related-tests", "diff-coverage", "specs-coverage", "script-checks")
 TEST_RUNNERS = ("jest", "vitest", "playwright")
-PROMPT_SLOTS = ("test_commands", "domain_docs", "rules", "seed_rule", "review_notes")
+# The agent tasks (runner/tasks.py), each with its own core prompt; the keys of `skills`.
+TASKS = ("implement", "review", "review-fix", "resolve", "branch-review", "pr-fix", "fix", "live-verify", "pr-describe")
+# Tasks whose skill may differ per ticket type (`skills.<task>.<type>`). The core has no instructions of its own
+# for them: how a ticket is built and judged is the project's, so every ticket type needs a skill for both.
+TYPED_SKILL_TASKS = ("implement", "review")
+# The skills a project had to provide at fixed paths before `skills` existed; still the default.
+LEGACY_SKILLS = {
+    "branch-review": ".claude/skills/branch-review",
+    "pr-describe": ".claude/skills/pr",
+    "live-verify": ".claude/skills/verify",
+}
 # Static checks whose output the core parses: eslint as JSON, typecheck as `tsc --pretty false`.
 PARSED_STATIC = ("eslint", "typecheck")
 _NAME = re.compile(r"^[a-z0-9][a-z0-9-]*$")
@@ -121,7 +131,6 @@ class JourneySpec:
 
 @dataclass(frozen=True)
 class LiveSpec:
-    skill: str = ""
     ui_paths: tuple[str, ...] = ()
 
 
@@ -181,6 +190,9 @@ class ProjectSpec:
     ci: CiSpec = field(default_factory=CiSpec)
     journeys: JourneySpec = field(default_factory=JourneySpec)
     live: LiveSpec = field(default_factory=LiveSpec)
+    # The project's skill per task (`<task>`) or per task and ticket type (`<task>.<type>`): a repo-relative
+    # directory with a SKILL.md, or one Markdown file. The supervisor resolves symlinks on the path (projects.py).
+    skills: Mapping[str, str] = field(default_factory=dict)
     limits: Limits = field(default_factory=Limits)
     run: RunSpec = field(default_factory=RunSpec)
     # Send the agents' transcripts to the monitoring stack (ADR-0009); false: tokens and times only.
@@ -198,6 +210,10 @@ class ProjectSpec:
     def static_checks(self) -> tuple[str, ...]:
         """Every static check name any app runs, in first-seen order."""
         return tuple(dict.fromkeys(name for app in self.apps for name, _ in app.static))
+
+    def skill(self, task: str, ticket_type: str = "") -> str:
+        """The skill path for a task: the ticket type's own first, then the task's; empty for none."""
+        return (ticket_type and self.skills.get(f"{task}.{ticket_type}")) or self.skills.get(task) or ""
 
     def runner_view(self) -> dict[str, Any]:
         """What the run container needs, as JSON for context.json (the runner reads no YAML)."""
@@ -351,6 +367,54 @@ def _app_spec(name: str, reader: _Reader) -> AppSpec:
     return spec
 
 
+def _skill_path(reader: _Reader, key: str, value: Any) -> str:
+    if not isinstance(value, str) or not value.strip():
+        reader._problem(key, "must be a repo-relative path to a skill directory or a Markdown file")
+        return ""
+    path = value.strip().rstrip("/")
+    if path.startswith("/") or ".." in path.split("/"):
+        reader._problem(key, f"must be a path inside the repository, is {value!r}")
+        return ""
+    return path.removeprefix("./")
+
+
+def _skills(reader: _Reader, ticket_types: tuple[str, ...]) -> dict[str, str]:
+    """`skills`: task → path, or for implement and review also task → {ticket type → path}."""
+    skills: dict[str, str] = {}
+    for task in TASKS:
+        value = reader.raw(task)
+        if value is None:
+            continue
+        if isinstance(value, dict) and task in TYPED_SKILL_TASKS:
+            by_type = reader.sub(task)
+            for ticket_type in TICKET_TYPES:
+                if by_type.has(ticket_type):
+                    path = _skill_path(by_type, ticket_type, by_type.raw(ticket_type))
+                    if ticket_type not in ticket_types:
+                        by_type._problem(ticket_type, "is not one of this project's ticket_types")
+                    elif path:
+                        skills[f"{task}.{ticket_type}"] = path
+            by_type.done()
+        elif isinstance(value, dict):
+            reader._problem(task, "must be a path; only implement and review take one per ticket type")
+        else:
+            path = _skill_path(reader, task, value)
+            if path:
+                skills[task] = path
+    reader.done()
+    return skills
+
+
+def missing_skills(spec: ProjectSpec, repo_root: Path) -> list[str]:
+    """The skills that are neither a file nor a directory with a SKILL.md under `repo_root`."""
+    missing = []
+    for key, path in spec.skills.items():
+        target = repo_root / path
+        if not (target.is_file() or (target / "SKILL.md").is_file()):
+            missing.append(f"skills.{key}: {path} is neither a file nor a directory with a SKILL.md")
+    return missing
+
+
 def parse(data: Any, source: str = "project.yaml") -> ProjectSpec:
     """A ProjectSpec from the loaded YAML, or ConfigError with every problem found."""
     problems: list[str] = []
@@ -432,8 +496,23 @@ def parse(data: Any, source: str = "project.yaml") -> ProjectSpec:
         problems.append("journeys: `app` and `glob` are required for ticket type `journey`")
 
     live_reader = top.sub("live")
-    live = LiveSpec(skill=live_reader.str_("skill"), ui_paths=live_reader.list_("ui_paths"))
+    # Deprecated: the verify skill's name under `.claude/skills/`; `skills.live-verify` names any path.
+    live_skill = live_reader.str_("skill")
+    live = LiveSpec(ui_paths=live_reader.list_("ui_paths"))
     live_reader.done()
+
+    skills = _skills(top.sub("skills"), ticket_types)
+    if live_skill:
+        if "live-verify" in skills:
+            problems.append("live.skill: deprecated, and `skills.live-verify` is set too; keep only the latter")
+        else:
+            skills["live-verify"] = f".claude/skills/{live_skill}"
+    for task, path in LEGACY_SKILLS.items():
+        skills.setdefault(task, path)
+    for task in TYPED_SKILL_TASKS:
+        for ticket_type in ticket_types:
+            if f"{task}.{ticket_type}" not in skills and task not in skills:
+                problems.append(f"skills.{task}: no skill for ticket type `{ticket_type}`; the core has no {task} instructions of its own")
 
     models_reader = top.sub("models")
     # Deprecated: the one model all three Claude Code roles shared. It is still the default of each until the project names them.
@@ -517,6 +596,7 @@ def parse(data: Any, source: str = "project.yaml") -> ProjectSpec:
         ci=ci,
         journeys=journeys,
         live=live,
+        skills=skills,
         limits=limits,
         run=run,
         image=image,
@@ -534,19 +614,3 @@ def loads(text: str, source: str = "project.yaml") -> ProjectSpec:
 
 def load(path: Path) -> ProjectSpec:
     return loads(path.read_text(encoding="utf-8"), str(path))
-
-
-def load_slots(prompts_dir: Path) -> dict[str, str]:
-    """The project's prompt slot texts (`.ticketloop/prompts/<slot>.md`); a missing slot is empty."""
-    slots = {}
-    for slot in PROMPT_SLOTS:
-        path = prompts_dir / f"{slot}.md"
-        slots[slot] = path.read_text(encoding="utf-8").strip() if path.is_file() else ""
-    return slots
-
-
-def unknown_slots(prompts_dir: Path) -> list[str]:
-    """Files under prompts/ that name no slot: most likely a typo."""
-    if not prompts_dir.is_dir():
-        return []
-    return sorted(path.name for path in prompts_dir.glob("*.md") if path.stem not in PROMPT_SLOTS)

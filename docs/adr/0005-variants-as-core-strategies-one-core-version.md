@@ -2,7 +2,7 @@
 
 ## Status
 
-Accepted · 2026-10-19
+Accepted · 2026-10-19 · Amended by [ADR-0012](0012-project-skills-per-task-from-the-integration-branch.md) (prompts and skills)
 
 ## Context
 

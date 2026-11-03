@@ -88,3 +88,17 @@ the core names no project or host; no inbound port on the agent server outside t
 - Traceability for an audit rests on GitHub (trailers, PR block, reviews, human merge); the
   monitoring stack adds the detail for 90 days.
 - Raw run data is deleted for the first time; until now `runs/` and `logs/` grew without bound.
+
+## Amendment · 2026-11-02: the prompt is part of the transcript
+
+The transcripts showed what an agent did, not what it was asked to do: neither CLI repeats its
+prompt in its stream, and the prompt never left the run container.
+
+- **The runner records it.** Each agent call's transcript starts with a `prompt` entry: the full
+  rendered prompt (not the "read this file" instruction an oversized one is passed as), cut after
+  100 KB so one Loki line stays below Loki's 256 KB.
+- **Same path as the transcript.** Redacted on the host, written to the transcript file, sent to
+  Loki, kept 90 days; a project with `monitoring.transcripts: false` sends no prompts either.
+- **Job detail** shows the prompts in their own panel, below the transcript, which leaves them out.
+- The role instructions (`runner/roles/`) and the CLIs' own system prompts are not recorded: the
+  former are versioned with the core, the latter are the CLI's.

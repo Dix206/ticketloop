@@ -65,10 +65,16 @@ Two causes of `needs-human` are not the agent's fault, and the comment names the
   exhausted Actions budget or spending limit, a failed payment, no runner) goes to a human before a
   fix round is counted: without a log, a fixer could only guess. Fix the Actions problem, re-run the
   workflow, remove the label.
-- A push touches workflow files. The loop's token has no workflow permission, so CI, which judges
-  the agent, stays out of the agent's reach. GitHub refuses the push; the item gets `needs-human`,
-  and the comment names the files and the commit, which stays in the trusted clone. A human brings
-  the workflow change in with their own credentials.
+- The work needs a workflow change. The loop's token has no workflow permission, so CI, which
+  judges the agent, stays out of the agent's reach. The agents leave `.github/workflows/` alone and
+  say what they need there; a change they make anyway is taken out of their commits. The rest is
+  pushed, and the ticket and its pull request get `needs-human` with the agent's reasoning and the
+  diff, if any. Make the workflow change on the branch with your own credentials, then remove the
+  label from both. When the run changed nothing but workflow files, no pull request exists yet:
+  bring the change in and set `agent:ready` again.
+- A push touches workflow files anyway (for example a merge that brings them in). GitHub refuses
+  it; the item gets `needs-human`, and the comment names the files and the commit, which stays in
+  the trusted clone. A human brings the workflow change in with their own credentials.
 
 ## Remove a project
 

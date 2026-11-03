@@ -7,15 +7,15 @@ from the working tree. A project whose configuration does not load is paused alo
 
 from __future__ import annotations
 
-from dataclasses import dataclass
-from pathlib import Path
+import posixpath
+from dataclasses import dataclass, replace
+from pathlib import Path, PurePosixPath
 
 from ticketloop import project, registry
 from ticketloop.config import Config, CoreConfig, for_project
 from ticketloop.shell import CommandError, log, run
 
 PROJECT_FILE = ".ticketloop/project.yaml"
-PROMPTS_DIR = ".ticketloop/prompts"
 
 
 @dataclass(frozen=True)
@@ -47,12 +47,52 @@ def read_at(repo_dir: Path, ref: str, path: str) -> str | None:
     return result.stdout if result.returncode == 0 else None
 
 
-def read_slots(repo_dir: Path, ref: str) -> dict[str, str]:
-    slots = {}
-    for slot in project.PROMPT_SLOTS:
-        text = read_at(repo_dir, ref, f"{PROMPTS_DIR}/{slot}.md")
-        slots[slot] = text.strip() if text else ""
-    return slots
+def _tree_entry(repo_dir: Path, ref: str, path: str) -> tuple[str, str] | None:
+    """(mode, type) of one path at `ref`, None if it is not there."""
+    line = run(["git", "-C", str(repo_dir), "ls-tree", ref, "--", path], check=False).stdout.strip()
+    if not line or "\t" not in line:
+        return None
+    mode, kind, _ = line.split("\t", 1)[0].split()
+    return mode, kind
+
+
+def resolve_in_tree(repo_dir: Path, ref: str, path: str, *, hops: int = 8) -> str | None:
+    """`path` at `ref` with every symlink on it followed (e.g. `.claude/skills` → `.agents/skills`), None if it
+    is not there or leaves the repository. A path without symlinks comes back as it is."""
+    parts = PurePosixPath(path).parts
+    for index in range(len(parts)):
+        prefix = "/".join(parts[: index + 1])
+        entry = _tree_entry(repo_dir, ref, prefix)
+        if entry is None:
+            return None
+        if entry[0] == "120000":
+            target = read_at(repo_dir, ref, prefix)
+            if target is None or hops == 0:
+                return None
+            joined = posixpath.normpath(posixpath.join(posixpath.dirname(prefix), target.strip(), *parts[index + 1 :]))
+            if joined.startswith("../") or joined == ".." or joined.startswith("/"):
+                return None
+            return resolve_in_tree(repo_dir, ref, joined, hops=hops - 1)
+    return path
+
+
+def resolve_skills(repo_dir: Path, ref: str, spec: project.ProjectSpec, source: str) -> project.ProjectSpec:
+    """The spec with every skill path resolved at `ref`; ConfigError naming each skill that is not there.
+
+    The run container copies a skill from `ref` with `git archive`, which does not follow symlinks."""
+    resolved, problems = {}, []
+    for key, path in spec.skills.items():
+        real = resolve_in_tree(repo_dir, ref, path)
+        entry = _tree_entry(repo_dir, ref, real) if real else None
+        if entry is not None and entry[1] == "tree" and _tree_entry(repo_dir, ref, f"{real}/SKILL.md") is None:
+            entry = None
+        if real is None or entry is None:
+            problems.append(f"skills.{key}: {path} is neither a file nor a directory with a SKILL.md on {ref}")
+            continue
+        resolved[key] = real
+    if problems:
+        raise project.ConfigError(source, problems)
+    return replace(spec, skills=resolved)
 
 
 def load(core: CoreConfig, entry: registry.Entry, *, fetch: bool = True) -> Config:
@@ -66,13 +106,12 @@ def load(core: CoreConfig, entry: registry.Entry, *, fetch: bool = True) -> Conf
     if entry.config_dir is not None:
         log(f"{entry.name}: configuration from {entry.config_dir}, not from {ref}")
         spec = project.load(entry.config_dir / "project.yaml")
-        slots = project.load_slots(entry.config_dir / "prompts")
     else:
         text = read_at(repo_dir, ref, PROJECT_FILE)
         if text is None:
             raise project.ConfigError(f"{entry.name}:{ref}:{PROJECT_FILE}", ["missing"])
         spec = project.loads(text, f"{entry.name}:{ref}:{PROJECT_FILE}")
-        slots = read_slots(repo_dir, ref)
+        spec = resolve_skills(repo_dir, ref, spec, f"{entry.name}:{ref}:{PROJECT_FILE}")
     return for_project(
         core,
         name=entry.name,
@@ -83,7 +122,6 @@ def load(core: CoreConfig, entry: registry.Entry, *, fetch: bool = True) -> Conf
         evidence_repo=entry.evidence_repo,
         run_env_file=entry.run_env_file,
         spec=spec,
-        prompt_slots=slots,
         local_config=entry.config_dir is not None,
     )
 

@@ -1,1 +1,0 @@
-Test commands of this project, for exactly the files you name: `apps/web-app`: `./node_modules/.bin/vitest related <files> --run` (or `vitest run <file>`); `apps/backend`: `node ./node_modules/jest/bin/jest.js --runInBand --findRelatedTests <files>` (or `<file>`; the test database is already running); lint `pnpm exec eslint <file>`; types `pnpm typecheck`.

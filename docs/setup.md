@@ -85,10 +85,9 @@ configuration from.
    `FROM ${BASE_IMAGE}`, the project's toolchain, and a seeded pnpm store
    (`pnpm fetch --store-dir /opt/pnpm-store` for every app's lockfile). The examples show both
    variants.
-3. Optionally add `.ticketloop/prompts/<slot>.md` with the project's test commands and rules
-   ([prompt slots](project-config.md#prompt-slots)).
-4. Provide `AGENTS.md`, the skills `pr`, `branch-review` and the verify skill, and the CI behaviour
-   the core relies on: `*-test-report` artifacts and no CI on `supervisor-staging/**`
+3. Provide `AGENTS.md` (with the commands to run single test files), the skills and their
+   `skills` entries in `project.yaml` (implement and review per ticket type, PR, branch review,
+   verify), and the CI behaviour the core relies on: `*-test-report` artifacts and no CI on `supervisor-staging/**`
    ([what a project provides](project-config.md#what-a-project-provides)).
 5. Decide how tickets get written in the [ticket format](project-config.md#ticket-format), usually
    by a skill of the project, and point `contract_doc` at the format document.
@@ -104,7 +103,8 @@ fine-grained token for that repository with:
 - with an evidence repository: Contents read and write there too.
 
 Leave the Workflows permission off. CI judges the agents' work, so the loop's token must not be
-able to change CI; a push that touches workflow files goes to a human.
+able to change CI. The agents are told to leave the workflows alone; a workflow change a ticket
+needs goes to a human with the agent's reasoning, and the rest of the work is pushed without it.
 
 Rulesets on the repository are optional. With a ruleset that requires `agent-review` on `epic/**`,
 set `merge.sub_pr: auto-merge` in `project.yaml`; without one, set `supervisor`.
@@ -201,6 +201,6 @@ explains the dashboards.
 ## Try a configuration before it is merged
 
 To see what the loop would do with a configuration that is not on the integration branch yet,
-point `config_dir` in the registry entry at a directory with `project.yaml` and `prompts/`, and run
+point `config_dir` in the registry entry at a directory with `project.yaml`, and run
 `.venv/bin/python -m ticketloop tick --dry-run`. Remove `config_dir` before the project runs for
 real: the loop must read its configuration from the integration branch.

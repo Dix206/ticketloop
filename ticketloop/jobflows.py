@@ -170,6 +170,23 @@ def _ahead(j: Job, base: str) -> int:
     return _int(j.box.call("ahead", base=base).get("ahead"))
 
 
+def _hold_workflows(j: Job, upstream: str) -> None:
+    """Workflow changes out of the run's commits before they leave (runner work.hold_workflows): the loop's token
+    may not push them. What was held back and what the agent wrote it needs go to flows.py as `workflow_change`,
+    which hands them to a human after the push."""
+    raw = j.box.call("hold-workflows", upstream=upstream)
+    files = [str(name) for name in _list(raw.get("files"))]
+    note = str(raw.get("note") or "")
+    if files or note:
+        j.result["extra"]["workflow_change"] = {"files": files, "patch": str(raw.get("patch") or ""), "note": note}
+
+
+def _upstream(j: Job) -> str:
+    """What the run's commits sit on: the base for a new ticket branch, else the branch as it is on GitHub."""
+    i = j.inputs
+    return f"origin/{i['base']}" if j.kind == "implement" else f"origin/{i.get('head') or i['branch']}"
+
+
 # ── the gate ─────────────────────────────────────────────────────────────────
 # Steps both the gate and the local re-check after a CI fix run.
 
@@ -377,6 +394,7 @@ def _gate(j: Job, *, base: str, context: str, e2e_files: list[str] | None = None
 def _leave_gate(j: Job, outcome: str) -> None:
     """The run's outcome from its gate: green with its commits, or the gate's failure."""
     g = j.g
+    _hold_workflows(j, _upstream(j))
     extra = {"gate": g.report(), "agent_sec": j.agent_sec}
     commits = _ahead(j, f"origin/{g.base}")
     if g.verdict.get("ok") is True:
@@ -766,6 +784,7 @@ def _pr_fix_recheck(j: Job) -> None:
 def _pr_fix_leave(j: Job, outcome: str) -> None:
     """Pushed whatever the local re-check says: CI on the PR judges."""
     g = j.g
+    _hold_workflows(j, _upstream(j))
     j.succeed(
         commits=_ahead(j, f"origin/{j.inputs['branch']}"),
         gate_ok=g.verdict.get("ok") is True,

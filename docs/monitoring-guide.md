@@ -50,6 +50,7 @@ values; "All" is the default.
 | What would this cost at API prices? | History › Usage at API prices |
 | Did an agent try something it must not? | History › Refused and flagged tool calls → Recent jobs → Job › Transcripts |
 | What exactly did the agent do in one job? | History › Recent jobs → Job |
+| What task was the agent given? | History › Recent jobs → Job › Prompts |
 
 ## Words you will meet
 
@@ -246,11 +247,18 @@ This table searches traces, so a long time range can be refused; the dashboard s
 | `ERROR ...` | An error. |
 | plain lines | Text of the agent. |
 
-The text was redacted on the server before it was stored (values of `run.env`, tokens, keys,
-passwords). A project with `monitoring: {transcripts: false}` has none.
+**Prompts**. The task each agent call was given, in full, headed `<role>  PROMPT`: the rendered
+prompt template with the project's skill for the task and the job's input (ticket, findings, report).
+A prompt over 100 KB is cut there. Not shown: the role's own instructions (`runner/roles/`,
+versioned with the core, so the `Ticketloop-Core` trailer names them) and the CLI's built-in
+system prompt.
+
+Transcripts and prompts were redacted on the server before they were stored (values of
+`run.env`, tokens, keys, passwords). A project with `monitoring: {transcripts: false}` has
+neither.
 
 Details added later exist only for jobs that ran after they were introduced: the Step column of
-Agent calls and the per-check bars below `verify`.
+Agent calls, the per-check bars below `verify` and the Prompts.
 
 ## Alerts
 

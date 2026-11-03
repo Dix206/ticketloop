@@ -19,7 +19,7 @@ import json
 import re
 import time
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
@@ -201,7 +201,6 @@ def run_step(
                 "settings": _settings(config),
                 # What the run checks and how: the project's configuration from the integration branch.
                 "project": config.spec.runner_view(),
-                "prompt_slots": config.prompt_slots,
                 "inputs": inputs,
             },
             ensure_ascii=False,
@@ -355,6 +354,42 @@ def report_workflow_scope(ctx: Context, targets: list[int | None], error: Workfl
     )
 
 
+def workflow_change(*outcomes: Outcome) -> dict[str, Any] | None:
+    """What the runs held back from the workflow files and what their agents wrote they need (jobflows._hold_workflows)."""
+    changes = [change for outcome in outcomes if isinstance(change := outcome.extra.get("workflow_change"), dict)]
+    if not changes:
+        return None
+    return {
+        "files": list(dict.fromkeys(str(name) for change in changes for name in change.get("files") or [])),
+        "patch": "\n".join(str(change.get("patch") or "") for change in changes).strip(),
+        "note": "\n\n".join(str(change.get("note") or "") for change in changes).strip(),
+    }
+
+
+def hand_over_workflows(ctx: Context, targets: list[int | None], change: dict[str, Any] | None, *, pushed: bool = True) -> None:
+    """`needs-human` with the workflow change a run needs but the loop may not push; the first target gets the comment.
+
+    The agents are told to leave `.github/workflows/` alone and to write down what they need there; a change they
+    made anyway was taken out of their commits. Either way a human brings it in."""
+    if change is None:
+        return
+    files = ", ".join(f"`{name}`" for name in change["files"])
+    rest = "The rest of the work is pushed without it." if pushed else "Nothing else changed, so nothing was pushed."
+    held = (
+        f"\n\n**Held back** ({files}): the agent changed them although it must not.\n\n```diff\n{change['patch'][-12_000:]}\n```"
+        if change["files"]
+        else ""
+    )
+    note = change["note"] or "(The agent wrote nothing about it.)"
+    _needs_human(
+        ctx,
+        targets,
+        "The work needs a change to the GitHub Actions workflows, which the loop may not push: its token has no "
+        f"`workflow` scope, on purpose, because CI judges the agents' work. {rest} A human makes the workflow change "
+        f"on the branch, then removes `{NEEDS_HUMAN}`.\n\n**What and why** (the agent):\n\n{note}{held}",
+    )
+
+
 def _pr_owner(github: GitHub, head: str, number: int) -> int | None:
     """The issue a PR belongs to: its ticket, or (for the epic's own PR) the epic named in the PR's marker."""
     issue = contract.issue_number_of_branch(head)
@@ -436,7 +471,7 @@ def _implement(ctx: Context, number: int, *, subissue: bool) -> None:
                 workspace.push(config, first.sha, branch, force=True)
                 workspace.fetch(config)
                 finish_key = f"finish-{key}"
-                return run_step(
+                finish = run_step(
                     ctx,
                     box,
                     kind="branch-review",
@@ -445,6 +480,9 @@ def _implement(ctx: Context, number: int, *, subissue: bool) -> None:
                     inputs={"branch": branch, "subject": f"ticket #{number}", "slug": branch.split("/", 1)[-1]},
                     log_path=ctx.log_path(finish_key),
                 )
+                # The finish's outcome is the job's; what the implementation held back of the workflows stays in it.
+                change = workflow_change(first, finish)
+                return replace(finish, extra={**finish.extra, "workflow_change": change}) if change else finish
 
         for attempt in range(config.infra_retries + 1):
             # Infrastructure: restart the run in a fresh container, do not re-prompt.
@@ -471,9 +509,15 @@ def _implement(ctx: Context, number: int, *, subissue: bool) -> None:
             return
         if not outcome.ok:
             _park(ctx, number, outcome=outcome, log_path=log_path, branch=branch)
+            hand_over_workflows(ctx, [number], workflow_change(outcome))
+            return
+        if outcome.sha is None:
+            # Only workflow files changed (jobflows._hold_workflows took them out): nothing to push, no PR.
+            github.remove_label(number, RUNNING)
+            hand_over_workflows(ctx, [number], workflow_change(outcome), pushed=False)
+            ctx.result = "🙋 only a workflow change, left to a human"
             return
 
-        assert outcome.sha is not None
         workspace.push(config, outcome.sha, branch, force=True)
         pr = github.find_pull_request(head=branch, base=base) or github.create_pull_request(
             head=branch,
@@ -488,6 +532,7 @@ def _implement(ctx: Context, number: int, *, subissue: bool) -> None:
         github.remove_label(number, RUNNING)
         ctx.result = f"✅ gate green, PR #{pr} into `{base}`"
         _note_flaky(github, pr, outcome)
+        hand_over_workflows(ctx, [number, pr], workflow_change(outcome))
     except WorkflowScopeRejected as error:
         github.remove_label(number, RUNNING)
         report_workflow_scope(ctx, [number], error, resume=f"removes `{NEEDS_HUMAN}` and sets `{READY}`")
@@ -810,6 +855,7 @@ def fix_comments(ctx: Context, number: int, *, box: sandbox.Box | None = None) -
         _push(ctx, outcome.sha, head, reason="comment fix")
     _answer_threads(github, threads, outcome.extra.get("answers"), outcome.sha)
     ctx.result = "✅ comments addressed, review runs again"
+    hand_over_workflows(ctx, [issue, number], workflow_change(outcome), pushed=outcome.sha is not None)
 
 
 def _answer_threads(github: GitHub, threads: list[dict[str, Any]], answers: Any, sha: str | None) -> None:
@@ -864,6 +910,7 @@ def resolve(ctx: Context, number: int) -> None:
     if outcome.sha is not None:
         _push(ctx, outcome.sha, head, reason="conflict resolved")
     ctx.result = f"🔀 conflict with `{base}` resolved (attempt {attempt})"
+    hand_over_workflows(ctx, [_pr_owner(github, head, number), number], workflow_change(outcome), pushed=outcome.sha is not None)
 
 
 # ── epic end ─────────────────────────────────────────────────────────────────
@@ -931,6 +978,7 @@ def epic_finish(ctx: Context, number: int) -> None:
     github.update_marker(pr, epic=number)
     ctx.result = f"📦 PR #{pr} into `{config.develop}` open"
     _note_flaky(github, pr, outcome)
+    hand_over_workflows(ctx, [number, pr], workflow_change(outcome), pushed=outcome.sha is not None)
 
 
 def _collect_ci(github: GitHub, pr: int, red: list[str], ci_dir: Path) -> None:
@@ -1052,6 +1100,7 @@ def pipeline_error_fix(ctx: Context, number: int, red: list[str]) -> None:
         return
     if outcome.kind == "empty" or (outcome.ok and outcome.sha is None):
         ctx.result = f"⚠️ round {len(rounds)} ({', '.join(red)}) changed nothing"
+        hand_over_workflows(ctx, [issue, number], workflow_change(outcome), pushed=False)
         return
     if not outcome.ok:
         raise CommandError(["runner", "pr-fix"], 1, f"{outcome.kind}: {outcome.detail}")
@@ -1062,6 +1111,7 @@ def pipeline_error_fix(ctx: Context, number: int, red: list[str]) -> None:
     ctx.result = (
         f"🔧 round {len(rounds)} pushed: {outcome.extra.get('findings', '?')} findings from {', '.join(red)}, local re-check {local}"
     )
+    hand_over_workflows(ctx, [issue, number], workflow_change(outcome))
 
 
 # ── descriptions and the live review ─────────────────────────────────────────
@@ -1254,11 +1304,11 @@ def _status_reason(verdict: dict[str, Any]) -> str:
 
 
 def _proposal_note(evidence_dir: Path) -> str:
-    """A comment line pointing at the verifier's feature-map proposals, if it wrote any."""
-    proposals = evidence_dir / "map-proposals.md"
+    """A comment line pointing at the verifier's proposals for the project's verify skill, if it wrote any."""
+    proposals = evidence_dir / "skill-proposals.md"
     if not proposals.exists():
         return ""
-    note = f"\n🗺️ Proposals for the feature map: `{proposals}` (take them over with the next `/maintain-verification-skill`)"
+    note = f"\n🗺️ Proposals for the verify skill: `{proposals}`"
     try:
         content = proposals.read_text(encoding="utf-8")
     except OSError:
