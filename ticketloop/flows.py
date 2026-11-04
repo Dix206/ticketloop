@@ -619,13 +619,19 @@ def _merge_develop_into(ctx: Context, box: sandbox.Box, epic_branch: str) -> boo
     return True
 
 
+def _pause_models(ctx: Context, kind: str) -> int:
+    """Pause the models a job of `kind` calls; returns when the pause ends."""
+    seconds = ctx.config.rate_limit_pause_sec
+    if ctx.config.core_state_dir is not None:
+        # The quota is the model's, not the ticket's: no project starts a job that needs it meanwhile.
+        pool.pause(ctx.config.core_state_dir, pool.models_of(kind, ctx.config), seconds=seconds)
+    return int(time.time()) + seconds
+
+
 def _pause_for_rate_limit(ctx: Context, number: int, *, kind: str, outcome: Outcome, log_path: Path) -> None:
     """Model quota exhausted: not the ticket's fault. Back to the queue, pulled again after a pause."""
     github = ctx.github
-    retry_after = int(time.time()) + ctx.config.rate_limit_pause_sec
-    if ctx.config.core_state_dir is not None:
-        # The quota is the model's, not the ticket's: no project starts a job that needs it meanwhile.
-        pool.pause(ctx.config.core_state_dir, pool.models_of(kind, ctx.config), seconds=ctx.config.rate_limit_pause_sec)
+    retry_after = _pause_models(ctx, kind)
     github.update_marker(number, retry_after=retry_after)
     github.remove_label(number, RUNNING)
     github.add_labels(number, READY)
@@ -1333,17 +1339,19 @@ def _live(
 ) -> None:
     """The independent live verification of one head; the verdict is a PR comment and a status.
 
-    A verification that fails or gives no verdict is a red check (`live-verification`), like any other: the PR
-    workflow sends it to the fixer, and to a human once the check's fix attempts are spent.
+    A verification that fails is a red check (`live-verification`); the PR workflow sends it to a human, never
+    to the pipeline fixer. A quota hit is not a verdict: the verifier model pauses and the next tick tries again.
 
     `box`: the container of the description before it (a chain), else one of its own."""
     config, github = ctx.config, ctx.github
     pr = github.pull_request(pr_number)
     branch, sha = pr["head"]["ref"], pr["head"]["sha"]
     state = github.read_marker(marker_number)[1]
-    live = {**state.get("live", {}), sha: "running"}
-    attempts = state.get("live_attempts", {})
-    github.update_marker(marker_number, live=live, live_attempts={**attempts, sha: attempts.get(sha, 0) + 1})
+    previous_live = dict(state.get("live", {}))
+    previous_attempts = dict(state.get("live_attempts", {}))
+    live = {**previous_live, sha: "running"}
+    attempts = previous_attempts.get(sha, 0)
+    github.update_marker(marker_number, live=live, live_attempts={**previous_attempts, sha: attempts + 1})
 
     log_path = ctx.log_path(f"live-verify-{key}")
     workspace.fetch(config)
@@ -1365,6 +1373,17 @@ def _live(
         log_path=log_path,
         take_commits=False,
     )
+    if outcome.kind == "rate-limit":
+        retry_after = _pause_models(ctx, "live-review")
+        github.update_marker(marker_number, retry_after=retry_after, live=previous_live, live_attempts=previous_attempts)
+        ctx.result = "⏸️ model quota exhausted"
+        github.comment(
+            pr_number,
+            f"⏸️ Live verification `{ctx.run_id}`: model quota exhausted, not the PR's fault. Next attempt no earlier "
+            f"than {time.strftime('%Y-%m-%d %H:%M', time.localtime(retry_after))}. Log: `{log_path}`\n\n"
+            f"{_fence(outcome.detail, 1500)}",
+        )
+        return
     verdict = outcome.verdict or {}
     evidence_dir = outcome.job_dir / "evidence"
     shots = evidence.images(evidence_dir, verdict)

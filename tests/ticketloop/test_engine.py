@@ -50,6 +50,7 @@ WITNESS: dict[str, tuple[Witness, Witness]] = {
     "behind": (_set(behind_base=True), _set(behind_base=False)),
     "isPipelineRunning": (_set(checks={"ci": "pending"}), _set(checks={"ci": "success"})),
     "pipelineError": (_set(checks={"ci": "failure"}), _set(checks={"ci": "success"})),
+    "pipelineFixable": (_set(checks={"ci": "failure"}), _set(checks={"ci": "cancelled"})),
     "pipelineFixesSpent": (_set(marker={"fix_attempts": {"ci": 2}}), _set(marker={"fix_attempts": {"ci": 1}})),
     "openComments": (_set(open_threads=2), _set(open_threads=0)),
     "commentRoundsLeft": (_set(marker={"comment_rounds": 1}), _set(marker={"comment_rounds": 4})),
@@ -125,10 +126,27 @@ class PullRequestRulesTest(unittest.TestCase):
     def test_a_sub_pr_without_checks_is_not_waiting_for_one(self) -> None:
         self.assertEqual(kinds(self.run_pr(pr(7, review_state=None, checks={}))), [("review", 7)])
 
-    def test_the_live_review_is_a_red_check_when_it_failed(self) -> None:
+    def test_a_failed_live_review_goes_to_a_human_not_the_pipeline_fixer(self) -> None:
         item = pr(7, into_develop=True, live_state="failure", review_state="success", marker={"described": True})
         [action] = self.run_pr(item)
-        self.assertEqual((action.kind, action.extra), ("pipeline-error-fix", {"red": ["live-verification"]}))
+        self.assertEqual(action.kind, "needs-human")
+        self.assertIn("live verification", action.detail)
+        self.assertIn("live-verification", action.detail)
+
+    def test_a_cancelled_check_is_not_handed_to_the_fixer(self) -> None:
+        item = pr(7, into_develop=True, checks={"ci": "cancelled"})
+        [action] = self.run_pr(item)
+        self.assertEqual(action.kind, "needs-human")
+        self.assertIn("cancelled run", action.detail)
+
+    def test_a_cancelled_check_does_not_stop_a_real_failure_from_being_fixed(self) -> None:
+        item = pr(7, into_develop=True, checks={"ci": "failure", "e2e": "cancelled"})
+        [action] = self.run_pr(item)
+        self.assertEqual(action.extra["red"], ["ci"])
+
+    def test_the_agent_review_is_never_a_pipeline_fix(self) -> None:
+        item = pr(7, into_develop=True, checks={"agent-review": "failure"}, review_state="failure")
+        self.assertEqual(kinds(self.run_pr(item)), [("fix-comments", 7)])
 
     def test_every_red_check_is_handed_to_the_fixer(self) -> None:
         item = pr(7, into_develop=True, checks={"static": "failure", "e2e": "timed_out", "unit": "success"})

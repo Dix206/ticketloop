@@ -29,6 +29,7 @@ from ticketloop.model import (
     NEEDS_HUMAN,
     READY,
     READY_FOR_MERGE,
+    REVIEW_CONTEXT,
     RUNNING,
     Action,
     Epic,
@@ -334,12 +335,30 @@ def mark_flows_pr(env: Env, pr: FlowsPullRequest, trail: list[str]) -> Action:
 PR = "pull-request"
 
 
-def red_checks(pr: PullRequest) -> list[str]:
-    """The checks that are red on the head: CI's, and the live review when it failed."""
+def failed_checks(pr: PullRequest) -> list[str]:
+    """Every red check on the head: CI's, the agent's review, and the live review."""
     red = sorted(name for name, conclusion in pr.checks.items() if conclusion in FAILED_CONCLUSIONS)
     if pr.live_state in ("failure", "error"):
         red.append(LIVE_CHECK)
     return red
+
+
+def unfixable_checks(pr: PullRequest) -> list[str]:
+    """Red checks a pipeline fixer cannot repair: a cancelled run, the agent's review, the live review."""
+    red = [
+        name
+        for name, conclusion in pr.checks.items()
+        if conclusion in FAILED_CONCLUSIONS and (conclusion == "cancelled" or name == REVIEW_CONTEXT)
+    ]
+    if pr.live_state in ("failure", "error"):
+        red.append(LIVE_CHECK)
+    return sorted(red)
+
+
+def red_checks(pr: PullRequest) -> list[str]:
+    """The red checks a pipeline fixer may work on: real CI failures, not a verdict or a cancelled run."""
+    blocked = set(unfixable_checks(pr))
+    return [name for name in failed_checks(pr) if name not in blocked]
 
 
 @when(PR, "conflict")
@@ -370,14 +389,22 @@ def discard(env: Env, pr: PullRequest, trail: list[str]) -> Action:
 
 HUMAN_REASONS = {
     "restartsLeft": "conflict still unresolvable after a restart",
+    "pipelineFixable": "the red check is not one a pipeline fix can repair (a cancelled run, the agent's review or the live verification)",
     "pipelineFixesSpent": "a red check is still red after its fix attempts",
     "commentRoundsLeft": "the review comments are not worked off after the allowed rounds",
 }
 
 
+def _human_reason(pr: PullRequest, trail: list[str]) -> str:
+    if trail and trail[-1] == "pipelineFixable":
+        names = ", ".join(f"`{name}`" for name in unfixable_checks(pr)) or "a red check"
+        return f"{HUMAN_REASONS['pipelineFixable']}: {names}"
+    return HUMAN_REASONS.get(trail[-1], "a human has to look at this") if trail else "a human has to look at this"
+
+
 @do(PR, "human")
 def human(env: Env, pr: PullRequest, trail: list[str]) -> Action:
-    return Action("needs-human", pr.number, detail=HUMAN_REASONS.get(trail[-1], "a human has to look at this"))
+    return Action("needs-human", pr.number, detail=_human_reason(pr, trail))
 
 
 @when(PR, "behind")
@@ -400,6 +427,12 @@ def is_pipeline_running(env: Env, pr: PullRequest) -> bool:
 
 @when(PR, "pipelineError")
 def pipeline_error(env: Env, pr: PullRequest) -> bool:
+    return bool(failed_checks(pr))
+
+
+@when(PR, "pipelineFixable")
+def pipeline_fixable(env: Env, pr: PullRequest) -> bool:
+    """Whether a fixer can help at all: a cancelled run, the review and the live review are no code findings."""
     return bool(red_checks(pr))
 
 
