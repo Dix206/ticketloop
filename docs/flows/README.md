@@ -270,8 +270,11 @@ flowchart LR
     isPipelineRunning -. no .-> pipelineError
 
     pipelineError{"Does the<br/>pipeline/actions have<br/>errors?"}
-    pipelineError -. yes .-> pipelineFixesSpent
+    pipelineError -. yes .-> pipelineFixable
     pipelineError -. no .-> noReview
+    pipelineFixable{"Can a pipeline fix<br/>help? (not a cancelled<br/>run, the review or the<br/>live verification)"}
+    pipelineFixable -. no .-> human
+    pipelineFixable -. yes .-> pipelineFixesSpent
     pipelineFixesSpent{"Are the fix attempts<br/>of a red check used<br/>up?"}
     pipelineErrorFix("Fix pipeline error: Job pipeline-error-fix")
     pipelineFixesSpent -. no .-> pipelineErrorFix
@@ -309,7 +312,7 @@ flowchart LR
     click review "#review" "review"
     click prDescribe "#pr-describe" "pr-describe"
     click startLiveReview "#live-review" "live-review"
-    class conflict,resolverLeft,restartsLeft,behind,openComments,commentRoundsLeft,isPipelineRunning,pipelineError,pipelineFixesSpent,noReview,isSubPr,subMergeable,undescribed,hasLiveReview ask
+    class conflict,resolverLeft,restartsLeft,behind,openComments,commentRoundsLeft,isPipelineRunning,pipelineError,pipelineFixable,pipelineFixesSpent,noReview,isSubPr,subMergeable,undescribed,hasLiveReview ask
     class resolve,fixComments,pipelineErrorFix,review,prDescribe,startLiveReview job
     class discard,updateBranch,mergeSub,markAsReady4Merge action
     class human handoff
@@ -322,7 +325,7 @@ A sub-PR is done after the review, and the supervisor merges it (there is no liv
 
 Counters on the PR (in the marker): resolver attempts (`resolver_attempts`), restarts (`restarts`), fix attempts **per check** (`fix_attempts`), comment rounds (`comment_rounds`). A review without a result is caught by the review job itself (try twice, then `needs-human`), so there is no question for it.
 
-The reason for `Set needs-human` (node `human`) hangs on the question the path came from: `restartsLeft` "The conflict cannot be resolved even after the restarts", `pipelineFixesSpent` "A red check is still red after the allowed fix attempts", `commentRoundsLeft` "The review comments are not worked off after the allowed rounds".
+The reason for `Set needs-human` (node `human`) hangs on the question the path came from: `restartsLeft` "The conflict cannot be resolved even after the restarts", `pipelineFixable` "The red check is a cancelled run, the agent's review or the live verification", `pipelineFixesSpent` "A red check is still red after the allowed fix attempts", `commentRoundsLeft` "The review comments are not worked off after the allowed rounds".
 
 | Node | Conditions |
 |---|---|
@@ -332,14 +335,15 @@ The reason for `Set needs-human` (node `human`) hangs on the question the path c
 | `behind` | The PR goes into the integration branch (standalone PR or epic PR) and its branch is behind it (the project's rules require the current state). The action updates the branch via GitHub. For the epic PR (protected branch), the supervisor merges the integration branch into the epic branch itself. A conflict there shows up in the next tick as `conflict`. |
 | `isPipelineRunning` | At least one check of the head is running (`pending`). For a PR into the integration branch, "no check reported yet" also counts as running. For a sub-PR it does not (there are projects without checks there). The `live-verification` status does not count. |
 | `pipelineError` | At least one check is red (`failure`, `cancelled`, `timed_out`, `action_required`, `error`, `startup_failure`), or the head's live review failed (status `live-verification` is `failure` or `error`). A failed live review is thus a red check named `live-verification`. |
-| `pipelineFixesSpent` | At least one red check has already had as many fix attempts as `limits.check_fix_attempts` allows. The counter runs per check; fix attempts are counted in the marker under the check's name. |
+| `pipelineFixable` | At least one red check is a real CI failure a fixer can work on. A cancelled run, the agent's review (`agent-review`) and the live review are red checks but no pipeline findings: no fixer runs for them. |
+| `pipelineFixesSpent` | At least one fixable red check has already had as many fix attempts as `limits.check_fix_attempts` allows. The counter runs per check; fix attempts are counted in the marker under the check's name. |
 | `openComments` | The PR has open (unresolved) review threads, or the head's agent review is red (`agent-review: failure`), whose findings are then in the review text because GitHub could not accept them as threads. |
 | `commentRoundsLeft` | The PR has fewer comment rounds stored than `limits.comment_rounds` allows. |
 | `noReview` | The head has no `agent-review` status yet (neither `success` nor `failure`). This applies to **all** PRs: the verdict belongs to the head, every new head is reviewed again, also after pipeline fixes, comment fixes, branch updates and resolved conflicts. |
 | `isSubPr` | The PR goes into an epic branch (`epic/…`). |
 | `subMergeable` | Only with `merge.sub_pr: supervisor`: the head's review is green (`agent-review: success`) and GitHub reports the PR as mergeable (`clean`, `unstable`, `has_hooks` or `behind`). With `auto-merge`, GitHub merges by itself. |
 | `undescribed` | Main PRs only. Pipeline green and review passed (the questions before), and the PR text has not yet been written by the project's PR skill (once per PR, not per head). The header line `Closes #n` or `Epic #n` and the provenance block are kept in the new text. |
-| `hasLiveReview` | The head has the status `live-verification: success`. A failed live review is a red check and was already caught at `pipelineError`. The action sets the label `ready-for-merge` only if it is still missing (otherwise nothing happens), and remembers the head (`ready_sha`). |
+| `hasLiveReview` | The head has the status `live-verification: success`. A failed live review is a red check and was already caught at `pipelineFixable`. The action sets the label `ready-for-merge` only if it is still missing (otherwise nothing happens), and remembers the head (`ready_sha`). |
 
 **Effect of actions and jobs**
 
@@ -349,7 +353,7 @@ The reason for `Set needs-human` (node `human`) hangs on the question the path c
 | `human` | Sets `needs-human` on the PR and on what it belongs to (issue, for the epic PR the epic), and comments the reason. The reason hangs on the question before. |
 | `resolve` | Starts `resolve`: the base is merged into the head, the resolver resolves the conflicts, the hard gate checks, then the push (for the epic branch via the protected route). The counter increases before the run. If an attempt fails, the job only comments; the next tick asks again. |
 | `updateBranch` | Brings the branch up to the state of the integration branch: task branches via the GitHub API, the protected epic branch by a merge by the supervisor. A conflict shows up in the next tick as a merge conflict. |
-| `pipelineErrorFix` | Starts `pipeline-error-fix`: increases `fix_attempts` for every red check, collects logs and reports (for the live review, the verifier's report), the fixer repairs, then the push. After that CI decides again. |
+| `pipelineErrorFix` | Starts `pipeline-error-fix`: increases `fix_attempts` for every fixable red check, collects their logs and reports, the fixer repairs, then the push. After that CI decides again. |
 | `fixComments` | Starts `fix-comments`: increases `comment_rounds`, the fixer works off the open threads, then the supervisor replies on every thread and resolves the fixed ones. |
 | `review` | Starts `review`: sets the status `agent-review` (`pending`, then `success` or `failure`) and posts the verdict as a review. The findings appear as threads on file and line. |
 | `mergeSub` | Squash-merges the sub-PR into the epic branch, only if the head is still the one that was checked. A new head or a conflict: the next tick decides again. |
@@ -775,8 +779,8 @@ flowchart TB
 | `push` | Pushes the branch. The CI on the PR decides afterwards. |
 
 Notes:
-- The limit on fix attempts per red check (`limits.check_fix_attempts`) is in the question `pipelineFixesSpent` in the workflow Handle PR. The counter runs per check (`fix_attempts` in the marker).
-- A failed live review is a red check without CI logs. Instead of the logs, the fixer gets the verifier's comment (verdict table) as the finding.
+- The limit on fix attempts per fixable red check (`limits.check_fix_attempts`) is in the question `pipelineFixesSpent` in the workflow Handle PR. The counter runs per check (`fix_attempts` in the marker).
+- A failed live review is a red check without CI logs. It never goes to the pipeline fixer: the PR gets `needs-human` instead.
 
 ### fix-comments
 

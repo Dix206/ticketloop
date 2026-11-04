@@ -59,12 +59,16 @@ or `uv run python -m ticketloop`.
 | `ready-for-merge` | pull request into the integration branch | Pipeline, review and live verification are green on its head; a human decides about the merge. Removed when the head changes. |
 | `agent:blocked` | issue | Not created by the loop; an issue that carries it is never pulled. |
 
-Two causes of `needs-human` are not the agent's fault, and the comment names them:
+Some causes of `needs-human` are not the agent's fault, and the comment names them:
 
 - CI could not run. A red check whose Actions job ended without running a single step (an
   exhausted Actions budget or spending limit, a failed payment, no runner) goes to a human before a
   fix round is counted: without a log, a fixer could only guess. Fix the Actions problem, re-run the
   workflow, remove the label.
+- A check was cancelled, or the live verification failed. Both are red checks, but neither is a
+  pipeline finding: no fixer runs for them. Re-run the cancelled workflow, or look at the live
+  verification's report (a new head runs it again), then remove the label. A quota hit in the live
+  verification is not a verdict: the verifier model pauses and the next tick tries again.
 - The work needs a workflow change. The loop's token has no workflow permission, so CI, which
   judges the agent, stays out of the agent's reach. The agents leave `.github/workflows/` alone and
   say what they need there; a change they make anyway is taken out of their commits. The rest is

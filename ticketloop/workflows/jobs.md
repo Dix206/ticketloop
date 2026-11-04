@@ -311,8 +311,8 @@ flowchart TB
 | `push` | Pushes the branch. The CI on the PR decides afterwards. |
 
 Notes:
-- The limit on fix attempts per red check (`limits.check_fix_attempts`) is in the question `pipelineFixesSpent` in the workflow Handle PR. The counter runs per check (`fix_attempts` in the marker).
-- A failed live review is a red check without CI logs. Instead of the logs, the fixer gets the verifier's comment (verdict table) as the finding.
+- The limit on fix attempts per fixable red check (`limits.check_fix_attempts`) is in the question `pipelineFixesSpent` in the workflow Handle PR. The counter runs per check (`fix_attempts` in the marker).
+- A failed live review is a red check without CI logs. It never goes to the pipeline fixer: the PR gets `needs-human` instead.
 
 ## fix-comments
 

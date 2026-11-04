@@ -843,6 +843,9 @@ def _head_prepare_no_install(j: Job) -> str:
 
 def _live_agent(j: Job) -> str:
     raw = _agent(j, "live-verify")
+    if raw.get("rate_limited"):
+        j.fail("rate-limit", j.output[-2000:])
+        return "rate-limit"
     verdict = raw.get("verdict")
     detail = str(raw.get("detail") or "")
     j.succeed(verdict=verdict if isinstance(verdict, dict) else {}, detail=detail)
@@ -857,7 +860,7 @@ LIVE_VERIFY = flow(
         step(
             "verifier",
             _live_agent,
-            {"done": end("ok")},
+            {"done": end("ok"), "rate-limit": end("rate-limit")},
             does=AGENT,
             label="Claude Code with Playwright and the project's verify skill",
         ),

@@ -407,7 +407,7 @@ class LiveScreenshots(unittest.TestCase):
         ],
     }
 
-    def live(self, tmp: Path, verdict: dict, *, evidence_repo: str = "o/ev", detail: str = ""):
+    def live(self, tmp: Path, verdict: dict, *, evidence_repo: str = "o/ev", detail: str = "", kind: str = "", ok: bool = True):
         ctx = _ctx(tmp)
         ctx.config = dataclasses.replace(ctx.config, evidence_repo=evidence_repo)
         github = ctx.github
@@ -420,7 +420,7 @@ class LiveScreenshots(unittest.TestCase):
         job_dir = tmp / "job"
         (job_dir / "evidence").mkdir(parents=True)
         (job_dir / "evidence" / "REQ-X-001-S1-1.png").write_bytes(evidence.PNG_MAGIC)
-        outcome = flows.normalise({"ok": True, "verdict": verdict, "detail": detail}, exit_code=0, log_path=tmp / "log", job_dir=job_dir)
+        outcome = flows.normalise({"ok": ok, "kind": kind, "verdict": verdict, "detail": detail}, exit_code=0, log_path=tmp / "log", job_dir=job_dir)
         with mock.patch.object(flows, "_run", return_value=outcome), mock.patch.object(flows.workspace, "fetch"):
             flows._live(ctx, marker_number=12, pr_number=12, subject="PR #12", key="pr12", deliverables=[], plan="", box=None)
         return github
@@ -453,13 +453,22 @@ class LiveScreenshots(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             github = self.live(Path(tmp), {}, detail="Traceback: the verifier crashed\n")
         github.set_pull_request_body.assert_not_called()
-        # A failed live review is a red check; the PR workflow sends it on, nobody is called in here.
+        # A failed live review is a red check; the PR workflow sends it to a human, never to the pipeline fixer.
         github.add_labels.assert_not_called()
         self.assertIn("NO VERDICT", github.comment.call_args.args[1])
         self.assertIn("Traceback: the verifier crashed", github.comment.call_args.args[1])
         github.set_status.assert_called_once_with(
             "abcdef1234567", context=mock.ANY, state="failure", description="Traceback: the verifier crashed"
         )
+
+    def test_a_rate_limit_pauses_the_verifier_instead_of_failing_the_check(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            github = self.live(Path(tmp), {}, kind="rate-limit", ok=False, detail="You've hit your 5-hour limit\n")
+        github.set_status.assert_not_called()
+        github.set_pull_request_body.assert_not_called()
+        github.add_labels.assert_not_called()
+        self.assertIn("quota exhausted", github.comment.call_args.args[1])
+        self.assertIn("5-hour limit", github.comment.call_args.args[1])
 
 
 class PrBody(unittest.TestCase):
