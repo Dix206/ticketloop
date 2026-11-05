@@ -420,7 +420,9 @@ class LiveScreenshots(unittest.TestCase):
         job_dir = tmp / "job"
         (job_dir / "evidence").mkdir(parents=True)
         (job_dir / "evidence" / "REQ-X-001-S1-1.png").write_bytes(evidence.PNG_MAGIC)
-        outcome = flows.normalise({"ok": ok, "kind": kind, "verdict": verdict, "detail": detail}, exit_code=0, log_path=tmp / "log", job_dir=job_dir)
+        outcome = flows.normalise(
+            {"ok": ok, "kind": kind, "verdict": verdict, "detail": detail}, exit_code=0, log_path=tmp / "log", job_dir=job_dir
+        )
         with mock.patch.object(flows, "_run", return_value=outcome), mock.patch.object(flows.workspace, "fetch"):
             flows._live(ctx, marker_number=12, pr_number=12, subject="PR #12", key="pr12", deliverables=[], plan="", box=None)
         return github
