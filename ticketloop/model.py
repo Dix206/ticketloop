@@ -85,6 +85,16 @@ class PullRequest:
     open_threads: int = 0
     # The head's `live-verification` status as GitHub reports it (None: not set).
     live_state: str | None = None
+    # The PR's author (GitHub login) and when it was opened (epoch seconds, 0 when unknown).
+    author: str = ""
+    created_at: float = 0.0
+    # Opened by a bot in `adopt.authors`: the loop works on it without a ticket.
+    adopted: bool = False
+
+    @property
+    def adopted_untouched(self) -> bool:
+        """An adopted PR the loop has not pushed to yet: the bot still maintains its branch."""
+        return self.adopted and not self.marker.get("adopted_pushed")
 
     @property
     def kind(self) -> str:
@@ -212,6 +222,8 @@ ACTION_KINDS = frozenset(
         "mark-ready",
         "unmark-ready",
         "mark-flows-pr",
+        "request-rebase",
+        "close-adopted-stale",
     }
 )
 

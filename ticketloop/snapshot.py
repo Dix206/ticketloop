@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import dataclasses
 import time
+from datetime import datetime
 from typing import Any
 
 from ticketloop import contract
@@ -49,11 +50,22 @@ def _epic_branch(issue: Issue) -> tuple[str | None, str | None]:
         return None, str(error)
 
 
+def _timestamp(value: Any) -> float:
+    """A GitHub ISO timestamp as epoch seconds; 0.0 when it cannot be read."""
+    if not isinstance(value, str) or not value:
+        return 0.0
+    try:
+        return datetime.fromisoformat(value.replace("Z", "+00:00")).timestamp()
+    except ValueError:
+        return 0.0
+
+
 def _pull_request(
     github: GitHub, config: Config, raw: dict[str, Any], detail: dict[str, Any], *, epic_number: int | None = None
 ) -> PullRequest:
     """Any PR the loop works on: a task into its epic, a task or the epic into develop; `raw` from the PR list (or the detail itself)."""
     head, base, sha = raw["head"]["ref"], raw["base"]["ref"], raw["head"]["sha"]
+    author = str((raw.get("user") or detail.get("user") or {}).get("login") or "")
     _, state = github.read_marker(raw["number"])
     statuses = github.statuses(sha)
     return PullRequest(
@@ -73,6 +85,9 @@ def _pull_request(
         epic_number=epic_number,
         open_threads=github.open_thread_count(raw["number"]),
         live_state=statuses.get(LIVE_CONTEXT),
+        author=author,
+        created_at=_timestamp(raw.get("created_at") or detail.get("created_at")),
+        adopted=author in config.adopt_authors,
     )
 
 
@@ -138,6 +153,11 @@ def build(github: GitHub, config: Config, live_jobs: frozenset[str]) -> Snapshot
             continue
         if head == FLOWS_BRANCH and base == config.develop:
             flows_prs.append(_flows_pull_request(github, raw))
+            continue
+        author = str((raw.get("user") or {}).get("login") or "")
+        if author in config.adopt_authors and base == config.develop:
+            # A bot's PR the loop adopts although no ticket branch names an issue.
+            pull_requests.append(_pull_request(github, config, raw, github.pull_request(raw["number"])))
             continue
         if issue_number is None or not (base.startswith("epic/") or base == config.develop):
             continue

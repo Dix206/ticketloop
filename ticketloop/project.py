@@ -26,6 +26,8 @@ GATE_CHECKS = ("static", "related-tests", "diff-coverage", "specs-coverage", "sc
 TEST_RUNNERS = ("jest", "vitest", "playwright")
 # The agent tasks (runner/tasks.py), each with its own core prompt; the keys of `skills`.
 TASKS = ("implement", "review", "review-fix", "resolve", "branch-review", "pr-fix", "fix", "live-verify", "pr-describe")
+# Skills only adopted PRs use: `review_adopted` (one path, or per bot author) and `live-verify_adopted` (the smoke flow).
+ADOPT_SKILLS = ("review_adopted", "live-verify_adopted")
 # Tasks whose skill may differ per ticket type (`skills.<task>.<type>`). The core has no instructions of its own
 # for them: how a ticket is built and judged is the project's, so every ticket type needs a skill for both.
 TYPED_SKILL_TASKS = ("implement", "review")
@@ -135,6 +137,18 @@ class LiveSpec:
 
 
 @dataclass(frozen=True)
+class AdoptSpec:
+    """Pull requests the loop adopts from bots (e.g. Renovate) instead of tickets it started itself."""
+
+    # GitHub logins whose PRs into the integration branch are adopted.
+    authors: tuple[str, ...] = ()
+    # Label the bot rebases its branch with; set while the loop has not pushed to the PR yet.
+    rebase_label: str = "rebase"
+    # Days after which an adopted PR is closed with a comment and the bot recreates it; 0: never.
+    max_age_days: int = 7
+
+
+@dataclass(frozen=True)
 class Models:
     implementer: str
     reviewer: str
@@ -190,6 +204,7 @@ class ProjectSpec:
     ci: CiSpec = field(default_factory=CiSpec)
     journeys: JourneySpec = field(default_factory=JourneySpec)
     live: LiveSpec = field(default_factory=LiveSpec)
+    adopt: AdoptSpec = field(default_factory=AdoptSpec)
     # The project's skill per task (`<task>`) or per task and ticket type (`<task>.<type>`): a repo-relative
     # directory with a SKILL.md, or one Markdown file. The supervisor resolves symlinks on the path (projects.py).
     skills: Mapping[str, str] = field(default_factory=dict)
@@ -378,8 +393,8 @@ def _skill_path(reader: _Reader, key: str, value: Any) -> str:
     return path.removeprefix("./")
 
 
-def _skills(reader: _Reader, ticket_types: tuple[str, ...]) -> dict[str, str]:
-    """`skills`: task → path, or for implement and review also task → {ticket type → path}."""
+def _skills(reader: _Reader, ticket_types: tuple[str, ...], adopt_authors: tuple[str, ...]) -> dict[str, str]:
+    """`skills`: task → path, for implement and review also task → {ticket type → path}, and review_adopted per author."""
     skills: dict[str, str] = {}
     for task in TASKS:
         value = reader.raw(task)
@@ -397,6 +412,27 @@ def _skills(reader: _Reader, ticket_types: tuple[str, ...]) -> dict[str, str]:
             by_type.done()
         elif isinstance(value, dict):
             reader._problem(task, "must be a path; only implement and review take one per ticket type")
+        else:
+            path = _skill_path(reader, task, value)
+            if path:
+                skills[task] = path
+    for task in ADOPT_SKILLS:
+        value = reader.raw(task)
+        if value is None:
+            continue
+        if isinstance(value, dict):
+            if task != "review_adopted":
+                reader._problem(task, "must be a path; only review_adopted takes one per adopted author")
+                continue
+            by_author = reader.sub(task)
+            for author in adopt_authors:
+                if by_author.has(author):
+                    path = _skill_path(by_author, author, by_author.raw(author))
+                    if path:
+                        skills[f"{task}.{author}"] = path
+            for author in sorted(set(by_author.data) - set(adopt_authors)):
+                by_author._problem(author, "is not one of adopt.authors")
+            by_author.done()
         else:
             path = _skill_path(reader, task, value)
             if path:
@@ -439,6 +475,19 @@ def parse(data: Any, source: str = "project.yaml") -> ProjectSpec:
     merge = top.sub("merge")
     sub_pr_merge = merge.str_("sub_pr", "auto-merge", choices=SUB_PR_MERGES)
     merge.done()
+
+    adopt_reader = top.sub("adopt")
+    adopt = AdoptSpec(
+        authors=adopt_reader.list_("authors"),
+        rebase_label=adopt_reader.str_("rebase_label", AdoptSpec.rebase_label),
+        max_age_days=adopt_reader.int_("max_age_days", AdoptSpec.max_age_days),
+    )
+    adopt_reader.done()
+    if not adopt.rebase_label.strip():
+        problems.append("adopt.rebase_label: must not be empty")
+    for author in adopt.authors:
+        if not author.strip():
+            problems.append("adopt.authors: an author login must not be empty")
 
     gate_reader = top.sub("gate")
     services = gate_reader.sub("services")
@@ -501,7 +550,7 @@ def parse(data: Any, source: str = "project.yaml") -> ProjectSpec:
     live = LiveSpec(ui_paths=live_reader.list_("ui_paths"))
     live_reader.done()
 
-    skills = _skills(top.sub("skills"), ticket_types)
+    skills = _skills(top.sub("skills"), ticket_types, adopt.authors)
     if live_skill:
         if "live-verify" in skills:
             problems.append("live.skill: deprecated, and `skills.live-verify` is set too; keep only the latter")
@@ -596,6 +645,7 @@ def parse(data: Any, source: str = "project.yaml") -> ProjectSpec:
         ci=ci,
         journeys=journeys,
         live=live,
+        adopt=adopt,
         skills=skills,
         limits=limits,
         run=run,

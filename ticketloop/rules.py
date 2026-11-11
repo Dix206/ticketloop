@@ -41,7 +41,7 @@ from ticketloop.model import (
     issue_key,
     pr_key,
 )
-from ticketloop.project import Limits, ProjectSpec
+from ticketloop.project import AdoptSpec, Limits, ProjectSpec
 
 # Mergeable states of a sub-PR the supervisor squashes into its epic (merge.sub_pr: supervisor):
 # `unstable` is a red check nobody requires, `behind` a branch the epic has moved past.
@@ -133,6 +133,12 @@ SETTINGS: dict[tuple[str, str], Setting] = {
         "`supervisor`: the tick merges sub-PRs itself. `auto-merge`: GitHub merges as soon as the rules are met",
         lambda config: config.spec.sub_pr_merge,
         ProjectSpec.__dataclass_fields__["sub_pr_merge"].default,
+    ),
+    ("cleanup", "adoptedStale"): Setting(
+        "adopt.max_age_days",
+        "Days after which an adopted PR is closed; the bot recreates it (0: never)",
+        lambda config: config.adopt_max_age_days,
+        AdoptSpec.max_age_days,
     ),
 }
 
@@ -303,6 +309,30 @@ def unmark_ready(env: Env, pr: PullRequest, trail: list[str]) -> Action:
     return Action("unmark-ready", pr.number)
 
 
+@each("cleanup", "adoptedStale")
+def adopted_stale(env: Env) -> list[PullRequest]:
+    """Adopted PRs the bot no longer keeps current: close them, it recreates the update on the current base."""
+    days = env.config.adopt_max_age_days
+    if days <= 0:
+        return []
+    oldest = days * 86400
+    return [
+        pr
+        for pr in sorted(env.snapshot.pull_requests, key=lambda pr: pr.number)
+        if pr.adopted
+        and NEEDS_HUMAN not in pr.labels
+        and READY_FOR_MERGE not in pr.labels
+        and not env.busy(pr_key(pr.number))
+        and pr.created_at > 0
+        and env.snapshot.now - pr.created_at > oldest
+    ]
+
+
+@do("cleanup", "closeAdoptedStale")
+def close_adopted_stale(env: Env, pr: PullRequest, trail: list[str]) -> Action:
+    return Action("close-adopted-stale", pr.number, detail=f"older than {env.config.adopt_max_age_days} days")
+
+
 def only_flow_files(pr: FlowsPullRequest) -> bool:
     return pr.live_state == "success" or (bool(pr.files) and set(pr.files) <= FLOWS_FILES)
 
@@ -366,6 +396,20 @@ def conflict(env: Env, pr: PullRequest) -> bool:
     return pr.mergeable_state == "dirty"
 
 
+@when(PR, "adoptConflict")
+def adopt_conflict(env: Env, pr: PullRequest) -> bool:
+    """An adopted PR the loop has not pushed to: the bot rebases its own branch instead of a resolver."""
+    return pr.adopted_untouched
+
+
+@do(PR, "requestRebase")
+def request_rebase(env: Env, pr: PullRequest, trail: list[str]) -> Action | None:
+    label = env.config.adopt_rebase_label
+    if label in pr.labels:
+        return None
+    return Action("request-rebase", pr.number, detail=f"set `{label}`")
+
+
 @when(PR, "resolverLeft")
 def resolver_left(env: Env, pr: PullRequest) -> bool:
     return _marker(pr, "resolver_attempts") < env.config.resolver_attempts
@@ -410,6 +454,12 @@ def human(env: Env, pr: PullRequest, trail: list[str]) -> Action:
 @when(PR, "behind")
 def behind(env: Env, pr: PullRequest) -> bool:
     return pr.behind_base
+
+
+@when(PR, "adoptBehind")
+def adopt_behind(env: Env, pr: PullRequest) -> bool:
+    """An adopted PR behind the integration branch the loop has not pushed to: ask the bot to rebase."""
+    return pr.adopted_untouched
 
 
 @do(PR, "updateBranch")

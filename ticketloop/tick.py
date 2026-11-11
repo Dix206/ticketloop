@@ -177,6 +177,8 @@ def execute(action: Action, github: GitHub, config: Config, snap: Snapshot) -> N
         "discard": _discard,
         "mark-ready": _mark_ready,
         "unmark-ready": _unmark_ready,
+        "request-rebase": _request_rebase,
+        "close-adopted-stale": _close_adopted_stale,
     }[action.kind]
     handler(action, github, config, snap)
 
@@ -288,3 +290,29 @@ def _mark_ready(action: Action, github: GitHub, config: Config, snap: Snapshot) 
 def _unmark_ready(action: Action, github: GitHub, config: Config, snap: Snapshot) -> None:
     github.remove_label(action.target, READY_FOR_MERGE)
     github.update_marker(action.target, ready_sha=None)
+
+
+def _request_rebase(action: Action, github: GitHub, config: Config, snap: Snapshot) -> None:
+    """An adopted PR the loop has not pushed to: let the bot rebase its own branch, never merge into it."""
+    tag = "🔁 **Rebase requested by ticketloop**"
+    try:
+        github.add_labels(action.target, config.adopt_rebase_label)
+        github.upsert_tagged_comment(
+            action.target,
+            tag,
+            f"{tag}\n\nThe branch is behind `{config.develop}` or conflicts with it, and the loop has not pushed to this "
+            f"PR yet. The bot maintains its own branch, so it rebases with the `{config.adopt_rebase_label}` label instead of "
+            "the loop resolving the conflict or updating the branch. After the loop's first push it behaves as for its own PRs.",
+        )
+    except CommandError as error:
+        # A missing label (the project creates it) or a race with the bot: the next tick asks again.
+        log(f"request-rebase #{action.target} failed: {error.output[-300:]}")
+
+
+def _close_adopted_stale(action: Action, github: GitHub, config: Config, snap: Snapshot) -> None:
+    """An adopted PR the bot no longer keeps current: close it; the bot recreates it on the current base."""
+    github.close_pull_request(
+        action.target,
+        f"♻️ This adopted PR is {action.detail} and was not merged. Closing it so the bot recreates the update on the "
+        f"current `{config.develop}`.",
+    )

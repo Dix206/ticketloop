@@ -45,9 +45,11 @@ def _set(**changes: Any) -> Witness:
 
 WITNESS: dict[str, tuple[Witness, Witness]] = {
     "conflict": (_set(mergeable_state="dirty"), _set(mergeable_state="clean")),
+    "adoptConflict": (_set(adopted=True, marker={"adopted_pushed": False}), _set(adopted=False)),
     "resolverLeft": (_set(marker={"resolver_attempts": 0}), _set(marker={"resolver_attempts": 2})),
     "restartsLeft": (_set(marker={"restarts": 0}), _set(marker={"restarts": 1})),
     "behind": (_set(behind_base=True), _set(behind_base=False)),
+    "adoptBehind": (_set(adopted=True, marker={"adopted_pushed": False}), _set(adopted=False)),
     "isPipelineRunning": (_set(checks={"ci": "pending"}), _set(checks={"ci": "success"})),
     "pipelineError": (_set(checks={"ci": "failure"}), _set(checks={"ci": "success"})),
     "pipelineFixable": (_set(checks={"ci": "failure"}), _set(checks={"ci": "cancelled"})),
@@ -181,6 +183,31 @@ class PullRequestRulesTest(unittest.TestCase):
     def test_a_task_pr_is_discarded_after_the_resolver_failed(self) -> None:
         item = pr(7, into_develop=True, mergeable_state="dirty", marker={"resolver_attempts": 2, "restarts": 0})
         self.assertEqual(kinds(self.run_pr(item)), [("discard", 7)])
+
+    def test_an_adopted_pr_before_the_loops_first_push_asks_the_bot_to_rebase(self) -> None:
+        item = pr(7, into_develop=True, adopted=True, issue_number=None, mergeable_state="dirty")
+        self.assertEqual(kinds(self.run_pr(item)), [("request-rebase", 7)])
+        self.assertEqual(self.run_pr(dataclasses.replace(item, labels=frozenset({"rebase"}))), [])
+
+    def test_an_adopted_pr_behind_the_base_asks_the_bot_to_rebase(self) -> None:
+        item = pr(7, into_develop=True, adopted=True, issue_number=None, behind_base=True)
+        self.assertEqual(kinds(self.run_pr(item)), [("request-rebase", 7)])
+
+    def test_after_the_loops_first_push_an_adopted_pr_is_handled_like_any_other(self) -> None:
+        item = pr(7, into_develop=True, adopted=True, issue_number=None, mergeable_state="dirty", marker={"adopted_pushed": True})
+        self.assertEqual(kinds(self.run_pr(item)), [("resolve", 7)])
+
+    def test_an_adopted_pr_is_never_discarded(self) -> None:
+        item = pr(
+            7,
+            into_develop=True,
+            adopted=True,
+            issue_number=None,
+            mergeable_state="dirty",
+            marker={"adopted_pushed": True, "resolver_attempts": 2, "restarts": 0},
+        )
+        [action] = self.run_pr(item)
+        self.assertEqual(action.kind, "needs-human")
 
     def test_the_supervisor_merges_a_green_sub_pr_only_by_that_strategy(self) -> None:
         item = pr(7, review_state="success")
@@ -364,6 +391,15 @@ class CleanupTest(unittest.TestCase):
         self.assertEqual(self.actions(prs=[marked]), [("unmark-ready", 7)])
         current = pr(7, into_develop=True, labels=frozenset({READY_FOR_MERGE}), marker={"ready_sha": "new"}, head_sha="new")
         self.assertEqual(self.actions(prs=[current]), [])
+
+    def test_an_old_adopted_pr_is_closed_for_the_bot_to_recreate_it(self) -> None:
+        item = pr(50, into_develop=True, adopted=True, created_at=1000.0)
+        self.assertEqual(self.actions(prs=[item], now=1000.0 + 8 * 86400), [("close-adopted-stale", 50)])
+        self.assertEqual(self.actions(prs=[item], now=1000.0 + 6 * 86400), [])
+
+    def test_an_adopted_pr_at_ready_for_merge_is_left_to_the_human(self) -> None:
+        item = pr(50, into_develop=True, adopted=True, created_at=1000.0, labels=frozenset({READY_FOR_MERGE}), marker={"ready_sha": "abc"})
+        self.assertEqual(self.actions(prs=[item], now=1000.0 + 8 * 86400), [])
 
     def test_a_flows_pr_with_foreign_files_needs_a_human(self) -> None:
         self.assertEqual(self.actions(flows=[flows_pr(files=("src/app.py",))]), [("needs-human", 50)])

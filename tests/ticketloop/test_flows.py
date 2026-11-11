@@ -553,6 +553,32 @@ class ReviewSubject(unittest.TestCase):
         github = self.FakeGitHub({11: {"title": "Bump undici", "body": "## Agent\n\n- type: security\n"}})
         self.assertEqual(flows._review_subject(CONFIG, github, 11)[:2], ("security", "(see the issue)"))
 
+    def test_an_adopted_pr_has_no_ticket_and_gets_its_own_review_input(self):
+        ticket_type, claims, text = flows._review_subject(
+            CONFIG, self.FakeGitHub({}), None, adopted=True, author="renovate[bot]", pr_text="Bump lodash"
+        )
+        self.assertEqual(ticket_type, "impl")
+        self.assertIn("adopted", claims)
+        self.assertIn("renovate[bot]", text)
+        self.assertIn("Bump lodash", text)
+
+
+class AdoptedSubject(unittest.TestCase):
+    def test_an_adopted_pr_is_verified_against_the_projects_smoke_flow(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            ctx = _ctx(Path(tmp))
+            ctx.config = dataclasses.replace(ctx.config, adopt_authors=frozenset({"renovate[bot]"}))
+            ctx.github.pull_request.return_value = {
+                "head": {"ref": "renovate/x"},
+                "user": {"login": "renovate[bot]"},
+                "title": "Bump lodash",
+                "body": "why",
+            }
+            subject = flows._subject_of(ctx, 5)
+        self.assertTrue(subject.adopted)
+        self.assertEqual(subject.deliverables, ["The project's smoke flow holds on the running app."])
+        self.assertIn("Bump lodash", subject.plan)
+
 
 class NoteGate(unittest.TestCase):
     def notes(self, gate: dict) -> list[str]:

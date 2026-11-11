@@ -33,6 +33,13 @@ repository contains no project names.
 8. Once CI, review and live verification are green on the head, the pull request gets the label
    `ready-for-merge`, and a human merges it.
 
+A project can also let the loop adopt pull requests from bots such as Renovate
+(`adopt.authors` in `project.yaml`). They take the same path from step 6 without a ticket: before the
+loop's first push it asks the bot to rebase instead of resolving conflicts, the review and live
+verification follow the project's adopted skills, the description is posted as a comment (the bot
+owns the body), and an adopted pull request older than `adopt.max_age_days` is closed so the bot
+recreates it.
+
 Larger work runs as an epic: an issue whose native GitHub sub-issues are the tickets. Each
 sub-issue's pull request goes into the epic branch `epic/<slug>`, and the loop merges it there
 after a green review. When every sub-issue is closed, the loop opens the epic's pull request into

@@ -398,6 +398,21 @@ def _pr_owner(github: GitHub, head: str, number: int) -> int | None:
     return github.read_marker(number)[1].get("epic") if head.startswith("epic/") else None
 
 
+def _author(pr: dict[str, Any]) -> str:
+    return str((pr.get("user") or {}).get("login") or "")
+
+
+def _adopted(config: Config, pr: dict[str, Any]) -> bool:
+    """A PR from a bot in `adopt.authors`: the loop works on it without a ticket of its own."""
+    return _author(pr) in config.adopt_authors
+
+
+def _mark_adopted_pushed(config: Config, github: GitHub, number: int, pr: dict[str, Any]) -> None:
+    """The loop pushed to an adopted PR: from now on it treats conflicts and a stale base as for its own PRs."""
+    if _adopted(config, pr):
+        github.update_marker(number, adopted_pushed=True)
+
+
 # ── implement ────────────────────────────────────────────────────────────────
 
 
@@ -668,14 +683,23 @@ def _park(ctx: Context, number: int, *, outcome: Outcome, log_path: Path, branch
 # ── review ───────────────────────────────────────────────────────────────────
 
 
-def _review_subject(config: Config, github: GitHub, issue: int | None) -> tuple[str, str, str]:
+def _review_subject(
+    config: Config, github: GitHub, issue: int | None, *, adopted: bool = False, author: str = "", pr_text: str = ""
+) -> tuple[str, str, str]:
     """Ticket type, what it claims (REQ-IDs; nothing extra for acceptance criteria, they are in
     the issue text) and the issue text for the reviewer; unknown types are judged as `impl`.
 
     An impl ticket's journey-proven scenarios are named apart: the reviewer checks they are
     implemented but demands no test. A journey ticket is judged against the epic's journey
-    list, so the reviewer gets it with the issue text.
+    list, so the reviewer gets it with the issue text. An adopted PR has no ticket: the reviewer
+    gets the PR text and the project's adopted-review skill.
     """
+    if adopted:
+        return (
+            "impl",
+            "It is an adopted bot pull request (a dependency update); there is no ticket. Judge it by the adopted-review skill.",
+            f"Dependency PR by `{author or 'a bot'}`:\n\n{pr_text}",
+        )
     if issue is None:
         return "impl", "(see the issue)", "(no issue found for the branch)"
     raw_issue = github.issue(issue)
@@ -716,7 +740,11 @@ def _review(ctx: Context, number: int, box: sandbox.Box) -> None:
     github.set_status(sha, context=REVIEW_CONTEXT, state="pending", description="Reviewer running")
 
     # The container has no GitHub access: everything the reviewer reads from GitHub is in its prompt.
-    ticket_type, claims, issue_text = _review_subject(config, github, issue)
+    author = _author(pr)
+    adopted = _adopted(config, pr)
+    ticket_type, claims, issue_text = _review_subject(
+        config, github, issue, adopted=adopted, author=author, pr_text=f"{pr.get('title', '')}\n\n{pr.get('body') or ''}"
+    )
 
     workspace.fetch(config)
     outcome = run_step(
@@ -734,6 +762,8 @@ def _review(ctx: Context, number: int, box: sandbox.Box) -> None:
             "claims": claims,
             "issue_text": issue_text,
             "pr_text": f"{pr.get('title', '')}\n\n{pr.get('body') or ''}",
+            "adopted": adopted,
+            "author": author,
         },
         log_path=log_path,
         take_commits=False,
@@ -873,6 +903,7 @@ def fix_comments(ctx: Context, number: int, *, box: sandbox.Box | None = None) -
         return
     if outcome.sha is not None:
         _push(ctx, outcome.sha, head, reason="comment fix")
+        _mark_adopted_pushed(config, github, number, pr)
     _answer_threads(github, threads, outcome.extra.get("answers"), outcome.sha)
     ctx.result = "✅ comments addressed, review runs again"
     hand_over_workflows(ctx, [issue, number], workflow_change(outcome), pushed=outcome.sha is not None)
@@ -930,6 +961,7 @@ def resolve(ctx: Context, number: int) -> None:
         return
     if outcome.sha is not None:
         _push(ctx, outcome.sha, head, reason="conflict resolved")
+        _mark_adopted_pushed(config, github, number, pr)
     ctx.result = f"🔀 conflict with `{base}` resolved (attempt {attempt})"
     hand_over_workflows(ctx, [_pr_owner(github, head, number), number], workflow_change(outcome), pushed=outcome.sha is not None)
 
@@ -1127,6 +1159,7 @@ def pipeline_error_fix(ctx: Context, number: int, red: list[str]) -> None:
         raise CommandError(["runner", "pr-fix"], 1, f"{outcome.kind}: {outcome.detail}")
     assert outcome.sha is not None
     _push(ctx, outcome.sha, head, reason=f"fix round {len(rounds)}")
+    _mark_adopted_pushed(config, github, number, pr)
     github.update_marker(number, last_fix_range=f"{before}..{outcome.sha}")
     local = "green" if outcome.gate_ok else f"red (`{outcome.detail}`)"
     ctx.result = (
@@ -1197,11 +1230,16 @@ def _describe(
     if not outcome.ok:
         raise CommandError(["runner", "pr-describe"], 1, f"{outcome.kind}: {outcome.detail}")
     text = (outcome.job_dir / "pr-body.md").read_text(encoding="utf-8").strip()
-    lines = (pr.get("body") or "").splitlines()
-    head = lines[0] if lines and re.match(r"(Closes|Epic) #\d+", lines[0]) else ""
-    # The provenance block survives the new description (provenance.py).
-    block = provenance.block_for(github, owner, grafana_url=config.grafana_url, epic=epic)
-    github.set_pull_request_body(pr_number, provenance.with_block(f"{head}\n\n{text}\n".lstrip(), block))
+    adopted = _adopted(config, pr)
+    if adopted:
+        # The bot owns the PR body: the description lands as a comment instead.
+        github.comment(pr_number, f"📝 **PR description (ticketloop)**\n\n{text}")
+    else:
+        lines = (pr.get("body") or "").splitlines()
+        head = lines[0] if lines and re.match(r"(Closes|Epic) #\d+", lines[0]) else ""
+        # The provenance block survives the new description (provenance.py).
+        block = provenance.block_for(github, owner, grafana_url=config.grafana_url, epic=epic)
+        github.set_pull_request_body(pr_number, provenance.with_block(f"{head}\n\n{text}\n".lstrip(), block))
     github.update_marker(marker_number, described=True)
     recommendation = str((outcome.verdict or {}).get("recommendation", ""))
     ctx.result = f"📝 written, recommendation `{recommendation or 'unknown'}`"
@@ -1220,7 +1258,7 @@ def _ticket_deliverables(config: Config, github: GitHub, issue: int | None) -> t
 
 @dataclass(frozen=True)
 class _Subject:
-    """What a PR is about, for the description and the live review: its ticket, or (an epic's own PR) the epic."""
+    """What a PR is about, for the description and the live review: its ticket, (an epic's own PR) the epic, or an adopted bot PR."""
 
     text: str
     deliverables: list[str]
@@ -1229,11 +1267,24 @@ class _Subject:
     epic: bool
     # What must hold, in the text of the issue.
     plan: str
+    # An adopted PR has no ticket: its description is a comment and its live review follows the smoke flow.
+    adopted: bool = False
 
 
 def _subject_of(ctx: Context, number: int) -> _Subject:
     config, github = ctx.config, ctx.github
-    head = github.pull_request(number)["head"]["ref"]
+    pr = github.pull_request(number)
+    head = pr["head"]["ref"]
+    if _adopted(config, pr):
+        body = f"{pr.get('title', '')}\n\n{pr.get('body') or ''}".strip()
+        return _Subject(
+            text=f"adopted dependency PR #{number}",
+            deliverables=["The project's smoke flow holds on the running app."],
+            owner=number,
+            epic=False,
+            plan=body or "(the PR has no text)",
+            adopted=True,
+        )
     epic_number = github.read_marker(number)[1].get("epic") if head.startswith("epic/") else None
     if epic_number is not None:
         raw = github.issue(epic_number)
@@ -1351,6 +1402,7 @@ def _live(
     deliverables: list[str],
     plan: str,
     box: sandbox.Box | None,
+    adopted: bool = False,
 ) -> None:
     """The independent live verification of one head; the verdict is a PR comment and a status.
 
@@ -1382,8 +1434,9 @@ def _live(
             "branch": branch,
             "sha": sha,
             "pr": pr_number,
-            "deliverables": _deliverable_lines(config, deliverables),
+            "deliverables": "\n".join(f"- {item}" for item in deliverables) if adopted else _deliverable_lines(config, deliverables),
             "plan": plan or "(none)",
+            "adopted": adopted,
         },
         log_path=log_path,
         take_commits=False,
@@ -1427,7 +1480,7 @@ def _live(
         f"Evidence on the agent server: `{evidence_dir}` · log: `{log_path}`"
         f"{_proposal_note(evidence_dir)}",
     )
-    if verdict:
+    if verdict and not adopted:
         comment_url = comment.get("html_url", "") if isinstance(comment, dict) else ""
         section = evidence.body_section(coverage, urls, sha=sha, comment_url=comment_url, verdict=verdict)
         github.set_pull_request_body(pr_number, evidence.with_section(github.pull_request(pr_number).get("body") or "", section))
@@ -1453,4 +1506,5 @@ def live_review(ctx: Context, number: int, *, box: sandbox.Box | None = None) ->
         deliverables=subject.deliverables,
         plan=subject.plan,
         box=box,
+        adopted=subject.adopted,
     )

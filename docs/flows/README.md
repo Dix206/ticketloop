@@ -174,8 +174,14 @@ flowchart LR
     readyStale{"PR with<br/>ready-for-merge whose<br/>head has changed<br/>since?"}
     unmarkReady("Remove ready-for-merge")
     readyStale -. yes .-> unmarkReady
-    readyStale -. no .-> flowsForeign
-    unmarkReady --> flowsForeign
+    readyStale -. no .-> adoptedStale
+    unmarkReady --> adoptedStale
+
+    adoptedStale{"Adopted PR older than<br/>the allowed days?"}
+    closeAdoptedStale("Close adopted PR; the bot recreates it")
+    adoptedStale -. yes .-> closeAdoptedStale
+    closeAdoptedStale --> flowsForeign
+    adoptedStale -. no .-> flowsForeign
 
     flowsForeign{"Flows PR that changes<br/>more than the picture<br/>files?"}
     flowsHuman("Set needs-human + comment why")
@@ -189,8 +195,8 @@ flowchart LR
     flowsUnmarked -. no .-> ende
     markFlowsPr --> ende
     ende(("Continue with the tick"))
-    class crashed,contractInvalid,epicNameInvalid,mergedIssue,readyStale,flowsForeign,flowsUnmarked ask
-    class recover,reject,closeIssue,unmarkReady,markFlowsPr action
+    class crashed,contractInvalid,epicNameInvalid,mergedIssue,readyStale,adoptedStale,flowsForeign,flowsUnmarked ask
+    class recover,reject,closeIssue,unmarkReady,closeAdoptedStale,markFlowsPr action
     class epicHuman,flowsHuman handoff
     class ende ended
 ```
@@ -204,6 +210,7 @@ flowchart LR
 | `epicNameInvalid` | An epic (issue with sub-issues or with `- epic:` in its text) that has no valid branch name `- epic: epic/<slug>` and is not yet `needs-human`. |
 | `mergedIssue` | An open issue whose task PR was recently merged and for which no PR is open any more, or an epic whose epic PR was merged. The action removes `agent:running` and `agent:ready` and closes the issue with a comment. |
 | `readyStale` | An open PR has the label `ready-for-merge`, but its head is a different one from the head at which it was set (marker `ready_sha`). The label then no longer applies. |
+| `adoptedStale` | An adopted PR (`adopt.authors`) older than `adopt.max_age_days`, with no job running on it, not `needs-human` and not `ready-for-merge`. The bot recreates it on the current base. `adopt.max_age_days: 0` turns this off. |
 | `flowsForeign` | The PR from branch `ticketloop/flows` to the integration branch changes more than `FLOWS.md`, `FLOWS.html` and `mermaid.min.js`, and is not yet `needs-human`. The supervisor proposes only these files; other changes come from someone else. |
 | `flowsUnmarked` | The flows PR changes only the picture files, is not `needs-human` and has no status `live-verification: success` on its head yet. Setting it keeps a required live verification from blocking a PR that only changes the picture. |
 
@@ -216,12 +223,19 @@ flowchart LR
 | `epicHuman` | Sets `needs-human` on the epic and comments that the branch name `- epic: epic/<slug>` is missing or invalid. |
 | `closeIssue` | Removes `agent:running` and `agent:ready`, comments and closes the issue. For an epic it remembers `merged` in the marker. |
 | `unmarkReady` | Removes `ready-for-merge` and forgets the remembered head (`ready_sha`). |
+| `closeAdoptedStale` | Closes the adopted PR with a comment and keeps its branch: the bot owns it and recreates the update. |
 | `flowsHuman` | Sets `needs-human` on the flows PR and comments that it changes more than the picture files. |
 | `markFlowsPr` | Sets the status `live-verification: success` on the head of the flows PR with the note "not applicable". |
 
+**Settings**
+
+| Node | Setting | Value | Meaning |
+|---|---|---|---|
+| `adoptedStale` | `adopt.max_age_days` | Default 7 | Days after which an adopted PR is closed; the bot recreates it (0: never) |
+
 ## Handle PR
 
-Applies to every open PR the tick asks about (see Tick). There are three kinds: a **sub-PR** (a task of an epic, goes into the epic branch) and two **main PRs** that go into the integration branch, the **standalone PR** (a task without an epic) and the **epic PR** (all sub-issues of an epic together). Everything is the same up to the review; after it, the sub-PR parts ways with the main PRs.
+Applies to every open PR the tick asks about (see Tick). There are three kinds: a **sub-PR** (a task of an epic, goes into the epic branch) and two **main PRs** that go into the integration branch, the **standalone PR** (a task without an epic) and the **epic PR** (all sub-issues of an epic together). An **adopted PR** is a fourth: a bot's PR (e.g. Renovate) from `adopt.authors`, with no ticket behind it; it runs like a standalone PR except where the table below says otherwise. Everything is the same up to the review; after it, the sub-PR parts ways with the main PRs.
 
 A job ends the PR's path, and so does every action. "Nothing to do" means: nothing happens for this PR in this tick, and the tick checks the next one. `Set needs-human` appears several times in the drawing; the reason hangs on the question before it (see table).
 
@@ -237,9 +251,14 @@ flowchart LR
     classDef ended stroke-width: 3px,fill:#fafafa,stroke:#18181b,color:#18181b
     idle(("nothing to do"))
     conflict{"Merge conflict with<br/>the integration<br/>branch?"}
+    adoptConflict{"Adopted PR the loop<br/>has not touched?"}
+    requestRebase("Request rebase: set the bot's rebase label")
     resolverLeft{"Resolver attempts<br/>left?"}
     resolve("Resolve conflict: Job resolve")
-    conflict -. yes .-> resolverLeft
+    conflict -. yes .-> adoptConflict
+    adoptConflict -. yes .-> requestRebase
+    requestRebase --> idle
+    adoptConflict -. no .-> resolverLeft
     resolverLeft -. yes .-> resolve
     restartsLeft{"Restarts left?"}
     resolverLeft -. no .-> restartsLeft
@@ -252,9 +271,12 @@ flowchart LR
     conflict -. no .-> behind
 
     behind{"Behind the integration<br/>branch?"}
+    adoptBehind{"Adopted PR the loop<br/>has not touched?"}
     updateBranch("Update branch")
     updateBranch --> idle
-    behind -. yes .-> updateBranch
+    behind -. yes .-> adoptBehind
+    adoptBehind -. yes .-> requestRebase
+    adoptBehind -. no .-> updateBranch
     behind -. no .-> openComments
 
     openComments{"Does the PR still have<br/>open (unresolved)<br/>review threads?"}
@@ -312,9 +334,9 @@ flowchart LR
     click review "#review" "review"
     click prDescribe "#pr-describe" "pr-describe"
     click startLiveReview "#live-review" "live-review"
-    class conflict,resolverLeft,restartsLeft,behind,openComments,commentRoundsLeft,isPipelineRunning,pipelineError,pipelineFixable,pipelineFixesSpent,noReview,isSubPr,subMergeable,undescribed,hasLiveReview ask
+    class conflict,adoptConflict,resolverLeft,restartsLeft,behind,adoptBehind,openComments,commentRoundsLeft,isPipelineRunning,pipelineError,pipelineFixable,pipelineFixesSpent,noReview,isSubPr,subMergeable,undescribed,hasLiveReview ask
     class resolve,fixComments,pipelineErrorFix,review,prDescribe,startLiveReview job
-    class discard,updateBranch,mergeSub,markAsReady4Merge action
+    class requestRebase,discard,updateBranch,mergeSub,markAsReady4Merge action
     class human handoff
     class idle ended
 ```
@@ -330,9 +352,11 @@ The reason for `Set needs-human` (node `human`) hangs on the question the path c
 | Node | Conditions |
 |---|---|
 | `conflict` | GitHub reports the PR's merge state as `dirty` (conflict with the base). |
+| `adoptConflict` | An adopted PR (`adopt.authors`) the loop has not pushed to yet (marker `adopted_pushed`). The bot maintains its own branch: the loop asks it to rebase instead of resolving. |
 | `resolverLeft` | The PR has fewer resolver attempts stored than the setting `limits.resolver_attempts` allows. |
 | `restartsLeft` | A sub-PR or standalone PR of an issue, and the PR has fewer restarts stored than `limits.restarts` allows. An epic PR is never discarded (it carries the work of all sub-issues); it goes to `needs-human`. |
 | `behind` | The PR goes into the integration branch (standalone PR or epic PR) and its branch is behind it (the project's rules require the current state). The action updates the branch via GitHub. For the epic PR (protected branch), the supervisor merges the integration branch into the epic branch itself. A conflict there shows up in the next tick as `conflict`. |
+| `adoptBehind` | An adopted PR (`adopt.authors`) that is behind the integration branch and the loop has not pushed to yet (marker `adopted_pushed`). The bot rebases its own branch instead of the loop updating it. |
 | `isPipelineRunning` | At least one check of the head is running (`pending`). For a PR into the integration branch, "no check reported yet" also counts as running. For a sub-PR it does not (there are projects without checks there). The `live-verification` status does not count. |
 | `pipelineError` | At least one check is red (`failure`, `cancelled`, `timed_out`, `action_required`, `error`, `startup_failure`), or the head's live review failed (status `live-verification` is `failure` or `error`). A failed live review is thus a red check named `live-verification`. |
 | `pipelineFixable` | At least one red check is a real CI failure a fixer can work on. A cancelled run, the agent's review (`agent-review`) and the live review are red checks but no pipeline findings: no fixer runs for them. |
@@ -353,6 +377,7 @@ The reason for `Set needs-human` (node `human`) hangs on the question the path c
 | `human` | Sets `needs-human` on the PR and on what it belongs to (issue, for the epic PR the epic), and comments the reason. The reason hangs on the question before. |
 | `resolve` | Starts `resolve`: the base is merged into the head, the resolver resolves the conflicts, the hard gate checks, then the push (for the epic branch via the protected route). The counter increases before the run. If an attempt fails, the job only comments; the next tick asks again. |
 | `updateBranch` | Brings the branch up to the state of the integration branch: task branches via the GitHub API, the protected epic branch by a merge by the supervisor. A conflict shows up in the next tick as a merge conflict. |
+| `requestRebase` | Sets the bot's rebase label (`adopt.rebase_label`, Renovate: `rebase`) and one comment that says why; nothing happens while the label is already set. The bot rebases its branch. |
 | `pipelineErrorFix` | Starts `pipeline-error-fix`: increases `fix_attempts` for every fixable red check, collects their logs and reports, the fixer repairs, then the push. After that CI decides again. |
 | `fixComments` | Starts `fix-comments`: increases `comment_rounds`, the fixer works off the open threads, then the supervisor replies on every thread and resolves the fixed ones. |
 | `review` | Starts `review`: sets the status `agent-review` (`pending`, then `success` or `failure`) and posts the verdict as a review. The findings appear as threads on file and line. |
@@ -360,6 +385,19 @@ The reason for `Set needs-human` (node `human`) hangs on the question the path c
 | `prDescribe` | Starts `pr-describe`: the agent writes the PR text; the header line `Closes #n` or `Epic #n` and the provenance block stay. The marker then says `described`. |
 | `startLiveReview` | Starts `live-review`: the verifier drives through the app, a comment shows verdict, steps and screenshots, and the status `live-verification` is set. A failure is a red check. The counter `live_attempts` runs per head. |
 | `markAsReady4Merge` | Sets the label `ready-for-merge`, remembers the head (`ready_sha`) and comments. If the label is already set for this head, nothing happens. |
+
+**Adopted PRs**
+
+A PR from one of the `adopt.authors` bots (Renovate, Dependabot, …) into the integration branch has no ticket. The tick adopts it and runs the standalone-PR path with these differences:
+
+- **Conflict or behind the base before the loop's first push**: the loop sets the bot's rebase label (`adopt.rebase_label`) and comments, instead of resolving or updating the branch. Lockfiles are regenerated, not hand-merged, and a foreign commit makes Renovate stop maintaining the branch. After the loop's first push (marker `adopted_pushed`) the PR is treated like any standalone PR.
+- **Red CI**: `pipeline-error-fix` as for any PR.
+- **Review**: the project's `skills.review_adopted` (one path, or per adopted author) instead of the ticket review. It checks, for example, the fixer's commits for weakened checks (new `eslint-disable`, deleted or softened tests, blindly updated snapshots), changelogs against the actual usage, new transitive packages and install scripts.
+- **Description**: the `pr` skill writes it, but the supervisor posts it as a **comment**, never into the PR body, which the bot owns.
+- **Live review**: runs with the project's `skills.live-verify_adopted` smoke flow (falling back to `skills.live-verify`), since there is no ticket.
+- **Branch review / refactoring**: skipped (no ticket, and the adopted branch is the bot's).
+- **Discard and restart**: not possible (there is no issue); the PR goes to `needs-human`.
+- **Staleness**: an adopted PR older than `adopt.max_age_days` is closed with a comment in Cleanup; the bot recreates it.
 
 **Settings**
 

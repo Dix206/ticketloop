@@ -165,6 +165,12 @@ class Config:
     # Rounds of fixing a PR's open review comments, and fix attempts for one red check (project.Limits).
     comment_rounds: int = 4
     check_fix_attempts: int = 2
+    # PRs these bot authors open into the integration branch are adopted (project.AdoptSpec).
+    adopt_authors: frozenset[str] = frozenset()
+    # Label set on an adopted PR the loop has not pushed to yet, instead of resolving or updating the branch.
+    adopt_rebase_label: str = "rebase"
+    # Days after which an adopted PR is closed with a comment; the bot recreates it. 0: never.
+    adopt_max_age_days: int = 7
 
 
 def for_project(
@@ -226,4 +232,7 @@ def for_project(
         flows_pr=core.flows_pr and not local_config,
         comment_rounds=spec.limits.comment_rounds,
         check_fix_attempts=spec.limits.check_fix_attempts,
+        adopt_authors=frozenset(spec.adopt.authors),
+        adopt_rebase_label=spec.adopt.rebase_label,
+        adopt_max_age_days=spec.adopt.max_age_days,
     )

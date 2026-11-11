@@ -74,6 +74,29 @@ class WhatIsRead(unittest.TestCase):
         read = snapshot.build(gh, CONFIG, frozenset()).pull_requests[0]
         self.assertEqual((read.kind, read.checks), ("sub", {"Quality": "success"}))
 
+    def test_a_bot_pr_of_a_configured_author_is_adopted(self):
+        gh = github()
+        adopted = {
+            **RAW_PR,
+            "number": 25,
+            "head": {"ref": "renovate/lodash-4.x", "sha": "b"},
+            "user": {"login": "renovate[bot]"},
+            "created_at": "2026-01-01T00:00:00Z",
+        }
+        gh.open_pull_requests.return_value = [adopted]
+        gh.pull_request.side_effect = lambda number: adopted
+        config = dataclasses.replace(CONFIG, adopt_authors=frozenset({"renovate[bot]"}))
+        [read] = snapshot.build(gh, config, frozenset()).pull_requests
+        self.assertEqual((read.adopted, read.author, read.issue_number), (True, "renovate[bot]", None))
+        self.assertGreater(read.created_at, 0)
+
+    def test_a_bot_pr_of_an_unconfigured_author_is_left_alone(self):
+        gh = github()
+        adopted = {**RAW_PR, "number": 25, "head": {"ref": "renovate/lodash-4.x", "sha": "b"}, "user": {"login": "renovate[bot]"}}
+        gh.open_pull_requests.return_value = [adopted]
+        gh.pull_request.side_effect = lambda number: adopted
+        self.assertEqual(snapshot.build(gh, CONFIG, frozenset()).pull_requests, ())
+
     def test_an_epic_pr_without_its_epic_is_not_a_pr_of_the_loop(self):
         gh = github()
         gh.open_issues.return_value = []
