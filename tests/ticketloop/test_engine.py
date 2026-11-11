@@ -293,6 +293,37 @@ class TickOrderTest(unittest.TestCase):
         snapshot = snap(prs=[pr(5, into_develop=True, behind_base=True)], tickets=[ticket(10, READY, epic=None)])
         self.assertEqual(kinds(engine.decide(snapshot, CONFIG, free=0)), [("update-branch", 5)])
 
+    def test_a_priority_ticket_takes_the_next_free_slot_before_an_open_pr(self) -> None:
+        config = dataclasses.replace(CONFIG, priority_labels=frozenset({"security"}))
+        snapshot = snap(prs=[pr(5, into_develop=True, mergeable_state="dirty")], tickets=[ticket(10, READY, "security", epic=None)])
+        self.assertEqual(kinds(engine.decide(snapshot, config, free=1)), [("implement-issue", 10)])
+        self.assertEqual(kinds(engine.decide(snapshot, CONFIG, free=1)), [("resolve", 5)])
+
+    def test_priority_work_still_waits_for_a_free_slot(self) -> None:
+        config = dataclasses.replace(CONFIG, priority_labels=frozenset({"security"}))
+        snapshot = snap(tickets=[ticket(10, READY, "security", epic=None)])
+        self.assertEqual(kinds(engine.decide(snapshot, config, free=0)), [])
+
+    def test_a_priority_pr_comes_before_the_other_prs(self) -> None:
+        urgent = pr(5, into_develop=True, mergeable_state="dirty", priority=True)
+        normal = pr(6, into_develop=True, mergeable_state="dirty")
+        _, jobs, _ = engine.candidates(snap(prs=[normal, urgent]), CONFIG)
+        self.assertEqual(kinds(jobs), [("resolve", 5), ("resolve", 6)])
+
+    def test_the_tick_asks_priority_work_before_everything_else(self) -> None:
+        config = dataclasses.replace(CONFIG, priority_labels=frozenset({"security"}))
+        snapshot = snap(prs=[pr(5, into_develop=True, mergeable_state="dirty")], tickets=[ticket(10, READY, "security", epic=None)])
+        run = engine.run_tick(snapshot, config)
+        asked = [line.split(":", 1)[1] for line in run.trace if line.startswith("tick:")]
+        self.assertLess(asked.index("priorityPR=0"), asked.index("openPR=1"))
+        self.assertIn("priorityMainIssue=1", asked)
+        self.assertEqual(kinds(engine.decide(snapshot, config, free=1)), [("implement-issue", 10)])
+
+    def test_a_priority_subissue_comes_before_a_priority_main_issue(self) -> None:
+        config = dataclasses.replace(CONFIG, priority_labels=frozenset({"security"}))
+        snapshot = snap(tickets=[ticket(5, READY, "security", epic=None), ticket(9, READY, "security", epic=3)])
+        self.assertEqual(kinds(engine.decide(snapshot, config, free=1)), [("implement-subissue", 9)])
+
     def test_the_workflow_chart_comes_first_when_it_changed(self) -> None:
         run = engine.run_tick(snap(flows_outdated=True), CONFIG)
         self.assertEqual(kinds(run.out), [("update-workflow-chart", 0)])

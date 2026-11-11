@@ -169,6 +169,8 @@ class Config:
     check_fix_attempts: int = 2
     # PRs these bot authors open into the integration branch are adopted (project.AdoptSpec).
     adopt_authors: frozenset[str] = frozenset()
+    # Labels that put a ticket and its PR before all other work in the tick (project.ProjectSpec).
+    priority_labels: frozenset[str] = frozenset()
     # Label set on an adopted PR the loop has not pushed to yet, instead of resolving or updating the branch.
     adopt_rebase_label: str = "rebase"
     # Days after which an adopted PR is closed with a comment; the bot recreates it. 0: never.
@@ -238,4 +240,5 @@ def for_project(
         adopt_authors=frozenset(spec.adopt.authors),
         adopt_rebase_label=spec.adopt.rebase_label,
         adopt_max_age_days=spec.adopt.max_age_days,
+        priority_labels=frozenset(spec.priority_labels),
     )

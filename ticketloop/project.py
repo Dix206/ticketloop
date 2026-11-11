@@ -208,6 +208,8 @@ class ProjectSpec:
     contract: str = "acceptance-criteria"
     contract_doc: str = ""
     ticket_types: tuple[str, ...] = ("impl", "fix")
+    # Labels that put a ticket and its pull request before every other PR, epic and issue in the tick.
+    priority_labels: tuple[str, ...] = ()
     sub_pr_merge: str = "auto-merge"
     gate: GateSpec = field(default_factory=GateSpec)
     lint_warnings_fail: bool = False
@@ -484,6 +486,9 @@ def parse(data: Any, source: str = "project.yaml") -> ProjectSpec:
 
     contract = top.str_("contract", "acceptance-criteria", choices=CONTRACTS)
     ticket_types = top.list_("ticket_types", ("impl", "fix"), choices=TICKET_TYPES)
+    priority_labels = top.list_("priority_labels")
+    if any(not label.strip() for label in priority_labels):
+        problems.append("priority_labels: a label must not be empty")
     if "journey" in ticket_types and contract != "req-ids":
         problems.append("ticket_types: `journey` needs contract `req-ids` (a journey proves scenarios by REQ-ID)")
     if not ticket_types:
@@ -658,6 +663,7 @@ def parse(data: Any, source: str = "project.yaml") -> ProjectSpec:
         contract=contract,
         contract_doc=contract_doc,
         ticket_types=ticket_types,
+        priority_labels=priority_labels,
         sub_pr_merge=sub_pr_merge,
         gate=gate,
         lint_warnings_fail=warnings_fail,

@@ -100,6 +100,7 @@ so a typo never falls back to a default silently, and `validate` reports every p
 | `contract` | `acceptance-criteria` | Ticket format: `acceptance-criteria` or `req-ids`; see [ticket format](#ticket-format). |
 | `contract_doc` | empty | Path of the project's ticket format document; named in the comment on a rejected ticket. |
 | `ticket_types` | `[impl, fix]` | Accepted ticket types, a subset of `impl`, `fix`, `journey`, `security`. `journey` needs `contract: req-ids` and `journeys`; `security` is maintenance work without REQ-IDs. |
+| `priority_labels` | empty | Labels that put a ticket and its pull request before every other PR, epic and issue in the tick, in the same order otherwise. A running job is never interrupted: with every slot busy, the priority item takes the next free slot. A `security` finding is the typical case. |
 | `merge.sub_pr` | `auto-merge` | Who merges a reviewed sub-PR into its epic branch: GitHub's auto-merge (`auto-merge`, for rulesets that require `agent-review` on `epic/**`) or the supervisor (`supervisor`, a squash merge bound to the reviewed head). |
 | `lint.warnings_fail` | `false` | `true`: an ESLint warning is a finding (pair it with `--max-warnings=0`). `false`: only files with errors are. |
 | `script_checks` | empty | Name to script path (from `gate.trusted_paths`); run by the gate check `script-checks`. |
