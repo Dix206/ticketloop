@@ -112,6 +112,7 @@ def _settings(config: Config) -> dict[str, Any]:
         "models": {
             "implementer": config.spec.models.implementer,
             "reviewer": config.spec.models.reviewer,
+            "reviewer_adopted": config.spec.models.review_model(adopted=True),
             "resolver": config.spec.models.resolver,
             "fixer": config.spec.models.fixer,
             "branch_reviewer": config.spec.models.branch_reviewer,

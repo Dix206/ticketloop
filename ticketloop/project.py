@@ -154,10 +154,17 @@ class Models:
     reviewer: str
     resolver: str
     fixer: str
+    # The review of an adopted bot PR; empty: the reviewer's model. A bare name (`opus`) runs it on Claude Code,
+    # a name with a provider prefix (`anthropic/...`) on opencode.
+    reviewer_adopted: str = ""
     # The three jobs of Claude Code (runner/tasks.py); each its own model.
     branch_reviewer: str = "opus"
     verifier: str = "opus"
     describer: str = "opus"
+
+    def review_model(self, *, adopted: bool) -> str:
+        """The model for a review: the adopted task's own when it has one, the reviewer's otherwise."""
+        return (self.reviewer_adopted or self.reviewer) if adopted else self.reviewer
 
 
 @dataclass(frozen=True)
@@ -566,11 +573,13 @@ def parse(data: Any, source: str = "project.yaml") -> ProjectSpec:
     models_reader = top.sub("models")
     # Deprecated: the one model all three Claude Code roles shared. It is still the default of each until the project names them.
     claude = models_reader.str_("claude", "opus")
+    reviewer = models_reader.str_("reviewer", required=True)
     models = Models(
         implementer=models_reader.str_("implementer", required=True),
-        reviewer=models_reader.str_("reviewer", required=True),
+        reviewer=reviewer,
         resolver=models_reader.str_("resolver", required=True),
         fixer=models_reader.str_("fixer", required=True),
+        reviewer_adopted=models_reader.str_("reviewer_adopted", reviewer),
         branch_reviewer=models_reader.str_("branch_reviewer", claude),
         verifier=models_reader.str_("verifier", claude),
         describer=models_reader.str_("describer", claude),

@@ -70,6 +70,12 @@ class Parse(unittest.TestCase):
         spec = project.loads(MINIMAL.replace("  fixer: m-fix", "  fixer: m-fix\n  branch_reviewer: sonnet\n  describer: haiku"))
         self.assertEqual((spec.models.branch_reviewer, spec.models.verifier, spec.models.describer), ("sonnet", "opus", "haiku"))
 
+    def test_the_adopted_review_can_have_its_own_model_and_falls_back_to_the_reviewer(self):
+        self.assertEqual(project.loads(MINIMAL).models.reviewer_adopted, "m-review")
+        spec = project.loads(MINIMAL.replace("  reviewer: m-review", "  reviewer: m-review\n  reviewer_adopted: opus"))
+        self.assertEqual((spec.models.reviewer, spec.models.reviewer_adopted), ("m-review", "opus"))
+        self.assertTrue(any("reviewer_adapt" in p for p in problems(MINIMAL.replace("  reviewer: m-review", "  reviewer_adapt: opus"))))
+
     def test_the_old_shared_claude_model_is_still_the_default_of_all_three(self):
         spec = project.loads(MINIMAL.replace("  fixer: m-fix", "  fixer: m-fix\n  claude: sonnet\n  verifier: opus"))
         self.assertEqual((spec.models.branch_reviewer, spec.models.verifier, spec.models.describer), ("sonnet", "opus", "sonnet"))

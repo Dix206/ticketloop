@@ -112,11 +112,17 @@ ROLES: dict[str, tuple[str, ...]] = {
     "live-review": ("verifier",),
 }
 
+# A role that serves several tasks, whose task may name its own model: the review job may call either.
+TASK_MODELS: dict[str, tuple[str, ...]] = {
+    "review": ("reviewer_adopted",),
+}
+
 
 def models_of(kind: str, config: Config) -> frozenset[str]:
     """The models a job of `kind` calls."""
     models = config.spec.models
-    return frozenset(model for role in ROLES.get(kind, ()) if (model := getattr(models, role)))
+    roles = (*ROLES.get(kind, ()), *TASK_MODELS.get(kind, ()))
+    return frozenset(model for role in roles if (model := getattr(models, role)))
 
 
 def pauses(state_dir: Path, now: float) -> dict[str, float]:

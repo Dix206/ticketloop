@@ -19,6 +19,14 @@ def _ctx(tmp: Path, **kw) -> flows.Context:
     return flows.Context(config=config, github=mock.Mock(), run_id="r1", **kw)
 
 
+class Settings(unittest.TestCase):
+    def test_an_adopted_review_gets_its_own_model_or_the_reviewers(self):
+        self.assertEqual(flows._settings(CONFIG)["models"]["reviewer_adopted"], "m-review")
+        models = dataclasses.replace(CONFIG.spec.models, reviewer_adopted="opus")
+        config = dataclasses.replace(CONFIG, spec=dataclasses.replace(CONFIG.spec, models=models))
+        self.assertEqual(flows._settings(config)["models"]["reviewer_adopted"], "opus")
+
+
 class RunStep(unittest.TestCase):
     def run_steps(self, tmp: Path, *steps: dict):
         ctx = _ctx(tmp)

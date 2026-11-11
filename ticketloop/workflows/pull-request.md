@@ -138,7 +138,7 @@ A PR from one of the `adopt.authors` bots (Renovate, Dependabot, …) into the i
 
 - **Conflict or behind the base before the loop's first push**: the loop sets the bot's rebase label (`adopt.rebase_label`) and comments, instead of resolving or updating the branch. Lockfiles are regenerated, not hand-merged, and a foreign commit makes Renovate stop maintaining the branch. After the loop's first push (marker `adopted_pushed`) the PR is treated like any standalone PR.
 - **Red CI**: `pipeline-error-fix` as for any PR.
-- **Review**: the project's `skills.review_adopted` (one path, or per adopted author) instead of the ticket review. It checks, for example, the fixer's commits for weakened checks (new `eslint-disable`, deleted or softened tests, blindly updated snapshots), changelogs against the actual usage, new transitive packages and install scripts.
+- **Review**: the project's `skills.review_adopted` (one path, or per adopted author) instead of the ticket review. It runs on `models.reviewer_adopted` (default: `models.reviewer`), so a Claude Code model such as `opus` judges the dependency update and the fixer's commits. It checks, for example, weakened checks (new `eslint-disable`, deleted or softened tests, blindly updated snapshots), changelogs against the actual usage, new transitive packages and install scripts.
 - **Description**: the `pr` skill writes it, but the supervisor posts it as a **comment**, never into the PR body, which the bot owns.
 - **Live review**: runs with the project's `skills.live-verify_adopted` smoke flow (falling back to `skills.live-verify`), since there is no ticket.
 - **Branch review / refactoring**: skipped (no ticket, and the adopted branch is the bot's).

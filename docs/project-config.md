@@ -245,12 +245,15 @@ skills:
 
 One model per agent role. The four opencode roles are required and name an opencode model, for
 example `opencode-go/deepseek-v4.1-flash`; the three Claude Code roles name a Claude Code model.
+`models.reviewer_adopted` may name either: a bare model (`opus`) runs the adopted review on Claude
+Code with the project's Claude Code token, a name with a provider prefix runs it on opencode.
 `ticketloop prices` looks up a price only for names with a provider prefix.
 
 | Key | Default | Usage |
 | --- | --- | --- |
 | `models.implementer` | required | Implements tickets, CI fixes and review threads (opencode). |
 | `models.reviewer` | required | The read-only review of every pull request head (opencode). |
+| `models.reviewer_adopted` | `models.reviewer` | The review of an adopted bot pull request; its own model for supply-chain judgement, e.g. `opus`. |
 | `models.resolver` | required | Resolves merge conflicts (opencode). |
 | `models.fixer` | required | Gets every finding of a gate round (opencode). |
 | `models.branch_reviewer` | `opus` | Reviews and refactors a whole branch before its pull request (Claude Code). |
