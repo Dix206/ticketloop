@@ -24,6 +24,7 @@ CONFIG = Config(
     runs_dir=None,  # type: ignore[arg-type]
     logs_dir=None,  # type: ignore[arg-type]
     develop="develop",
+    hotfix_bases=(),
     implementer_agent="implementer",
     reviewer_agent="reviewer",
     resolver_agent="resolver",
@@ -118,7 +119,7 @@ def flows_pr(number: int = 50, **kw) -> FlowsPullRequest:
     return FlowsPullRequest(**values)
 
 
-def snap(tickets=(), prs=(), epics=(), merged=(), jobs=(), flows=(), now=1000.0, flows_outdated=False) -> Snapshot:
+def snap(tickets=(), prs=(), epics=(), merged=(), jobs=(), flows=(), now=1000.0, flows_outdated=False, hotfixes=()) -> Snapshot:
     return Snapshot(
         tickets=tuple(tickets),
         pull_requests=tuple(prs),
@@ -128,6 +129,7 @@ def snap(tickets=(), prs=(), epics=(), merged=(), jobs=(), flows=(), now=1000.0,
         now=now,
         flows_pull_requests=tuple(flows),
         flows_outdated=flows_outdated,
+        merged_hotfixes=tuple(hotfixes),
     )
 
 

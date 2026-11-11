@@ -115,6 +115,8 @@ class Config:
     runs_dir: Path
     logs_dir: Path
     develop: str
+    # Branches a ticket may name as its base (`- base: main`); empty: only the integration branch.
+    hotfix_bases: tuple[str, ...]
     implementer_agent: str
     reviewer_agent: str
     resolver_agent: str
@@ -194,6 +196,7 @@ def for_project(
         runs_dir=home / "runs",
         logs_dir=home / "logs",
         develop=spec.integration,
+        hotfix_bases=spec.hotfix_bases,
         implementer_agent=IMPLEMENTER_AGENT,
         reviewer_agent=REVIEWER_AGENT,
         resolver_agent=RESOLVER_AGENT,

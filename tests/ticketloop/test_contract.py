@@ -53,6 +53,31 @@ class TicketContract(unittest.TestCase):
         parsed = contract.parse_ticket("## Agent\n\n- type: impl\n- e2e-reqs: REQ-A-002-S1\n")
         self.assertEqual(parsed.scenarios, ("REQ-A-002-S1",))
 
+    def test_a_hotfix_base_is_read_from_the_agent_section(self):
+        parsed = contract.parse_ticket("## Agent\n\n- type: security\n- base: main\n", hotfix_bases=("main",))
+        self.assertEqual(parsed.base, "main")
+        self.assertEqual(contract.parse_ticket("## Agent\n\n- type: security\n").base, "")
+
+    def test_a_base_the_project_does_not_list_is_rejected_with_the_reason(self):
+        with self.assertRaises(contract.ContractError) as raised:
+            contract.parse_ticket("## Agent\n\n- type: security\n- base: main\n")
+        self.assertIn("is not one of the project's hotfix bases (none)", str(raised.exception))
+        with self.assertRaises(contract.ContractError):
+            contract.parse_ticket("## Agent\n\n- type: security\n- base: release/1.x\n", hotfix_bases=("main",))
+
+    def test_a_base_that_is_no_branch_name_is_rejected(self):
+        with self.assertRaises(contract.ContractError):
+            contract.parse_ticket("## Agent\n\n- type: security\n- base: main ..evil\n", hotfix_bases=("main",))
+
+    def test_acceptance_criteria_tickets_read_a_base_too(self):
+        parsed = contract.parse_ticket(
+            "## Acceptance criteria\n\n- [ ] holds\n\n## Agent\n\n- type: fix\n- base: main\n",
+            contract.ACCEPTANCE_CRITERIA,
+            ("impl", "fix"),
+            ("main",),
+        )
+        self.assertEqual((parsed.type, parsed.base), ("fix", "main"))
+
     def test_a_scenario_has_one_proof(self):
         with self.assertRaises(contract.ContractError):
             contract.parse_ticket("## Agent\n\n- type: impl\n- reqs: REQ-A-001-S1\n- e2e-reqs: REQ-A-001-S1\n")

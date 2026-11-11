@@ -29,6 +29,23 @@ FLOWS_HTML = ".ticketloop/FLOWS.html"
 FLOWS_MERMAID = ".ticketloop/mermaid.min.js"
 FLOWS_FILES = frozenset({FLOWS_FILE, FLOWS_HTML, FLOWS_MERMAID})
 FLOWS_BRANCH = "ticketloop/flows"
+# The supervisor's branch that carries a merged hotfix base into the integration branch (back-merge PR):
+# `backmerge/<base>-<pull request>`; one per merged hotfix PR, so a handled one is never reopened.
+BACKMERGE_PREFIX = "backmerge/"
+
+
+def backmerge_branch(base: str, pull_request: int) -> str:
+    return f"{BACKMERGE_PREFIX}{base}-{pull_request}"
+
+
+def backmerge_target(head: str) -> int | None:
+    """The hotfix PR a back-merge branch carries, or None when `head` is no back-merge branch."""
+    if not head.startswith(BACKMERGE_PREFIX):
+        return None
+    _, _, number = head.rpartition("-")
+    return int(number) if number.isdigit() else None
+
+
 FAILED_CONCLUSIONS = frozenset({"failure", "cancelled", "timed_out", "action_required", "error", "startup_failure"})
 
 
@@ -121,6 +138,17 @@ class FlowsPullRequest:
 
 
 @dataclass(frozen=True)
+class HotfixMerge:
+    """A ticket's PR was merged into a hotfix base (`branches.hotfix_bases`): its fix must reach the integration branch."""
+
+    issue: int
+    # The base the PR went into (e.g. `main`).
+    base: str
+    # The merged PR whose branch names the issue.
+    pull_request: int
+
+
+@dataclass(frozen=True)
 class Epic:
     issue: Issue
     branch: str | None
@@ -152,6 +180,8 @@ class Snapshot:
     flows_pull_requests: tuple[FlowsPullRequest, ...] = ()
     # The project's drawn workflow differs from the one on the integration branch (picture.py).
     flows_outdated: bool = False
+    # Merged urgent fixes whose back-merge PR into the integration branch does not exist yet.
+    merged_hotfixes: tuple[HotfixMerge, ...] = ()
 
     def busy(self, key: str) -> bool:
         return any(job.endswith(f".{key}") for job in self.live_jobs)
@@ -224,6 +254,7 @@ ACTION_KINDS = frozenset(
         "mark-flows-pr",
         "request-rebase",
         "close-adopted-stale",
+        "back-merge",
     }
 )
 

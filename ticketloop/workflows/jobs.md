@@ -52,7 +52,7 @@ Applies to **all** jobs: in the container, the respective state is cloned and th
 
 | Job | Before the run | After the run |
 |---|---|---|
-| `implement-issue` | Remove label `agent:ready`, set `agent:running`, comment "Run started" with branch, log and container. Clone at the integration branch. | Marker on the PR (`run_id`, `restarts`). Remove `agent:running`. |
+| `implement-issue` | Remove label `agent:ready`, set `agent:running`, comment "Run started" with branch, log and container. Clone at the ticket's base (the integration branch, or the hotfix base it names). | Marker on the PR (`run_id`, `restarts`). Remove `agent:running`. |
 | `implement-subissue` | As above. Clone at the epic branch. | As above. |
 | `epic-finish` | Marker on the epic: `finish_attempts` + 1. Clone at the epic branch. | Marker on the epic: `pr` = number (a merged epic PR closes the epic). Marker on the PR: `epic` = number of the epic. |
 | `resolve` | Marker: `resolver_attempts` + 1. Clone at the PR head. | nothing |
@@ -101,7 +101,7 @@ flowchart TB
 
 ## implement-issue
 
-For an issue without a parent and without sub-issues. The branch review (refactoring) runs **in the same job before the PR is opened**, because no epic takes it over later.
+For an issue without a parent and without sub-issues. The branch review (refactoring) runs **in the same job before the PR is opened**, because no epic takes it over later. The ticket's base is the integration branch, or the base the ticket names (`- base: main`): the branch, the merge and the gate use it.
 
 ```mermaid
 flowchart TB
@@ -117,7 +117,7 @@ flowchart TB
         committed -. yes .-> gate[["Hard gate"]]
         gate --> gateOk{"Gate green?"}
         gateOk -. yes .-> merge
-        merge{"Can the integration branch be merged?"}
+        merge{"Can the ticket's base be merged?"}
         merge -. yes .-> refactor
         refactor{{"Refactoring agent"}}
         refactor --> gate2[["Hard gate"]]
@@ -141,9 +141,9 @@ flowchart TB
 | `labels` | Removes the label `agent:ready`, sets `agent:running` and comments that the run has started. |
 | `implementer` | The agent gets the issue text and implements the task. |
 | `refactor` | Branch review: the agent revises the diff of the branch, the changes are committed. |
-| `conflict` | Sets `needs-human` and comments that the integration branch cannot be merged. |
+| `conflict` | Sets `needs-human` and comments that the ticket's base cannot be merged. |
 | `failed` | Sets `needs-human`, removes `agent:running` and comments the reason. |
-| `openPr` | Pushes the branch and opens the PR into the integration branch: title with issue number, body with `Closes #n`. |
+| `openPr` | Pushes the branch and opens the PR into the ticket's base (the integration branch, or the hotfix base it names): title with issue number, body with `Closes #n`. |
 
 After the refactoring the hard gate runs once more: the refactoring changes code, and a red pipeline costs more fix rounds than a gate run.
 
@@ -210,7 +210,7 @@ flowchart TB
     start(("Job starts"))
 
     subgraph container["In container"]
-        merge{"Can the integration branch be merged?"}
+        merge{"Can the ticket's base be merged?"}
         merge -. yes .-> refactor
         refactor{{"Refactoring agent"}}
         refactor --> gate[["Hard gate"]]

@@ -8,7 +8,7 @@ from collections.abc import Callable, Iterator
 from typing import Any
 
 from ticketloop import engine, rules, workflow
-from ticketloop.model import CHAINS, NEEDS_HUMAN, READY, READY_FOR_MERGE, RUNNING, Issue
+from ticketloop.model import CHAINS, NEEDS_HUMAN, READY, READY_FOR_MERGE, RUNNING, HotfixMerge, Issue
 from ticketloop.workflow import NO, QUESTION, YES, Workflow
 
 from .fixtures import AUTO_MERGE, CONFIG, SUPERVISOR, epic, flows_pr, kinds, pr, snap, ticket
@@ -385,6 +385,16 @@ class CleanupTest(unittest.TestCase):
     def test_the_cleanup_runs_before_the_prs_are_asked(self) -> None:
         run = engine.run_tick(snap(merged=[7], prs=[pr(5, mergeable_state="dirty")]), CONFIG)
         self.assertEqual(kinds(run.out), [("close-issue", 7), ("resolve", 5)])
+
+    def test_a_merged_hotfix_gets_its_back_merge_and_then_closes(self) -> None:
+        [action] = engine.candidates(snap(hotfixes=[HotfixMerge(issue=7, base="main", pull_request=20)]), CONFIG)[0]
+        self.assertEqual((action.kind, action.target, action.extra), ("back-merge", 7, {"base": "main", "pr": 20}))
+
+    def test_a_hotfix_with_a_job_running_is_left_alone(self) -> None:
+        self.assertEqual(
+            self.actions(hotfixes=[HotfixMerge(issue=7, base="main", pull_request=20)], jobs=["implement-issue.issue7"]),
+            [],
+        )
 
     def test_the_ready_label_is_taken_off_when_the_head_changed(self) -> None:
         marked = pr(7, into_develop=True, labels=frozenset({READY_FOR_MERGE}), marker={"ready_sha": "old"}, head_sha="new")

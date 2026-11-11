@@ -8,7 +8,7 @@ from unittest import mock
 from tests.ticketloop.fixtures import CONFIG, epic, pr, snap, ticket
 from ticketloop import snapshot
 from ticketloop.engine import candidates
-from ticketloop.model import LIVE_CONTEXT, NEEDS_HUMAN, READY, REVIEW_CONTEXT, RUNNING
+from ticketloop.model import LIVE_CONTEXT, NEEDS_HUMAN, READY, REVIEW_CONTEXT, RUNNING, HotfixMerge
 
 RAW_PR = {
     "number": 20,
@@ -37,7 +37,7 @@ def github() -> mock.Mock:
     gh.behind_by.return_value = 0
     gh.pr_checks.return_value = {"Quality": "success"}
     gh.sub_issues.return_value = [{"number": 2, "state": "closed"}]
-    gh.recently_merged.return_value = []
+    gh.recently_closed.return_value = []
     gh.parent.return_value = None
     gh.blocked_by.return_value = []
     return gh
@@ -124,6 +124,60 @@ class WhatIsRead(unittest.TestCase):
         self.assertEqual(snapshot.build(gh, CONFIG, frozenset()).tickets, ())
 
 
+class Hotfixes(unittest.TestCase):
+    def test_a_pr_into_a_hotfix_base_is_a_pr_of_the_loop(self):
+        gh = github()
+        hotfix = {**RAW_PR, "base": {"ref": "main"}}
+        gh.open_pull_requests.return_value = [hotfix]
+        gh.pull_request.side_effect = lambda number: hotfix
+        config = dataclasses.replace(CONFIG, hotfix_bases=("main",))
+        [read] = snapshot.build(gh, config, frozenset()).pull_requests
+        self.assertEqual((read.number, read.base, read.issue_number), (20, "main", 7))
+
+    def test_a_merged_hotfix_awaits_its_back_merge_while_the_issue_is_open(self):
+        gh = github()
+        gh.open_issues.return_value = [{**EPIC, "number": 7, "body": ""}]
+        gh.open_pull_requests.return_value = []
+        gh.recently_closed.return_value = [
+            {"number": 20, "head": {"ref": "fix/7-x"}, "base": {"ref": "main"}, "merged_at": "2026-01-01T00:00:00Z"}
+        ]
+        config = dataclasses.replace(CONFIG, hotfix_bases=("main",))
+        read = snapshot.build(gh, config, frozenset())
+        self.assertEqual(read.merged_hotfixes, (HotfixMerge(issue=7, base="main", pull_request=20),))
+        self.assertEqual(read.merged_open_issues, ())
+
+    def test_a_hotfix_a_back_merge_pr_already_carries_is_done(self):
+        gh = github()
+        gh.open_issues.return_value = []
+        gh.open_pull_requests.return_value = []
+        gh.recently_closed.return_value = [
+            {"number": 20, "head": {"ref": "fix/7-x"}, "base": {"ref": "main"}, "merged_at": "2026-01-01T00:00:00Z"},
+            {"number": 40, "head": {"ref": "backmerge/main-20"}, "base": {"ref": "develop"}, "merged_at": "2026-01-02T00:00:00Z"},
+        ]
+        config = dataclasses.replace(CONFIG, hotfix_bases=("main",))
+        self.assertEqual(snapshot.build(gh, config, frozenset()).merged_hotfixes, ())
+
+    def test_a_merged_pr_into_develop_is_no_hotfix(self):
+        gh = github()
+        gh.open_issues.return_value = [{**EPIC, "number": 7, "body": ""}]
+        gh.open_pull_requests.return_value = []
+        gh.recently_closed.return_value = [
+            {"number": 20, "head": {"ref": "fix/7-x"}, "base": {"ref": "develop"}, "merged_at": "2026-01-01T00:00:00Z"}
+        ]
+        config = dataclasses.replace(CONFIG, hotfix_bases=("main",))
+        read = snapshot.build(gh, config, frozenset())
+        self.assertEqual(read.merged_hotfixes, ())
+        self.assertEqual(read.merged_open_issues, (7,))
+
+    def test_a_back_merge_pr_is_a_pr_of_the_loop(self):
+        gh = github()
+        backmerge = {"number": 40, "head": {"ref": "backmerge/main-20", "sha": "c"}, "base": {"ref": "develop"}}
+        gh.open_pull_requests.return_value = [backmerge]
+        gh.pull_request.side_effect = lambda number: backmerge
+        [read] = snapshot.build(gh, CONFIG, frozenset()).pull_requests
+        self.assertEqual((read.number, read.head, read.issue_number), (40, "backmerge/main-20", None))
+
+
 class Recording(unittest.TestCase):
     def test_a_snapshot_survives_json_and_decides_the_same(self):
         original = snap(
@@ -135,6 +189,7 @@ class Recording(unittest.TestCase):
             ],
             epics=[epic(open_blockers=(4,))],
             merged=[7],
+            hotfixes=[HotfixMerge(issue=8, base="main", pull_request=24)],
             jobs=["review.pr5"],
             flows_outdated=True,
         )

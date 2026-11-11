@@ -34,6 +34,7 @@ from ticketloop.model import (
     Action,
     Epic,
     FlowsPullRequest,
+    HotfixMerge,
     PullRequest,
     Snapshot,
     Ticket,
@@ -293,6 +294,26 @@ def merged_issues(env: Env) -> list[int]:
 @do("cleanup", "closeIssue")
 def close_issue(env: Env, number: int, trail: list[str]) -> Action:
     return Action("close-issue", number)
+
+
+@each("cleanup", "hotfixMerged")
+def merged_hotfixes(env: Env) -> list[HotfixMerge]:
+    """Urgent fixes merged into a hotfix base whose back-merge PR into the integration branch is still missing."""
+    return [
+        merge
+        for merge in sorted(env.snapshot.merged_hotfixes, key=lambda merge: (merge.issue, merge.base))
+        if not env.busy(issue_key(merge.issue))
+    ]
+
+
+@do("cleanup", "backMerge")
+def back_merge(env: Env, merge: HotfixMerge, trail: list[str]) -> Action:
+    return Action(
+        "back-merge",
+        merge.issue,
+        detail=f"`{merge.base}` → `{env.config.develop}`",
+        extra={"base": merge.base, "pr": merge.pull_request},
+    )
 
 
 @each("cleanup", "readyStale")

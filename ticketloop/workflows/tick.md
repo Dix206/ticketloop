@@ -46,7 +46,7 @@ The jobs take care of everything else themselves:
 
 - `epic-finish`: creates the epic PR and reworks the code. If it has tried twice without a PR, it sets `needs-human`.
 - `implement-subissue`: creates the epic branch from the integration branch if it is missing, implements from the epic branch and opens the PR into the epic. There is no branch review here; the epic PR does that later.
-- `implement-issue`: implements from the integration branch, then does branch review and refactoring, and only then opens the PR into the integration branch.
+- `implement-issue`: implements from the integration branch (or the ticket's `- base:`, a hotfix base), then does branch review and refactoring, and only then opens the PR into that base.
 
 ## Conditions of the questions
 
@@ -67,4 +67,4 @@ The jobs take care of everything else themselves:
 | `updateWorkflowChart` | Proposes the drawn workflow picture on the branch `ticketloop/flows` (`FLOWS.md`, `FLOWS.html`, `mermaid.min.js`) and keeps exactly one PR open for it, which a human merges. If the picture on the integration branch is already current, PR and branch are removed again. |
 | `finishEpic` | Starts `epic-finish`: the epic PR is opened only after refactoring and the hard gate. On the epic, `finish_attempts` goes up; after two attempts without a PR it gets `needs-human`. |
 | `implementSubissue` | Starts `implement-subissue`: removes `agent:ready`, sets `agent:running` and comments on the run. The branch comes from the epic branch (created if needed), the result is a PR into the epic. If the run fails, the issue gets `needs-human` and a postmortem comment; if it hits the model limit, it goes back into the queue (`agent:ready`, `retry_after`). |
-| `implementMainIssue` | Starts `implement-issue`: like the sub-issue, but the branch comes from the integration branch. The branch is refactored and checked before the PR, and the PR goes into the integration branch. |
+| `implementMainIssue` | Starts `implement-issue`: like the sub-issue, but the branch comes from the integration branch, or from the base the ticket names (`- base: main`, only a `branches.hotfix_bases` branch). The branch is refactored and checked before the PR, and the PR goes into that base. After a hotfix PR is merged, Cleanup opens its back-merge into the integration branch. |

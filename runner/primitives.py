@@ -267,21 +267,22 @@ def ci_findings(job: Job, payload: dict[str, Any]) -> dict[str, Any]:
 
 
 def preexisting(job: Job, payload: dict[str, Any]) -> dict[str, Any]:
-    """Run exactly the failed tests and script checks on develop; what is red there too is not the PR's."""
+    """Run exactly the failed tests and script checks on the PR's base; what is red there too is not the PR's."""
     red = _findings(payload.get("findings"))
     project = job.project
+    base = str(payload.get("base") or job.develop)
     apps = sorted({f.app for f in red if f.check == "test" and f.app in project.test_apps and f.file})
     scripts = any(project.script(f.check) is not None or f.check == "specs-coverage" for f in red)
     if not apps and not scripts:
         return {"timeout": False, "findings": [], "summary": ""}
-    log(f"pr-fix: checking develop for the same failures ({', '.join(apps) or 'scripts'})")
+    log(f"pr-fix: checking {base} for the same failures ({', '.join(apps) or 'scripts'})")
     deadline = time.monotonic() + float(payload["budget_sec"])
     try:
         run(["rm", "-rf", "--", str(work.DEVELOP_TREE)])
-        work.git("worktree", "add", "--force", "--detach", str(work.DEVELOP_TREE), f"origin/{job.develop}")
+        work.git("worktree", "add", "--force", "--detach", str(work.DEVELOP_TREE), f"origin/{base}")
         work.copy_env_files(work.DEVELOP_TREE)
         work.install_dependencies(work.DEVELOP_TREE, apps)
-        develop = Checker(work.DEVELOP_TREE, job.job_dir / "develop", compare_ref=f"origin/{job.develop}", deadline=deadline)
+        develop = Checker(work.DEVELOP_TREE, job.job_dir / "develop", compare_ref=f"origin/{base}", deadline=deadline)
         found = ci.preexisting(red, develop)
     except GateTimeout:
         return {"timeout": True, "findings": [], "summary": ""}

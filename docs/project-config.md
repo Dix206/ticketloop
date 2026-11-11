@@ -96,6 +96,7 @@ so a typo never falls back to a default silently, and `validate` reports every p
 | `schema` | `1` | Schema version. A version newer than the core understands is an error: deploy the core first. |
 | `branches.integration` | `develop` | The branch humans merge into and the loop never merges into. |
 | `branches.protected` | `[develop, main]` | Branches the agents are told never to commit or push to. |
+| `branches.hotfix_bases` | empty | Branches a ticket may name as its base (`- base: main`): urgent fixes in production that must not wait for the next release. The PR goes into that base instead of the integration branch, and after its merge the loop opens a back-merge PR from the base into the integration branch. |
 | `contract` | `acceptance-criteria` | Ticket format: `acceptance-criteria` or `req-ids`; see [ticket format](#ticket-format). |
 | `contract_doc` | empty | Path of the project's ticket format document; named in the comment on a rejected ticket. |
 | `ticket_types` | `[impl, fix]` | Accepted ticket types, a subset of `impl`, `fix`, `journey`, `security`. `journey` needs `contract: req-ids` and `journeys`; `security` is maintenance work without REQ-IDs. |
@@ -310,6 +311,7 @@ proven by the live verification.
 ## Agent
 
 - type: impl            # impl | fix | security
+- base: main            # optional: an urgent fix for a `branches.hotfix_bases` branch
 ```
 
 `contract: req-ids`: the ticket names scenarios of the project's specification by ID. `e2e-reqs`
@@ -321,11 +323,15 @@ exist for `impl` only: scenarios this ticket implements and the epic's journey t
 - type: impl            # impl | fix | journey | security
 - reqs: REQ-FOO-001-S1, REQ-FOO-001-S2
 - e2e-reqs: REQ-FOO-002-S1
+- base: main            # optional: an urgent fix for a `branches.hotfix_bases` branch
 ```
 
 A `fix` or `security` ticket needs no `reqs`: maintenance work implements no requirement. `security`
 is the type for findings and upgrades (a CVE bump, a runtime upgrade) and skips `specs-coverage`
 in the gate, like `fix` it gets a `fix/<number>-<slug>` branch when it has no epic.
+
+`- base:` names a branch from `branches.hotfix_bases`; any other base is a contract violation and
+the ticket gets `needs-human` with the reason.
 
 An epic is an issue with native GitHub sub-issues and is never pulled itself. Its `## Agent`
 section names the epic branch as `- epic: epic/<slug>`. With `acceptance-criteria`, the epic's body
@@ -334,7 +340,10 @@ epic's end; with `req-ids`, a `## Journeys` section. A ticket waits while it has
 by" dependency on GitHub.
 
 The loop names the branches: `task/<number>-<slug>` for a sub-issue, `feature/<number>-<slug>` or
-`fix/<number>-<slug>` for an issue without an epic.
+`fix/<number>-<slug>` for an issue without an epic. A ticket with `- base:` branches from and opens
+its PR into that base; after the merge the loop opens a back-merge PR from the base into the
+integration branch on its own branch `backmerge/<base>-<pr>`, so the PR can be updated and its conflicts
+resolved without pushing to the protected base.
 
 ## What a project provides
 
