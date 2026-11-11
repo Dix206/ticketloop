@@ -20,12 +20,14 @@ import yaml
 
 SCHEMA = 1
 CONTRACTS = ("req-ids", "acceptance-criteria")
-TICKET_TYPES = ("impl", "fix", "journey")
+TICKET_TYPES = ("impl", "fix", "journey", "security")
 SUB_PR_MERGES = ("auto-merge", "supervisor")
 GATE_CHECKS = ("static", "related-tests", "diff-coverage", "specs-coverage", "script-checks")
 TEST_RUNNERS = ("jest", "vitest", "playwright")
 # The agent tasks (runner/tasks.py), each with its own core prompt; the keys of `skills`.
 TASKS = ("implement", "review", "review-fix", "resolve", "branch-review", "pr-fix", "fix", "live-verify", "pr-describe")
+# Skills only adopted PRs use: `review_adopted` (one path, or per bot author) and `live-verify_adopted` (the smoke flow).
+ADOPT_SKILLS = ("review_adopted", "live-verify_adopted")
 # Tasks whose skill may differ per ticket type (`skills.<task>.<type>`). The core has no instructions of its own
 # for them: how a ticket is built and judged is the project's, so every ticket type needs a skill for both.
 TYPED_SKILL_TASKS = ("implement", "review")
@@ -38,6 +40,7 @@ LEGACY_SKILLS = {
 # Static checks whose output the core parses: eslint as JSON, typecheck as `tsc --pretty false`.
 PARSED_STATIC = ("eslint", "typecheck")
 _NAME = re.compile(r"^[a-z0-9][a-z0-9-]*$")
+_BRANCH = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._/-]*$")
 
 
 class ConfigError(ValueError):
@@ -135,15 +138,34 @@ class LiveSpec:
 
 
 @dataclass(frozen=True)
+class AdoptSpec:
+    """Pull requests the loop adopts from bots (e.g. Renovate) instead of tickets it started itself."""
+
+    # GitHub logins whose PRs into the integration branch are adopted.
+    authors: tuple[str, ...] = ()
+    # Label the bot rebases its branch with; set while the loop has not pushed to the PR yet.
+    rebase_label: str = "rebase"
+    # Days after which an adopted PR is closed with a comment and the bot recreates it; 0: never.
+    max_age_days: int = 7
+
+
+@dataclass(frozen=True)
 class Models:
     implementer: str
     reviewer: str
     resolver: str
     fixer: str
+    # The review of an adopted bot PR; empty: the reviewer's model. A bare name (`opus`) runs it on Claude Code,
+    # a name with a provider prefix (`anthropic/...`) on opencode.
+    reviewer_adopted: str = ""
     # The three jobs of Claude Code (runner/tasks.py); each its own model.
     branch_reviewer: str = "opus"
     verifier: str = "opus"
     describer: str = "opus"
+
+    def review_model(self, *, adopted: bool) -> str:
+        """The model for a review: the adopted task's own when it has one, the reviewer's otherwise."""
+        return (self.reviewer_adopted or self.reviewer) if adopted else self.reviewer
 
 
 @dataclass(frozen=True)
@@ -180,9 +202,14 @@ class ProjectSpec:
     schema: int = SCHEMA
     integration: str = "develop"
     protected: tuple[str, ...] = ("develop", "main")
+    # Branches a ticket may name as its base (`- base: main`): urgent fixes that go to production
+    # without waiting for the next release, and are back-merged into the integration branch afterwards.
+    hotfix_bases: tuple[str, ...] = ()
     contract: str = "acceptance-criteria"
     contract_doc: str = ""
     ticket_types: tuple[str, ...] = ("impl", "fix")
+    # Labels that put a ticket and its pull request before every other PR, epic and issue in the tick.
+    priority_labels: tuple[str, ...] = ()
     sub_pr_merge: str = "auto-merge"
     gate: GateSpec = field(default_factory=GateSpec)
     lint_warnings_fail: bool = False
@@ -190,6 +217,7 @@ class ProjectSpec:
     ci: CiSpec = field(default_factory=CiSpec)
     journeys: JourneySpec = field(default_factory=JourneySpec)
     live: LiveSpec = field(default_factory=LiveSpec)
+    adopt: AdoptSpec = field(default_factory=AdoptSpec)
     # The project's skill per task (`<task>`) or per task and ticket type (`<task>.<type>`): a repo-relative
     # directory with a SKILL.md, or one Markdown file. The supervisor resolves symlinks on the path (projects.py).
     skills: Mapping[str, str] = field(default_factory=dict)
@@ -378,8 +406,8 @@ def _skill_path(reader: _Reader, key: str, value: Any) -> str:
     return path.removeprefix("./")
 
 
-def _skills(reader: _Reader, ticket_types: tuple[str, ...]) -> dict[str, str]:
-    """`skills`: task → path, or for implement and review also task → {ticket type → path}."""
+def _skills(reader: _Reader, ticket_types: tuple[str, ...], adopt_authors: tuple[str, ...]) -> dict[str, str]:
+    """`skills`: task → path, for implement and review also task → {ticket type → path}, and review_adopted per author."""
     skills: dict[str, str] = {}
     for task in TASKS:
         value = reader.raw(task)
@@ -397,6 +425,27 @@ def _skills(reader: _Reader, ticket_types: tuple[str, ...]) -> dict[str, str]:
             by_type.done()
         elif isinstance(value, dict):
             reader._problem(task, "must be a path; only implement and review take one per ticket type")
+        else:
+            path = _skill_path(reader, task, value)
+            if path:
+                skills[task] = path
+    for task in ADOPT_SKILLS:
+        value = reader.raw(task)
+        if value is None:
+            continue
+        if isinstance(value, dict):
+            if task != "review_adopted":
+                reader._problem(task, "must be a path; only review_adopted takes one per adopted author")
+                continue
+            by_author = reader.sub(task)
+            for author in adopt_authors:
+                if by_author.has(author):
+                    path = _skill_path(by_author, author, by_author.raw(author))
+                    if path:
+                        skills[f"{task}.{author}"] = path
+            for author in sorted(set(by_author.data) - set(adopt_authors)):
+                by_author._problem(author, "is not one of adopt.authors")
+            by_author.done()
         else:
             path = _skill_path(reader, task, value)
             if path:
@@ -427,10 +476,19 @@ def parse(data: Any, source: str = "project.yaml") -> ProjectSpec:
     branches = top.sub("branches")
     integration = branches.str_("integration", "develop")
     protected = branches.list_("protected", ("develop", "main"))
+    hotfix_bases = branches.list_("hotfix_bases")
     branches.done()
+    for hotfix in hotfix_bases:
+        if not _BRANCH.match(hotfix):
+            problems.append(f"branches.hotfix_bases: {hotfix!r} is not a branch name")
+        if hotfix == integration:
+            problems.append("branches.hotfix_bases: must not name the integration branch itself")
 
     contract = top.str_("contract", "acceptance-criteria", choices=CONTRACTS)
     ticket_types = top.list_("ticket_types", ("impl", "fix"), choices=TICKET_TYPES)
+    priority_labels = top.list_("priority_labels")
+    if any(not label.strip() for label in priority_labels):
+        problems.append("priority_labels: a label must not be empty")
     if "journey" in ticket_types and contract != "req-ids":
         problems.append("ticket_types: `journey` needs contract `req-ids` (a journey proves scenarios by REQ-ID)")
     if not ticket_types:
@@ -439,6 +497,19 @@ def parse(data: Any, source: str = "project.yaml") -> ProjectSpec:
     merge = top.sub("merge")
     sub_pr_merge = merge.str_("sub_pr", "auto-merge", choices=SUB_PR_MERGES)
     merge.done()
+
+    adopt_reader = top.sub("adopt")
+    adopt = AdoptSpec(
+        authors=adopt_reader.list_("authors"),
+        rebase_label=adopt_reader.str_("rebase_label", AdoptSpec.rebase_label),
+        max_age_days=adopt_reader.int_("max_age_days", AdoptSpec.max_age_days),
+    )
+    adopt_reader.done()
+    if not adopt.rebase_label.strip():
+        problems.append("adopt.rebase_label: must not be empty")
+    for author in adopt.authors:
+        if not author.strip():
+            problems.append("adopt.authors: an author login must not be empty")
 
     gate_reader = top.sub("gate")
     services = gate_reader.sub("services")
@@ -501,7 +572,7 @@ def parse(data: Any, source: str = "project.yaml") -> ProjectSpec:
     live = LiveSpec(ui_paths=live_reader.list_("ui_paths"))
     live_reader.done()
 
-    skills = _skills(top.sub("skills"), ticket_types)
+    skills = _skills(top.sub("skills"), ticket_types, adopt.authors)
     if live_skill:
         if "live-verify" in skills:
             problems.append("live.skill: deprecated, and `skills.live-verify` is set too; keep only the latter")
@@ -517,11 +588,13 @@ def parse(data: Any, source: str = "project.yaml") -> ProjectSpec:
     models_reader = top.sub("models")
     # Deprecated: the one model all three Claude Code roles shared. It is still the default of each until the project names them.
     claude = models_reader.str_("claude", "opus")
+    reviewer = models_reader.str_("reviewer", required=True)
     models = Models(
         implementer=models_reader.str_("implementer", required=True),
-        reviewer=models_reader.str_("reviewer", required=True),
+        reviewer=reviewer,
         resolver=models_reader.str_("resolver", required=True),
         fixer=models_reader.str_("fixer", required=True),
+        reviewer_adopted=models_reader.str_("reviewer_adopted", reviewer),
         branch_reviewer=models_reader.str_("branch_reviewer", claude),
         verifier=models_reader.str_("verifier", claude),
         describer=models_reader.str_("describer", claude),
@@ -586,9 +659,11 @@ def parse(data: Any, source: str = "project.yaml") -> ProjectSpec:
         schema=schema,
         integration=integration,
         protected=protected,
+        hotfix_bases=hotfix_bases,
         contract=contract,
         contract_doc=contract_doc,
         ticket_types=ticket_types,
+        priority_labels=priority_labels,
         sub_pr_merge=sub_pr_merge,
         gate=gate,
         lint_warnings_fail=warnings_fail,
@@ -596,6 +671,7 @@ def parse(data: Any, source: str = "project.yaml") -> ProjectSpec:
         ci=ci,
         journeys=journeys,
         live=live,
+        adopt=adopt,
         skills=skills,
         limits=limits,
         run=run,

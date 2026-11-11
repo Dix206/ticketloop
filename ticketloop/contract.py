@@ -7,9 +7,12 @@ strategy (project.yaml). Both formats share the `## Agent` section with the tick
 
     ## Agent
 
-    - type: impl            # impl | journey | fix
+    - type: impl            # impl | journey | fix | security
     - reqs: REQ-FOO-001-S1, REQ-FOO-001-S2
     - e2e-reqs: REQ-FOO-002-S1   # impl only: implemented here, proven by the epic's journey
+    - base: main            # optional, only a branch from `branches.hotfix_bases`
+
+    A `fix` or `security` ticket needs no REQ-IDs: maintenance work implements no requirement.
 
     Epic body: `## Agent` with `- epic: epic/<slug>`, and `## Journeys` (the journey list).
 
@@ -22,7 +25,8 @@ strategy (project.yaml). Both formats share the `## Agent` section with the tick
 
     ## Agent
 
-    - type: impl            # impl | fix
+    - type: impl            # impl | fix | security
+    - base: main            # optional, only a branch from `branches.hotfix_bases`
 
     Epic body: the PRD, `## Live verification` (the flows to drive at the epic's end), and
     `## Agent` with `- epic: epic/<slug>`.
@@ -36,11 +40,14 @@ from dataclasses import dataclass
 
 REQ_IDS = "req-ids"
 ACCEPTANCE_CRITERIA = "acceptance-criteria"
-TICKET_TYPES = ("impl", "journey", "fix")
+TICKET_TYPES = ("impl", "journey", "fix", "security")
+# Types that are maintenance work rather than spec work: no specs coverage in the gate.
+SPEC_FREE_TYPES = ("security",)
 _FIELD = re.compile(r"^\s*[-*]\s*([a-z0-9-]+)\s*:\s*(.+?)\s*$", re.MULTILINE)
 _REQ = re.compile(r"REQ-[A-Z0-9-]+")
 _CHECKBOX = re.compile(r"^\s*[-*]\s*\[[ xX]\]\s*(.+?)\s*$", re.MULTILINE)
 _EPIC = re.compile(r"^epic/[a-z0-9][a-z0-9-]*$")
+_BRANCH = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._/-]*$")
 
 
 class ContractError(ValueError):
@@ -56,6 +63,9 @@ class TicketContract:
     e2e_reqs: tuple[str, ...] = ()
     # The acceptance criteria, as written; a `(live)` one is proven by the live verification.
     criteria: tuple[str, ...] = ()
+    # The branch the ticket's PR goes into instead of the integration branch (an urgent fix
+    # against a `branches.hotfix_bases` branch); empty: the usual base.
+    base: str = ""
 
     @property
     def scenarios(self) -> tuple[str, ...]:
@@ -83,16 +93,25 @@ def _fields(body: str) -> dict[str, str]:
     return fields
 
 
-def parse_ticket(body: str, contract: str = REQ_IDS, ticket_types: tuple[str, ...] = TICKET_TYPES) -> TicketContract:
+def parse_ticket(
+    body: str, contract: str = REQ_IDS, ticket_types: tuple[str, ...] = TICKET_TYPES, hotfix_bases: tuple[str, ...] = ()
+) -> TicketContract:
     fields = _fields(body)
     ticket_type = fields.get("type", "")
     if ticket_type not in ticket_types:
         raise ContractError(f"type must be one of {', '.join(ticket_types)}, is '{ticket_type}'")
+    base = fields.get("base", "")
+    if base:
+        if not _BRANCH.match(base):
+            raise ContractError(f"base must be a branch name, is '{base}'")
+        if base not in hotfix_bases:
+            allowed = ", ".join(hotfix_bases) or "none"
+            raise ContractError(f"base '{base}' is not one of the project's hotfix bases ({allowed})")
     if contract == ACCEPTANCE_CRITERIA:
         criteria = tuple(_CHECKBOX.findall(section(body, "Acceptance criteria")))
         if not criteria:
             raise ContractError("section '## Acceptance criteria' with at least one `- [ ]` criterion is missing")
-        return TicketContract(type=ticket_type, criteria=criteria)
+        return TicketContract(type=ticket_type, criteria=criteria, base=base)
     reqs = tuple(_REQ.findall(fields.get("reqs", "")))
     e2e_reqs = tuple(_REQ.findall(fields.get("e2e-reqs", "")))
     if e2e_reqs and ticket_type != "impl":
@@ -101,7 +120,7 @@ def parse_ticket(body: str, contract: str = REQ_IDS, ticket_types: tuple[str, ..
         raise ContractError(f"{', '.join(sorted(overlap))} is under reqs and e2e-reqs; a scenario has exactly one proof")
     if ticket_type in ("impl", "journey") and not reqs + e2e_reqs:
         raise ContractError(f"type '{ticket_type}' needs at least one REQ-ID under reqs")
-    return TicketContract(type=ticket_type, reqs=reqs, e2e_reqs=e2e_reqs)
+    return TicketContract(type=ticket_type, reqs=reqs, e2e_reqs=e2e_reqs, base=base)
 
 
 def parse_epic_branch(body: str) -> str:
@@ -134,7 +153,7 @@ def task_branch(number: int, title: str, ticket_type: str, epic_branch: str | No
     if epic_branch:
         prefix = "task"
     else:
-        prefix = "fix" if ticket_type == "fix" else "feature"
+        prefix = "fix" if ticket_type in ("fix", "security") else "feature"
     return f"{prefix}/{number}-{slugify(title)}"
 
 

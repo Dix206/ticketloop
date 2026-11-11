@@ -62,6 +62,36 @@ class FollowUp(unittest.TestCase):
         self.assertIn("follow-up tick not started", log.call_args.args[0])
 
 
+class BackMerge(unittest.TestCase):
+    def run_back_merge(self, *, open_pr: int | None = None):
+        github = mock.Mock()
+        github.find_pull_request.return_value = open_pr
+        github.create_pull_request.return_value = 40
+        config = dataclasses.replace(CONFIG, hotfix_bases=("main",))
+        with (
+            mock.patch.object(tick.workspace, "fetch"),
+            mock.patch.object(tick.workspace, "rev", return_value="m" * 40),
+            mock.patch.object(tick, "log"),
+        ):
+            tick._back_merge(Action("back-merge", 7, extra={"base": "main", "pr": 20}), github, config, mock.Mock())
+        return github, github.force_branch
+
+    def test_the_hotfix_base_goes_into_the_integration_branch_from_the_supervisors_own_branch(self):
+        github, force = self.run_back_merge()
+        force.assert_called_once_with("backmerge/main-20", "m" * 40)
+        github.create_pull_request.assert_called_once()
+        self.assertEqual(github.create_pull_request.call_args.kwargs["base"], "develop")
+        self.assertEqual(github.create_pull_request.call_args.kwargs["head"], "backmerge/main-20")
+        github.comment.assert_called_with(7, mock.ANY)
+        github.close_issue.assert_called_once()
+
+    def test_an_open_back_merge_pr_is_not_opened_again(self):
+        github, force = self.run_back_merge(open_pr=40)
+        force.assert_not_called()
+        github.create_pull_request.assert_not_called()
+        github.close_issue.assert_called_once()
+
+
 class Units(unittest.TestCase):
     def test_a_job_unit_names_its_project(self):
         config = project_config("shop")

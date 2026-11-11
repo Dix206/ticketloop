@@ -152,10 +152,10 @@ class Harness:
         return jobflows.Job(kind=kind, config=config, inputs=inputs or {}, box=box), box
 
     def gate(
-        self, *, rounds: int = 4, scope: dict[str, Any] | None = None, base: str = "epic/x"
+        self, *, rounds: int = 4, scope: dict[str, Any] | None = None, base: str = "epic/x", ticket_type: str = ""
     ) -> tuple[jobflows.GateRun, str, InProcess]:
         j, box = self.job("implement")
-        j.gate = jobflows.GateRun(base=base, context="Ticket #1", rounds=rounds, budget_sec=600, scope=scope)
+        j.gate = jobflows.GateRun(base=base, context="Ticket #1", rounds=rounds, budget_sec=600, scope=scope, ticket_type=ticket_type)
         outcome = flow.execute(jobflows.GATE, j)
         return j.gate, outcome, box
 
@@ -306,6 +306,13 @@ class Gate(unittest.TestCase):
                 self.assertEqual(("specs",) in h.checker.calls, specs)
                 self.assertEqual(g.scope["specs"], specs)
                 self.assertEqual(g.timings[0]["round"], 0)
+
+    def test_security_tickets_skip_specs_coverage(self):
+        h = Harness(self)
+        g, outcome, _ = h.gate(base="develop", ticket_type="security")
+        self.assertEqual(outcome, "green")
+        self.assertNotIn(("specs",), h.checker.calls)
+        self.assertFalse(g.scope["specs"])
 
     def test_a_spent_budget_reports_the_last_complete_pass(self):
         class Slow(FakeChecker):

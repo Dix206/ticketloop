@@ -8,7 +8,7 @@ from collections.abc import Callable, Iterator
 from typing import Any
 
 from ticketloop import engine, rules, workflow
-from ticketloop.model import CHAINS, NEEDS_HUMAN, READY, READY_FOR_MERGE, RUNNING, Issue
+from ticketloop.model import CHAINS, NEEDS_HUMAN, READY, READY_FOR_MERGE, RUNNING, HotfixMerge, Issue
 from ticketloop.workflow import NO, QUESTION, YES, Workflow
 
 from .fixtures import AUTO_MERGE, CONFIG, SUPERVISOR, epic, flows_pr, kinds, pr, snap, ticket
@@ -45,9 +45,11 @@ def _set(**changes: Any) -> Witness:
 
 WITNESS: dict[str, tuple[Witness, Witness]] = {
     "conflict": (_set(mergeable_state="dirty"), _set(mergeable_state="clean")),
+    "adoptConflict": (_set(adopted=True, marker={"adopted_pushed": False}), _set(adopted=False)),
     "resolverLeft": (_set(marker={"resolver_attempts": 0}), _set(marker={"resolver_attempts": 2})),
     "restartsLeft": (_set(marker={"restarts": 0}), _set(marker={"restarts": 1})),
     "behind": (_set(behind_base=True), _set(behind_base=False)),
+    "adoptBehind": (_set(adopted=True, marker={"adopted_pushed": False}), _set(adopted=False)),
     "isPipelineRunning": (_set(checks={"ci": "pending"}), _set(checks={"ci": "success"})),
     "pipelineError": (_set(checks={"ci": "failure"}), _set(checks={"ci": "success"})),
     "pipelineFixable": (_set(checks={"ci": "failure"}), _set(checks={"ci": "cancelled"})),
@@ -182,6 +184,31 @@ class PullRequestRulesTest(unittest.TestCase):
         item = pr(7, into_develop=True, mergeable_state="dirty", marker={"resolver_attempts": 2, "restarts": 0})
         self.assertEqual(kinds(self.run_pr(item)), [("discard", 7)])
 
+    def test_an_adopted_pr_before_the_loops_first_push_asks_the_bot_to_rebase(self) -> None:
+        item = pr(7, into_develop=True, adopted=True, issue_number=None, mergeable_state="dirty")
+        self.assertEqual(kinds(self.run_pr(item)), [("request-rebase", 7)])
+        self.assertEqual(self.run_pr(dataclasses.replace(item, labels=frozenset({"rebase"}))), [])
+
+    def test_an_adopted_pr_behind_the_base_asks_the_bot_to_rebase(self) -> None:
+        item = pr(7, into_develop=True, adopted=True, issue_number=None, behind_base=True)
+        self.assertEqual(kinds(self.run_pr(item)), [("request-rebase", 7)])
+
+    def test_after_the_loops_first_push_an_adopted_pr_is_handled_like_any_other(self) -> None:
+        item = pr(7, into_develop=True, adopted=True, issue_number=None, mergeable_state="dirty", marker={"adopted_pushed": True})
+        self.assertEqual(kinds(self.run_pr(item)), [("resolve", 7)])
+
+    def test_an_adopted_pr_is_never_discarded(self) -> None:
+        item = pr(
+            7,
+            into_develop=True,
+            adopted=True,
+            issue_number=None,
+            mergeable_state="dirty",
+            marker={"adopted_pushed": True, "resolver_attempts": 2, "restarts": 0},
+        )
+        [action] = self.run_pr(item)
+        self.assertEqual(action.kind, "needs-human")
+
     def test_the_supervisor_merges_a_green_sub_pr_only_by_that_strategy(self) -> None:
         item = pr(7, review_state="success")
         self.assertEqual(kinds(self.run_pr(item, SUPERVISOR)), [("merge-sub-pr", 7)])
@@ -265,6 +292,37 @@ class TickOrderTest(unittest.TestCase):
     def test_actions_without_a_slot_run_when_no_slot_is_free(self) -> None:
         snapshot = snap(prs=[pr(5, into_develop=True, behind_base=True)], tickets=[ticket(10, READY, epic=None)])
         self.assertEqual(kinds(engine.decide(snapshot, CONFIG, free=0)), [("update-branch", 5)])
+
+    def test_a_priority_ticket_takes_the_next_free_slot_before_an_open_pr(self) -> None:
+        config = dataclasses.replace(CONFIG, priority_labels=frozenset({"security"}))
+        snapshot = snap(prs=[pr(5, into_develop=True, mergeable_state="dirty")], tickets=[ticket(10, READY, "security", epic=None)])
+        self.assertEqual(kinds(engine.decide(snapshot, config, free=1)), [("implement-issue", 10)])
+        self.assertEqual(kinds(engine.decide(snapshot, CONFIG, free=1)), [("resolve", 5)])
+
+    def test_priority_work_still_waits_for_a_free_slot(self) -> None:
+        config = dataclasses.replace(CONFIG, priority_labels=frozenset({"security"}))
+        snapshot = snap(tickets=[ticket(10, READY, "security", epic=None)])
+        self.assertEqual(kinds(engine.decide(snapshot, config, free=0)), [])
+
+    def test_a_priority_pr_comes_before_the_other_prs(self) -> None:
+        urgent = pr(5, into_develop=True, mergeable_state="dirty", priority=True)
+        normal = pr(6, into_develop=True, mergeable_state="dirty")
+        _, jobs, _ = engine.candidates(snap(prs=[normal, urgent]), CONFIG)
+        self.assertEqual(kinds(jobs), [("resolve", 5), ("resolve", 6)])
+
+    def test_the_tick_asks_priority_work_before_everything_else(self) -> None:
+        config = dataclasses.replace(CONFIG, priority_labels=frozenset({"security"}))
+        snapshot = snap(prs=[pr(5, into_develop=True, mergeable_state="dirty")], tickets=[ticket(10, READY, "security", epic=None)])
+        run = engine.run_tick(snapshot, config)
+        asked = [line.split(":", 1)[1] for line in run.trace if line.startswith("tick:")]
+        self.assertLess(asked.index("priorityPR=0"), asked.index("openPR=1"))
+        self.assertIn("priorityMainIssue=1", asked)
+        self.assertEqual(kinds(engine.decide(snapshot, config, free=1)), [("implement-issue", 10)])
+
+    def test_a_priority_subissue_comes_before_a_priority_main_issue(self) -> None:
+        config = dataclasses.replace(CONFIG, priority_labels=frozenset({"security"}))
+        snapshot = snap(tickets=[ticket(5, READY, "security", epic=None), ticket(9, READY, "security", epic=3)])
+        self.assertEqual(kinds(engine.decide(snapshot, config, free=1)), [("implement-subissue", 9)])
 
     def test_the_workflow_chart_comes_first_when_it_changed(self) -> None:
         run = engine.run_tick(snap(flows_outdated=True), CONFIG)
@@ -359,11 +417,30 @@ class CleanupTest(unittest.TestCase):
         run = engine.run_tick(snap(merged=[7], prs=[pr(5, mergeable_state="dirty")]), CONFIG)
         self.assertEqual(kinds(run.out), [("close-issue", 7), ("resolve", 5)])
 
+    def test_a_merged_hotfix_gets_its_back_merge_and_then_closes(self) -> None:
+        [action] = engine.candidates(snap(hotfixes=[HotfixMerge(issue=7, base="main", pull_request=20)]), CONFIG)[0]
+        self.assertEqual((action.kind, action.target, action.extra), ("back-merge", 7, {"base": "main", "pr": 20}))
+
+    def test_a_hotfix_with_a_job_running_is_left_alone(self) -> None:
+        self.assertEqual(
+            self.actions(hotfixes=[HotfixMerge(issue=7, base="main", pull_request=20)], jobs=["implement-issue.issue7"]),
+            [],
+        )
+
     def test_the_ready_label_is_taken_off_when_the_head_changed(self) -> None:
         marked = pr(7, into_develop=True, labels=frozenset({READY_FOR_MERGE}), marker={"ready_sha": "old"}, head_sha="new")
         self.assertEqual(self.actions(prs=[marked]), [("unmark-ready", 7)])
         current = pr(7, into_develop=True, labels=frozenset({READY_FOR_MERGE}), marker={"ready_sha": "new"}, head_sha="new")
         self.assertEqual(self.actions(prs=[current]), [])
+
+    def test_an_old_adopted_pr_is_closed_for_the_bot_to_recreate_it(self) -> None:
+        item = pr(50, into_develop=True, adopted=True, created_at=1000.0)
+        self.assertEqual(self.actions(prs=[item], now=1000.0 + 8 * 86400), [("close-adopted-stale", 50)])
+        self.assertEqual(self.actions(prs=[item], now=1000.0 + 6 * 86400), [])
+
+    def test_an_adopted_pr_at_ready_for_merge_is_left_to_the_human(self) -> None:
+        item = pr(50, into_develop=True, adopted=True, created_at=1000.0, labels=frozenset({READY_FOR_MERGE}), marker={"ready_sha": "abc"})
+        self.assertEqual(self.actions(prs=[item], now=1000.0 + 8 * 86400), [])
 
     def test_a_flows_pr_with_foreign_files_needs_a_human(self) -> None:
         self.assertEqual(self.actions(flows=[flows_pr(files=("src/app.py",))]), [("needs-human", 50)])

@@ -19,6 +19,14 @@ def _ctx(tmp: Path, **kw) -> flows.Context:
     return flows.Context(config=config, github=mock.Mock(), run_id="r1", **kw)
 
 
+class Settings(unittest.TestCase):
+    def test_an_adopted_review_gets_its_own_model_or_the_reviewers(self):
+        self.assertEqual(flows._settings(CONFIG)["models"]["reviewer_adopted"], "m-review")
+        models = dataclasses.replace(CONFIG.spec.models, reviewer_adopted="opus")
+        config = dataclasses.replace(CONFIG, spec=dataclasses.replace(CONFIG.spec, models=models))
+        self.assertEqual(flows._settings(config)["models"]["reviewer_adopted"], "opus")
+
+
 class RunStep(unittest.TestCase):
     def run_steps(self, tmp: Path, *steps: dict):
         ctx = _ctx(tmp)
@@ -47,12 +55,23 @@ class RunStep(unittest.TestCase):
 
 class ImplementChain(unittest.TestCase):
     def run_implement(
-        self, tmp: Path, outcomes: list[str], *, epic_branch="epic/x", merge="auto-merge", push_error=None, extras=(), sha="a" * 40
+        self,
+        tmp: Path,
+        outcomes: list[str],
+        *,
+        epic_branch="epic/x",
+        merge="auto-merge",
+        push_error=None,
+        extras=(),
+        sha="a" * 40,
+        base="",
+        inputs=None,
     ):
         ctx = _ctx(tmp)
         ctx.config = dataclasses.replace(ctx.config, spec=dataclasses.replace(ctx.config.spec, sub_pr_merge=merge))
         self.ctx = ctx
         opened, steps = [], []
+        inputs = inputs if inputs is not None else []
         extras = list(extras)
 
         @contextlib.contextmanager
@@ -62,6 +81,7 @@ class ImplementChain(unittest.TestCase):
 
         def run_step(ctx_, box, *, kind, step="", **kw):
             steps.append((box.name, step or kind))
+            inputs.append((step or kind, kw.get("inputs")))
             if kind == "sync":
                 return flows.Outcome(ok=True, kind="", detail="", commits=0, gate_ok=True, verdict=None, sha=None, job_dir=tmp)
             kind_ = outcomes.pop(0)
@@ -78,7 +98,7 @@ class ImplementChain(unittest.TestCase):
             )
 
         raw = {"title": "T", "body": ""}
-        parsed = flows.contract.TicketContract(type="impl")
+        parsed = flows.contract.TicketContract(type="impl", base=base)
         epic = {"number": 1, "body": ""} if epic_branch else None
         ctx.github.read_marker.return_value = (None, {})
         ctx.github.find_pull_request.return_value = 30
@@ -119,6 +139,14 @@ class ImplementChain(unittest.TestCase):
         self.assertNotIn("Postmortem", text)
         github.create_pull_request.assert_not_called()
         self.assertTrue(self.ctx.result.startswith("🙋"))
+
+    def test_a_ticket_that_names_a_base_branches_and_opens_its_pr_there(self):
+        inputs: list = []
+        with tempfile.TemporaryDirectory() as tmp:
+            self.run_implement(Path(tmp), ["", ""], epic_branch=None, base="main", inputs=inputs)
+        github = self.ctx.github
+        self.assertEqual(github.find_pull_request.call_args.kwargs["base"], "main")
+        self.assertEqual(inputs[-1][1]["base"], "main")
 
     WORKFLOW = {"workflow_change": {"files": [".github/workflows/ci.yml"], "patch": "+on: pull_request", "note": "ci.yml must run on PRs."}}
 
@@ -548,6 +576,36 @@ class ReviewSubject(unittest.TestCase):
     def test_broken_contract_is_judged_as_impl(self):
         github = self.FakeGitHub({5: {"title": "T", "body": "ohne Abschnitt"}})
         self.assertEqual(flows._review_subject(CONFIG, github, 5)[:2], ("impl", "(see the issue)"))
+
+    def test_a_security_ticket_needs_no_reqs(self):
+        github = self.FakeGitHub({11: {"title": "Bump undici", "body": "## Agent\n\n- type: security\n"}})
+        self.assertEqual(flows._review_subject(CONFIG, github, 11)[:2], ("security", "(see the issue)"))
+
+    def test_an_adopted_pr_has_no_ticket_and_gets_its_own_review_input(self):
+        ticket_type, claims, text = flows._review_subject(
+            CONFIG, self.FakeGitHub({}), None, adopted=True, author="renovate[bot]", pr_text="Bump lodash"
+        )
+        self.assertEqual(ticket_type, "impl")
+        self.assertIn("adopted", claims)
+        self.assertIn("renovate[bot]", text)
+        self.assertIn("Bump lodash", text)
+
+
+class AdoptedSubject(unittest.TestCase):
+    def test_an_adopted_pr_is_verified_against_the_projects_smoke_flow(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            ctx = _ctx(Path(tmp))
+            ctx.config = dataclasses.replace(ctx.config, adopt_authors=frozenset({"renovate[bot]"}))
+            ctx.github.pull_request.return_value = {
+                "head": {"ref": "renovate/x"},
+                "user": {"login": "renovate[bot]"},
+                "title": "Bump lodash",
+                "body": "why",
+            }
+            subject = flows._subject_of(ctx, 5)
+        self.assertTrue(subject.adopted)
+        self.assertEqual(subject.deliverables, ["The project's smoke flow holds on the running app."])
+        self.assertIn("Bump lodash", subject.plan)
 
 
 class NoteGate(unittest.TestCase):

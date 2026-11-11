@@ -148,7 +148,7 @@ class FixComments(unittest.TestCase):
 
 
 class PipelineErrorFix(unittest.TestCase):
-    def run_job(self, tmp: Path, result, *, red, marker=None, head="task/7-x", never=()):
+    def run_job(self, tmp: Path, result, *, red, marker=None, head="task/7-x", never=(), push_error=None):
         ctx = _ctx(tmp)
         github = ctx.github
         github.checks_that_never_ran.return_value = list(never)
@@ -164,6 +164,8 @@ class PipelineErrorFix(unittest.TestCase):
             mock.patch.object(flows, "_fence", return_value=""),
         ):
             workspace.rev.return_value = "before"
+            if push_error is not None:
+                workspace.push.side_effect = push_error
             flows.pipeline_error_fix(ctx, 12, red)
         return ctx, state, workspace, run
 
@@ -219,6 +221,29 @@ class PipelineErrorFix(unittest.TestCase):
             ctx, _, workspace, _ = self.run_job(Path(tmp), outcome(ok=False, kind="empty", sha=None), red=["static"])
         self.assertIn("changed nothing", ctx.result)
         workspace.push.assert_not_called()
+
+    def test_a_push_refused_for_workflow_files_parks_the_pr_without_using_the_round(self) -> None:
+        marker = {"fix_attempts": {"static": 1}, "fix_rounds": [{"red": ["e2e"]}], "last_fix_range": "old..range"}
+        with tempfile.TemporaryDirectory() as tmp:
+            ctx, state, _, _ = self.run_job(Path(tmp), outcome(), red=["static"], marker=marker, push_error=workflow_refusal())
+        self.assertEqual(state["fix_attempts"], {"static": 1})
+        self.assertEqual(state["fix_rounds"], [{"red": ["e2e"]}])
+        ctx.github.add_labels.assert_any_call(12, NEEDS_HUMAN)
+        self.assertIn("no `workflow` scope", ctx.github.comment.call_args.args[1])
+        self.assertTrue(ctx.result.startswith("🙋"))
+
+    def test_a_round_that_only_needed_a_workflow_change_does_not_spend_the_attempt(self) -> None:
+        change = {"files": [".github/workflows/ci.yml"], "patch": "+on: pull_request", "note": ""}
+        marker = {"fix_attempts": {"static": 1}, "fix_rounds": [{"red": ["e2e"]}]}
+        with tempfile.TemporaryDirectory() as tmp:
+            ctx, state, workspace, _ = self.run_job(
+                Path(tmp), outcome(ok=True, sha=None, extra={"workflow_change": change}), red=["static"], marker=marker
+            )
+        workspace.push.assert_not_called()
+        self.assertEqual(state["fix_attempts"], {"static": 1})
+        self.assertEqual(state["fix_rounds"], [{"red": ["e2e"]}])
+        ctx.github.add_labels.assert_any_call(12, NEEDS_HUMAN)
+        self.assertIn("workflow", ctx.github.comment.call_args.args[1])
 
     def test_the_live_review_is_collected_as_a_failed_step_log(self) -> None:
         github = mock.Mock()

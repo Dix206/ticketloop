@@ -8,7 +8,7 @@ branches:
 
 contract: req-ids
 contract_doc: .agents/skills/to-tickets/TICKET_CONTRACT.md
-ticket_types: [impl, fix, journey]
+ticket_types: [impl, fix, journey, security]
 
 merge:
   sub_pr: auto-merge
@@ -126,9 +126,12 @@ skills:
     impl: .agents/skills/implement-ticket
     fix: .agents/skills/implement-ticket
     journey: .agents/skills/journey
+    # Maintenance work without REQ-IDs (a security finding, a runtime upgrade).
+    security: .agents/skills/implement-ticket
   review:
     impl: .agents/skills/review-ticket
     fix: .agents/skills/review-ticket
+    security: .agents/skills/review-ticket
     # How this project writes journeys (page objects, seed helpers) and what a reviewer demands of them.
     journey: .agents/skills/journey-review
 

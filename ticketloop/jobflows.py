@@ -61,6 +61,8 @@ class GateRun:
     rounds: int
     budget_sec: int
     e2e_files: list[str] = field(default_factory=list)
+    # The ticket's type: a maintenance type (security) skips specs coverage.
+    ticket_type: str = ""
     # Set: the tests follow only what changed since this commit (see runner/gate.py `Scope.tests_since`).
     tests_since: str = ""
     # None: the gate's own for `base`, which `verify` reports back.
@@ -212,7 +214,15 @@ def _gate_autofix(j: Job) -> str:
 
 def _gate_verify(j: Job) -> str:
     g = j.g
-    raw = j.box.call("verify", **g.checker(), base=g.base, e2e_files=g.e2e_files, scope=g.scope, tests_since=g.tests_since)
+    raw = j.box.call(
+        "verify",
+        **g.checker(),
+        base=g.base,
+        e2e_files=g.e2e_files,
+        ticket_type=g.ticket_type,
+        scope=g.scope,
+        tests_since=g.tests_since,
+    )
     g.pending_steps += _steps(raw)
     if isinstance(raw.get("scope"), dict):
         g.scope = raw["scope"]
@@ -384,11 +394,19 @@ LOCAL_RECHECK = flow(
 )
 
 
-def _gate(j: Job, *, base: str, context: str, e2e_files: list[str] | None = None, tests_since: str = "") -> None:
+def _gate(j: Job, *, base: str, context: str, e2e_files: list[str] | None = None, ticket_type: str = "", tests_since: str = "") -> None:
     e2e = e2e_files or []
     # A journey run boots the whole stack; the journey ticket gets twice the budget.
     budget = j.config.gate_timeout_sec * (2 if e2e else 1)
-    j.gate = GateRun(base=base, context=context, rounds=j.config.gate_rounds, budget_sec=budget, e2e_files=e2e, tests_since=tests_since)
+    j.gate = GateRun(
+        base=base,
+        context=context,
+        rounds=j.config.gate_rounds,
+        budget_sec=budget,
+        e2e_files=e2e,
+        ticket_type=ticket_type,
+        tests_since=tests_since,
+    )
 
 
 def _leave_gate(j: Job, outcome: str) -> None:
@@ -439,7 +457,7 @@ def _implement_gate(j: Job) -> None:
     e2e = [str(path) for path in _list(j.box.call("epic-journeys").get("files"))] if journey else []
     claims = f", REQ-IDs: {', '.join(i.get('reqs') or []) or '(none)'}" if j.config.spec.contract == "req-ids" else ""
     context = f"Ticket #{i['issue']} ({i['type']}): {i['title']}. Branch `{i['branch']}`, base `{i['base']}`{claims}."
-    _gate(j, base=i["base"], context=context, e2e_files=e2e)
+    _gate(j, base=i["base"], context=context, e2e_files=e2e, ticket_type=str(i["type"]))
 
 
 IMPLEMENT = flow(
@@ -518,7 +536,7 @@ def _review_fix_gate(j: Job) -> None:
     context = f"Review fix on PR #{i['pr']} (ticket #{i['issue']}): branch `{i['head']}`, base `{i['base']}`." + (
         f" REQ-IDs: {i.get('claims')}." if i.get("claims") else ""
     )
-    _gate(j, base=i["base"], context=context)
+    _gate(j, base=i["base"], context=context, ticket_type=str(i.get("type") or ""))
 
 
 REVIEW_FIX = flow(
@@ -558,7 +576,12 @@ def _resolve_check(j: Job) -> str:
 
 def _resolve_gate(j: Job) -> None:
     i = j.inputs
-    _gate(j, base=i["base"], context=f"PR #{i['pr']} after merging `{i['base']}` into `{i['head']}` (conflicts resolved).")
+    _gate(
+        j,
+        base=i["base"],
+        context=f"PR #{i['pr']} after merging `{i['base']}` into `{i['head']}` (conflicts resolved).",
+        ticket_type=str(i.get("type") or ""),
+    )
 
 
 RESOLVE = flow(
@@ -613,7 +636,8 @@ def _branch_review_prepare(j: Job) -> str:
 
 
 def _branch_review_merge(j: Job) -> str:
-    raw = j.box.call("merge", ref=f"origin/{j.config.develop}")
+    base = str(j.inputs.get("base") or j.config.develop)
+    raw = j.box.call("merge", ref=f"origin/{base}")
     if raw.get("merged") is not True:
         # The merge stays in progress: the resolver finishes it, the same one as for a PR.
         j.data["conflicts"] = [str(name) for name in _list(raw.get("conflicts"))]
@@ -629,7 +653,8 @@ def _branch_review_resolver(j: Job) -> str:
 
 
 def _branch_review_resolved(j: Job) -> str:
-    problem = j.box.call("merge-problem", base=j.config.develop).get("problem")
+    base = str(j.inputs.get("base") or j.config.develop)
+    problem = j.box.call("merge-problem", base=base).get("problem")
     if problem:
         # Still a conflict the loop cannot settle: the container is dropped, nothing is pushed; a human looks at it.
         j.fail("conflict", str(problem))
@@ -659,11 +684,12 @@ def _branch_review_commit(j: Job) -> str:
 
 def _branch_review_gate(j: Job) -> None:
     i = j.inputs
-    develop = j.config.develop
+    base = str(i.get("base") or j.config.develop)
     _gate(
         j,
-        base=develop,
-        context=f"Refactoring of {i['subject']} on branch `{i['branch']}` (base `{develop}`).",
+        base=base,
+        context=f"Refactoring of {i['subject']} on branch `{i['branch']}` (base `{base}`).",
+        ticket_type=str(i.get("type") or ""),
         tests_since=str(j.data.get("tests_since") or ""),
     )
 
@@ -727,15 +753,20 @@ def _pr_fix_preflight(j: Job) -> str:
     if problem:
         j.fail("infra", str(problem))
         return "broken"
-    # One budget for the check on develop and the local re-check.
+    # One budget for the check on the base and the local re-check.
     j.data["budget_end"] = time.monotonic() + j.config.gate_timeout_sec
     return "ok"
 
 
 def _pr_fix_preexisting(j: Job) -> str:
-    raw = j.box.call("preexisting", findings=j.data["red"], budget_sec=max(0.0, j.data["budget_end"] - time.monotonic()))
+    raw = j.box.call(
+        "preexisting",
+        findings=j.data["red"],
+        base=str(j.inputs.get("base") or j.config.develop),
+        budget_sec=max(0.0, j.data["budget_end"] - time.monotonic()),
+    )
     if raw.get("timeout"):
-        j.fail("timeout", "Budget spent while checking develop for the same failures.")
+        j.fail("timeout", "Budget spent while checking the base for the same failures.")
         return "timeout"
     if _list(raw.get("findings")):
         j.fail("preexisting", str(raw.get("summary") or ""))

@@ -115,6 +115,8 @@ class Config:
     runs_dir: Path
     logs_dir: Path
     develop: str
+    # Branches a ticket may name as its base (`- base: main`); empty: only the integration branch.
+    hotfix_bases: tuple[str, ...]
     implementer_agent: str
     reviewer_agent: str
     resolver_agent: str
@@ -165,6 +167,14 @@ class Config:
     # Rounds of fixing a PR's open review comments, and fix attempts for one red check (project.Limits).
     comment_rounds: int = 4
     check_fix_attempts: int = 2
+    # PRs these bot authors open into the integration branch are adopted (project.AdoptSpec).
+    adopt_authors: frozenset[str] = frozenset()
+    # Labels that put a ticket and its PR before all other work in the tick (project.ProjectSpec).
+    priority_labels: frozenset[str] = frozenset()
+    # Label set on an adopted PR the loop has not pushed to yet, instead of resolving or updating the branch.
+    adopt_rebase_label: str = "rebase"
+    # Days after which an adopted PR is closed with a comment; the bot recreates it. 0: never.
+    adopt_max_age_days: int = 7
 
 
 def for_project(
@@ -188,6 +198,7 @@ def for_project(
         runs_dir=home / "runs",
         logs_dir=home / "logs",
         develop=spec.integration,
+        hotfix_bases=spec.hotfix_bases,
         implementer_agent=IMPLEMENTER_AGENT,
         reviewer_agent=REVIEWER_AGENT,
         resolver_agent=RESOLVER_AGENT,
@@ -226,4 +237,8 @@ def for_project(
         flows_pr=core.flows_pr and not local_config,
         comment_rounds=spec.limits.comment_rounds,
         check_fix_attempts=spec.limits.check_fix_attempts,
+        adopt_authors=frozenset(spec.adopt.authors),
+        adopt_rebase_label=spec.adopt.rebase_label,
+        adopt_max_age_days=spec.adopt.max_age_days,
+        priority_labels=frozenset(spec.priority_labels),
     )

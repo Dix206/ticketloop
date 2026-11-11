@@ -34,6 +34,7 @@ from ticketloop.model import (
     Action,
     Epic,
     FlowsPullRequest,
+    HotfixMerge,
     PullRequest,
     Snapshot,
     Ticket,
@@ -41,7 +42,7 @@ from ticketloop.model import (
     issue_key,
     pr_key,
 )
-from ticketloop.project import Limits, ProjectSpec
+from ticketloop.project import AdoptSpec, Limits, ProjectSpec
 
 # Mergeable states of a sub-PR the supervisor squashes into its epic (merge.sub_pr: supervisor):
 # `unstable` is a red check nobody requires, `behind` a branch the epic has moved past.
@@ -80,7 +81,11 @@ class Question:
 QUESTIONS: dict[tuple[str, str], Question] = {}
 ACTIONS: dict[tuple[str, str], Callable[..., Action | None]] = {}
 # (workflow, node) → the workflow the step runs.
-STEPS: dict[tuple[str, str], str] = {("tick", "cleanup"): "cleanup", ("tick", "workPR"): "pull-request"}
+STEPS: dict[tuple[str, str], str] = {
+    ("tick", "cleanup"): "cleanup",
+    ("tick", "workPriorityPR"): "pull-request",
+    ("tick", "workPR"): "pull-request",
+}
 
 
 def each(workflow: str, node: str) -> Callable[[Callable[[Env], Iterable[Any]]], Callable[[Env], Iterable[Any]]]:
@@ -134,11 +139,44 @@ SETTINGS: dict[tuple[str, str], Setting] = {
         lambda config: config.spec.sub_pr_merge,
         ProjectSpec.__dataclass_fields__["sub_pr_merge"].default,
     ),
+    ("cleanup", "adoptedStale"): Setting(
+        "adopt.max_age_days",
+        "Days after which an adopted PR is closed; the bot recreates it (0: never)",
+        lambda config: config.adopt_max_age_days,
+        AdoptSpec.max_age_days,
+    ),
+    ("tick", "priorityPR"): Setting(
+        "priority_labels",
+        "Labels that put a ticket and its PR before all other work (empty: no priority)",
+        lambda config: ", ".join(sorted(config.priority_labels)) or "none",
+        "none",
+    ),
+    ("tick", "prioritySubissue"): Setting(
+        "priority_labels",
+        "Labels that put a ticket and its PR before all other work (empty: no priority)",
+        lambda config: ", ".join(sorted(config.priority_labels)) or "none",
+        "none",
+    ),
+    ("tick", "priorityMainIssue"): Setting(
+        "priority_labels",
+        "Labels that put a ticket and its PR before all other work (empty: no priority)",
+        lambda config: ", ".join(sorted(config.priority_labels)) or "none",
+        "none",
+    ),
 }
 
 
 def _marker(item: Any, key: str, default: Any = 0) -> Any:
     return item.marker.get(key, default)
+
+
+def is_priority(env: Env, item: Any) -> bool:
+    """Whether the tick handles this item before all other work: its ticket carries one of `priority_labels`."""
+    if isinstance(item, PullRequest):
+        return item.priority
+    if isinstance(item, Ticket):
+        return bool(item.issue.labels & env.config.priority_labels)
+    return False
 
 
 # ── tick ─────────────────────────────────────────────────────────────────────
@@ -156,8 +194,17 @@ def update_workflow_chart(env: Env, item: Any, trail: list[str]) -> Action:
     return Action("update-workflow-chart", 0)
 
 
+@each("tick", "priorityPR")
+def priority_pull_requests(env: Env) -> list[PullRequest]:
+    return [pr for pr in _workable_pull_requests(env) if pr.priority]
+
+
 @each("tick", "openPR")
 def open_pull_requests(env: Env) -> list[PullRequest]:
+    return [pr for pr in _workable_pull_requests(env) if not pr.priority]
+
+
+def _workable_pull_requests(env: Env) -> list[PullRequest]:
     return [
         pr
         for pr in sorted(env.snapshot.pull_requests, key=lambda pr: pr.number)
@@ -202,8 +249,17 @@ def _ready_for_agent(env: Env, ticket: Ticket) -> bool:
     )
 
 
+@each("tick", "prioritySubissue")
+def priority_subissues(env: Env) -> list[Ticket]:
+    return [ticket for ticket in _ready_subissues(env) if is_priority(env, ticket)]
+
+
 @each("tick", "openSubissues")
 def open_subissues(env: Env) -> list[Ticket]:
+    return [ticket for ticket in _ready_subissues(env) if not is_priority(env, ticket)]
+
+
+def _ready_subissues(env: Env) -> list[Ticket]:
     return [
         ticket
         for ticket in sorted(env.snapshot.tickets, key=lambda ticket: ticket.number)
@@ -214,18 +270,37 @@ def open_subissues(env: Env) -> list[Ticket]:
     ]
 
 
+@do("tick", "implementPrioritySubissue")
+def implement_priority_subissue(env: Env, ticket: Ticket, trail: list[str]) -> Action:
+    return Action("implement-subissue", ticket.number)
+
+
 @do("tick", "implementSubissue")
 def implement_subissue(env: Env, ticket: Ticket, trail: list[str]) -> Action:
     return Action("implement-subissue", ticket.number)
 
 
+@each("tick", "priorityMainIssue")
+def priority_main_issues(env: Env) -> list[Ticket]:
+    return [ticket for ticket in _ready_main_issues(env) if is_priority(env, ticket)]
+
+
 @each("tick", "openMainIssue")
 def open_main_issues(env: Env) -> list[Ticket]:
+    return [ticket for ticket in _ready_main_issues(env) if not is_priority(env, ticket)]
+
+
+def _ready_main_issues(env: Env) -> list[Ticket]:
     return [
         ticket
         for ticket in sorted(env.snapshot.tickets, key=lambda ticket: ticket.number)
         if _ready_for_agent(env, ticket) and ticket.epic_number is None
     ]
+
+
+@do("tick", "implementPriorityMainIssue")
+def implement_priority_main_issue(env: Env, ticket: Ticket, trail: list[str]) -> Action:
+    return Action("implement-issue", ticket.number)
 
 
 @do("tick", "implementMainIssue")
@@ -289,6 +364,26 @@ def close_issue(env: Env, number: int, trail: list[str]) -> Action:
     return Action("close-issue", number)
 
 
+@each("cleanup", "hotfixMerged")
+def merged_hotfixes(env: Env) -> list[HotfixMerge]:
+    """Urgent fixes merged into a hotfix base whose back-merge PR into the integration branch is still missing."""
+    return [
+        merge
+        for merge in sorted(env.snapshot.merged_hotfixes, key=lambda merge: (merge.issue, merge.base))
+        if not env.busy(issue_key(merge.issue))
+    ]
+
+
+@do("cleanup", "backMerge")
+def back_merge(env: Env, merge: HotfixMerge, trail: list[str]) -> Action:
+    return Action(
+        "back-merge",
+        merge.issue,
+        detail=f"`{merge.base}` → `{env.config.develop}`",
+        extra={"base": merge.base, "pr": merge.pull_request},
+    )
+
+
 @each("cleanup", "readyStale")
 def stale_ready(env: Env) -> list[PullRequest]:
     return [
@@ -301,6 +396,30 @@ def stale_ready(env: Env) -> list[PullRequest]:
 @do("cleanup", "unmarkReady")
 def unmark_ready(env: Env, pr: PullRequest, trail: list[str]) -> Action:
     return Action("unmark-ready", pr.number)
+
+
+@each("cleanup", "adoptedStale")
+def adopted_stale(env: Env) -> list[PullRequest]:
+    """Adopted PRs the bot no longer keeps current: close them, it recreates the update on the current base."""
+    days = env.config.adopt_max_age_days
+    if days <= 0:
+        return []
+    oldest = days * 86400
+    return [
+        pr
+        for pr in sorted(env.snapshot.pull_requests, key=lambda pr: pr.number)
+        if pr.adopted
+        and NEEDS_HUMAN not in pr.labels
+        and READY_FOR_MERGE not in pr.labels
+        and not env.busy(pr_key(pr.number))
+        and pr.created_at > 0
+        and env.snapshot.now - pr.created_at > oldest
+    ]
+
+
+@do("cleanup", "closeAdoptedStale")
+def close_adopted_stale(env: Env, pr: PullRequest, trail: list[str]) -> Action:
+    return Action("close-adopted-stale", pr.number, detail=f"older than {env.config.adopt_max_age_days} days")
 
 
 def only_flow_files(pr: FlowsPullRequest) -> bool:
@@ -366,6 +485,20 @@ def conflict(env: Env, pr: PullRequest) -> bool:
     return pr.mergeable_state == "dirty"
 
 
+@when(PR, "adoptConflict")
+def adopt_conflict(env: Env, pr: PullRequest) -> bool:
+    """An adopted PR the loop has not pushed to: the bot rebases its own branch instead of a resolver."""
+    return pr.adopted_untouched
+
+
+@do(PR, "requestRebase")
+def request_rebase(env: Env, pr: PullRequest, trail: list[str]) -> Action | None:
+    label = env.config.adopt_rebase_label
+    if label in pr.labels:
+        return None
+    return Action("request-rebase", pr.number, detail=f"set `{label}`")
+
+
 @when(PR, "resolverLeft")
 def resolver_left(env: Env, pr: PullRequest) -> bool:
     return _marker(pr, "resolver_attempts") < env.config.resolver_attempts
@@ -410,6 +543,12 @@ def human(env: Env, pr: PullRequest, trail: list[str]) -> Action:
 @when(PR, "behind")
 def behind(env: Env, pr: PullRequest) -> bool:
     return pr.behind_base
+
+
+@when(PR, "adoptBehind")
+def adopt_behind(env: Env, pr: PullRequest) -> bool:
+    """An adopted PR behind the integration branch the loop has not pushed to: ask the bot to rebase."""
+    return pr.adopted_untouched
 
 
 @do(PR, "updateBranch")
