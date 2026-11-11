@@ -20,7 +20,7 @@ import yaml
 
 SCHEMA = 1
 CONTRACTS = ("req-ids", "acceptance-criteria")
-TICKET_TYPES = ("impl", "fix", "journey")
+TICKET_TYPES = ("impl", "fix", "journey", "security")
 SUB_PR_MERGES = ("auto-merge", "supervisor")
 GATE_CHECKS = ("static", "related-tests", "diff-coverage", "specs-coverage", "script-checks")
 TEST_RUNNERS = ("jest", "vitest", "playwright")

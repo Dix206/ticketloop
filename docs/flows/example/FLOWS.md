@@ -4,7 +4,7 @@
 
 How the agent loop works in this project, as the core runs it with `.ticketloop/project.yaml`. Generated; changes come from the core or from that file.
 
-- Contract: `req-ids`, ticket types: `impl`, `fix`, `journey`
+- Contract: `req-ids`, ticket types: `impl`, `fix`, `journey`, `security`
 - Sub-PRs into an epic are merged by: `auto-merge`
 - Gate checks: `static`, `related-tests`, `diff-coverage`, `specs-coverage`, `script-checks`
 - Integration branch: `develop`

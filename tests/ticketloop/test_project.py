@@ -80,6 +80,12 @@ class Parse(unittest.TestCase):
         self.assertTrue(any("journey` needs contract `req-ids`" in p for p in found))
         self.assertTrue(any(p.startswith("journeys:") for p in found))
 
+    def test_security_is_a_maintenance_type_needing_its_own_skills(self):
+        spec = project.loads(MINIMAL + "ticket_types: [impl, security]\n")
+        self.assertEqual(spec.ticket_types, ("impl", "security"))
+        found = problems(BARE + "ticket_types: [impl, security]\nskills:\n  implement: a\n  review: {impl: b}\n")
+        self.assertEqual(found, ["skills.review: no skill for ticket type `security`; the core has no review instructions of its own"])
+
     def test_coverage_checks_need_their_script(self):
         found = problems(MINIMAL + "gate:\n  checks: [static, diff-coverage, specs-coverage]\n")
         self.assertIn("gate.diff_coverage_script: required by gate check `diff-coverage`", found)

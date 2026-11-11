@@ -549,6 +549,10 @@ class ReviewSubject(unittest.TestCase):
         github = self.FakeGitHub({5: {"title": "T", "body": "ohne Abschnitt"}})
         self.assertEqual(flows._review_subject(CONFIG, github, 5)[:2], ("impl", "(see the issue)"))
 
+    def test_a_security_ticket_needs_no_reqs(self):
+        github = self.FakeGitHub({11: {"title": "Bump undici", "body": "## Agent\n\n- type: security\n"}})
+        self.assertEqual(flows._review_subject(CONFIG, github, 11)[:2], ("security", "(see the issue)"))
+
 
 class NoteGate(unittest.TestCase):
     def notes(self, gate: dict) -> list[str]:

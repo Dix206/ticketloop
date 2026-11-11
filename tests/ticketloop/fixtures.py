@@ -14,7 +14,7 @@ REQ_SPEC = ProjectSpec(
     apps=(),
     models=Models(implementer="m-impl", reviewer="m-review", resolver="m-resolve", fixer="m"),
     contract="req-ids",
-    ticket_types=("impl", "fix", "journey"),
+    ticket_types=("impl", "fix", "journey", "security"),
     journeys=JourneySpec(app="e2e", glob="apps/e2e/tests/journeys/*.spec.ts"),
 )
 

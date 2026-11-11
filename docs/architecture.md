@@ -222,7 +222,7 @@ A strategy is a core-defined choice with fixed values that a project selects in 
 | Strategy | Values | What it switches |
 | --- | --- | --- |
 | `contract` | `req-ids`, `acceptance-criteria` | the ticket parser and its checks, the inputs of the implementer, the reviewer, the verifier and the describer; how a ticket is built and judged is the project's `implement` and `review` skill |
-| `ticket_types` | a subset of `impl`, `fix`, `journey` | which ticket types are accepted; `journey` needs `req-ids` and adds the epic's journey specs to the gate |
+| `ticket_types` | a subset of `impl`, `fix`, `journey`, `security` | which ticket types are accepted; `journey` needs `req-ids` and adds the epic's journey specs to the gate; `security` is maintenance work without REQ-IDs and skips specs coverage |
 | `merge.sub_pr` | `auto-merge`, `supervisor` | whether GitHub's auto-merge merges a reviewed sub-PR, or the supervisor squash-merges it bound to the reviewed head |
 | `gate.checks` | `static`, `related-tests`, `diff-coverage`, `specs-coverage`, `script-checks` | which checks the gate runs |
 | `lint.warnings_fail` | `true`, `false` | whether an ESLint warning is a finding or only errors are |

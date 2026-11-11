@@ -8,7 +8,7 @@ branches:
 
 contract: acceptance-criteria
 contract_doc: .agents/skills/to-tickets/TICKET_CONTRACT.md
-ticket_types: [impl, fix]
+ticket_types: [impl, fix, security]
 
 merge:
   sub_pr: supervisor
@@ -71,6 +71,7 @@ skills:
   implement:
     impl: .agents/skills/implement-ticket
     fix: .agents/skills/diagnose
+    security: .agents/skills/diagnose
   review: .agents/skills/review-ticket
   fix: .agents/skills/diagnose
 

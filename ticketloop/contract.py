@@ -7,9 +7,11 @@ strategy (project.yaml). Both formats share the `## Agent` section with the tick
 
     ## Agent
 
-    - type: impl            # impl | journey | fix
+    - type: impl            # impl | journey | fix | security
     - reqs: REQ-FOO-001-S1, REQ-FOO-001-S2
     - e2e-reqs: REQ-FOO-002-S1   # impl only: implemented here, proven by the epic's journey
+
+    A `fix` or `security` ticket needs no REQ-IDs: maintenance work implements no requirement.
 
     Epic body: `## Agent` with `- epic: epic/<slug>`, and `## Journeys` (the journey list).
 
@@ -22,7 +24,7 @@ strategy (project.yaml). Both formats share the `## Agent` section with the tick
 
     ## Agent
 
-    - type: impl            # impl | fix
+    - type: impl            # impl | fix | security
 
     Epic body: the PRD, `## Live verification` (the flows to drive at the epic's end), and
     `## Agent` with `- epic: epic/<slug>`.
@@ -36,7 +38,9 @@ from dataclasses import dataclass
 
 REQ_IDS = "req-ids"
 ACCEPTANCE_CRITERIA = "acceptance-criteria"
-TICKET_TYPES = ("impl", "journey", "fix")
+TICKET_TYPES = ("impl", "journey", "fix", "security")
+# Types that are maintenance work rather than spec work: no specs coverage in the gate.
+SPEC_FREE_TYPES = ("security",)
 _FIELD = re.compile(r"^\s*[-*]\s*([a-z0-9-]+)\s*:\s*(.+?)\s*$", re.MULTILINE)
 _REQ = re.compile(r"REQ-[A-Z0-9-]+")
 _CHECKBOX = re.compile(r"^\s*[-*]\s*\[[ xX]\]\s*(.+?)\s*$", re.MULTILINE)
@@ -134,7 +138,7 @@ def task_branch(number: int, title: str, ticket_type: str, epic_branch: str | No
     if epic_branch:
         prefix = "task"
     else:
-        prefix = "fix" if ticket_type == "fix" else "feature"
+        prefix = "fix" if ticket_type in ("fix", "security") else "feature"
     return f"{prefix}/{number}-{slugify(title)}"
 
 

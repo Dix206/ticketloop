@@ -259,6 +259,10 @@ class ScopeFor(unittest.TestCase):
         self.assertFalse(gate.scope_for("epic/x").specs)
         self.assertEqual(gate.Scope.from_dict(gate.scope_for("develop", ("j.spec.ts",)).to_dict()).e2e_files, ("j.spec.ts",))
 
+    def test_maintenance_tickets_skip_specs_coverage(self):
+        self.assertFalse(gate.scope_for("develop", ticket_type="security").specs)
+        self.assertTrue(gate.scope_for("develop", ticket_type="fix").specs)
+
     def test_the_commit_a_refactoring_started_from_survives_the_round_trip_to_the_runner(self):
         scope = dataclasses.replace(gate.scope_for("develop"), coverage=False, tests_since="abc123")
         self.assertEqual(gate.Scope.from_dict(scope.to_dict()), scope)

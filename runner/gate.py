@@ -38,6 +38,10 @@ from runner.shell import log, run
 REPORT_INLINE_MAX = 40_000
 
 
+# Ticket types that are maintenance work rather than spec work: specs coverage does not apply.
+SPEC_FREE_TYPES = ("security",)
+
+
 @dataclass(frozen=True)
 class Scope:
     """What the gate checks beyond the static checks and related tests of the change."""
@@ -325,17 +329,17 @@ def _wide_reason(mode: str, triggers: list[str]) -> str:
     return f"related tests only: {named} can reach every test, the rest is CI's on the PR"
 
 
-def scope_for(base: str, e2e_files: tuple[str, ...] = ()) -> Scope:
+def scope_for(base: str, e2e_files: tuple[str, ...] = (), ticket_type: str = "") -> Scope:
     """What the task gate checks besides static checks and related tests, from the project's gate checks.
 
     The epic's specs land on epic/<slug> up front, so its scenarios are only all covered once its
     last ticket is in: task branches skip specs coverage; the epic end and every standalone
-    ticket run it.
+    ticket run it, except maintenance tickets (a security finding implements no scenario).
     """
     checks_ = P.active().gate_checks
     return Scope(
         coverage="diff-coverage" in checks_,
-        specs="specs-coverage" in checks_ and not base.startswith("epic/"),
+        specs="specs-coverage" in checks_ and not base.startswith("epic/") and ticket_type not in SPEC_FREE_TYPES,
         e2e_files=e2e_files,
     )
 

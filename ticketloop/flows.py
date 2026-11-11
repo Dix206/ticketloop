@@ -477,7 +477,7 @@ def _implement(ctx: Context, number: int, *, subissue: bool) -> None:
                     kind="branch-review",
                     key=finish_key,
                     step="finish",
-                    inputs={"branch": branch, "subject": f"ticket #{number}", "slug": branch.split("/", 1)[-1]},
+                    inputs={"branch": branch, "subject": f"ticket #{number}", "slug": branch.split("/", 1)[-1], "type": parsed.type},
                     log_path=ctx.log_path(finish_key),
                 )
                 # The finish's outcome is the job's; what the implementation held back of the workflows stays in it.
@@ -792,6 +792,19 @@ def _claims_of(config: Config, github: GitHub, issue: int | None) -> str:
         return ""  # an epic is no ticket: it claims nothing of its own
 
 
+def _type_of(config: Config, github: GitHub, issue: int | None) -> str:
+    """The ticket's type for the gate; empty when it cannot be read."""
+    if issue is None:
+        return ""
+    body = github.issue(issue).get("body")
+    if not isinstance(body, str):
+        return ""
+    try:
+        return _parse(config, body).type
+    except contract.ContractError:
+        return ""
+
+
 # ── fix-comments ─────────────────────────────────────────────────────────────
 
 
@@ -839,6 +852,7 @@ def fix_comments(ctx: Context, number: int, *, box: sandbox.Box | None = None) -
                 "issue": issue,
                 "head": head,
                 "base": base,
+                "type": _type_of(config, github, issue),
                 "claims": _claims_of(config, github, issue),
                 "findings": _comment_findings(github, number, threads, review_red=review_red),
             },
@@ -897,12 +911,13 @@ def resolve(ctx: Context, number: int) -> None:
     log_path = ctx.log_path(f"resolve-{key}")
 
     workspace.fetch(config)
+    issue = _pr_owner(github, head, number)
     outcome = run_in_container(
         ctx,
         kind="resolve",
         key=f"resolve-{key}",
         job_id=f"resolve.{key}",
-        inputs={"pr": number, "issue": _pr_owner(github, head, number), "head": head, "base": base},
+        inputs={"pr": number, "issue": issue, "head": head, "base": base, "type": _type_of(config, github, issue)},
         log_path=log_path,
     )
     if outcome.kind == "unresolved":

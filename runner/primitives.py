@@ -202,7 +202,7 @@ def verify(job: Job, payload: dict[str, Any]) -> dict[str, Any]:
     if isinstance(raw_scope, dict):
         scope = gate.Scope.from_dict(raw_scope)
     else:
-        scope = gate.scope_for(str(payload.get("base") or ""), tuple(payload.get("e2e_files") or ()))
+        scope = gate.scope_for(str(payload.get("base") or ""), tuple(payload.get("e2e_files") or ()), str(payload.get("ticket_type") or ""))
         if payload.get("tests_since"):
             # The tickets of this branch passed their own gates, diff coverage included: only the tests of what changed since run.
             scope = replace(scope, coverage=False, tests_since=str(payload["tests_since"]))

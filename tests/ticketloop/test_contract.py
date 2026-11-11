@@ -61,6 +61,14 @@ class TicketContract(unittest.TestCase):
         with self.assertRaises(contract.ContractError):
             contract.parse_ticket("## Agent\n\n- type: journey\n- reqs: REQ-A-001-S1\n- e2e-reqs: REQ-A-002-S1\n")
 
+    def test_security_needs_no_reqs(self):
+        parsed = contract.parse_ticket("## Agent\n\n- type: security\n")
+        self.assertEqual((parsed.type, parsed.reqs, parsed.e2e_reqs), ("security", (), ()))
+
+    def test_security_takes_no_e2e_reqs(self):
+        with self.assertRaises(contract.ContractError):
+            contract.parse_ticket("## Agent\n\n- type: security\n- e2e-reqs: REQ-A-002-S1\n")
+
     def test_epic_branch(self):
         self.assertEqual(contract.parse_epic_branch("## Agent\n\n- epic: epic/live-checks\n"), "epic/live-checks")
         with self.assertRaises(contract.ContractError):
@@ -76,6 +84,7 @@ class TicketContract(unittest.TestCase):
         self.assertEqual(contract.task_branch(5, "Bug", "fix", "epic/x"), "task/5-bug")
         self.assertEqual(contract.task_branch(5, "Bug", "fix", None), "fix/5-bug")
         self.assertEqual(contract.task_branch(6, "Neu", "impl", None), "feature/6-neu")
+        self.assertEqual(contract.task_branch(7, "Bump undici", "security", None), "fix/7-bump-undici")
         self.assertEqual(contract.issue_number_of_branch("fix/5-bug"), 5)
         self.assertEqual(contract.issue_number_of_branch("feature/6-neu"), 6)
 
@@ -84,13 +93,18 @@ class AcceptanceCriteria(unittest.TestCase):
     BODY = "Context.\n\n## Acceptance criteria\n\n- [ ] A user sees X\n- [x] (live) Y happens in the app\n\n## Agent\n\n- type: impl\n"
 
     def parse(self, body: str):
-        return contract.parse_ticket(body, contract.ACCEPTANCE_CRITERIA, ("impl", "fix"))
+        return contract.parse_ticket(body, contract.ACCEPTANCE_CRITERIA, ("impl", "fix", "security"))
 
     def test_criteria_are_read_from_their_checkboxes(self):
         parsed = self.parse(self.BODY)
         self.assertEqual(parsed.criteria, ("A user sees X", "(live) Y happens in the app"))
         self.assertEqual(parsed.deliverables, parsed.criteria)
         self.assertEqual(parsed.reqs, ())
+
+    def test_security_needs_criteria_but_no_reqs(self):
+        parsed = self.parse(self.BODY.replace("type: impl", "type: security"))
+        self.assertEqual((parsed.type, parsed.reqs), ("security", ()))
+        self.assertEqual(parsed.criteria, ("A user sees X", "(live) Y happens in the app"))
 
     def test_a_ticket_without_criteria_breaks_the_contract(self):
         with self.assertRaises(contract.ContractError):

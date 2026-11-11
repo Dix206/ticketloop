@@ -98,7 +98,7 @@ so a typo never falls back to a default silently, and `validate` reports every p
 | `branches.protected` | `[develop, main]` | Branches the agents are told never to commit or push to. |
 | `contract` | `acceptance-criteria` | Ticket format: `acceptance-criteria` or `req-ids`; see [ticket format](#ticket-format). |
 | `contract_doc` | empty | Path of the project's ticket format document; named in the comment on a rejected ticket. |
-| `ticket_types` | `[impl, fix]` | Accepted ticket types, a subset of `impl`, `fix`, `journey`. `journey` needs `contract: req-ids` and `journeys`. |
+| `ticket_types` | `[impl, fix]` | Accepted ticket types, a subset of `impl`, `fix`, `journey`, `security`. `journey` needs `contract: req-ids` and `journeys`; `security` is maintenance work without REQ-IDs. |
 | `merge.sub_pr` | `auto-merge` | Who merges a reviewed sub-PR into its epic branch: GitHub's auto-merge (`auto-merge`, for rulesets that require `agent-review` on `epic/**`) or the supervisor (`supervisor`, a squash merge bound to the reviewed head). |
 | `lint.warnings_fail` | `false` | `true`: an ESLint warning is a finding (pair it with `--max-warnings=0`). `false`: only files with errors are. |
 | `script_checks` | empty | Name to script path (from `gate.trusted_paths`); run by the gate check `script-checks`. |
@@ -281,7 +281,7 @@ proven by the live verification.
 
 ## Agent
 
-- type: impl            # impl | fix
+- type: impl            # impl | fix | security
 ```
 
 `contract: req-ids`: the ticket names scenarios of the project's specification by ID. `e2e-reqs`
@@ -290,10 +290,14 @@ exist for `impl` only: scenarios this ticket implements and the epic's journey t
 ```markdown
 ## Agent
 
-- type: impl            # impl | fix | journey
+- type: impl            # impl | fix | journey | security
 - reqs: REQ-FOO-001-S1, REQ-FOO-001-S2
 - e2e-reqs: REQ-FOO-002-S1
 ```
+
+A `fix` or `security` ticket needs no `reqs`: maintenance work implements no requirement. `security`
+is the type for findings and upgrades (a CVE bump, a runtime upgrade) and skips `specs-coverage`
+in the gate, like `fix` it gets a `fix/<number>-<slug>` branch when it has no epic.
 
 An epic is an issue with native GitHub sub-issues and is never pulled itself. Its `## Agent`
 section names the epic branch as `- epic: epic/<slug>`. With `acceptance-criteria`, the epic's body
