@@ -50,6 +50,22 @@ class Parse(unittest.TestCase):
         self.assertEqual(spec.adopt.authors, ())
         self.assertEqual((spec.adopt.rebase_label, spec.adopt.max_age_days), ("rebase", 7))
 
+    def test_hotfix_bases_allow_tickets_to_name_their_base(self):
+        spec = project.loads(MINIMAL + "branches:\n  hotfix_bases: [main, release/1.x]\n")
+        self.assertEqual(spec.hotfix_bases, ("main", "release/1.x"))
+        self.assertEqual(project.loads(MINIMAL).hotfix_bases, ())
+
+    def test_priority_labels_put_their_tickets_before_all_other_work(self):
+        spec = project.loads(MINIMAL + "priority_labels: [security, urgent]\n")
+        self.assertEqual(spec.priority_labels, ("security", "urgent"))
+        self.assertEqual(project.loads(MINIMAL).priority_labels, ())
+        self.assertTrue(any("priority_labels" in p for p in problems(MINIMAL + "priority_labels: ['']\n")))
+        self.assertTrue(any("priority_labels" in p for p in problems(MINIMAL + "priority_labels: security\n")))
+
+    def test_a_hotfix_base_must_be_a_branch_and_not_the_integration_branch(self):
+        self.assertTrue(any("branches.hotfix_bases" in p for p in problems(MINIMAL + "branches:\n  hotfix_bases: ['main ..evil']\n")))
+        self.assertTrue(any("integration branch" in p for p in problems(MINIMAL + "branches:\n  hotfix_bases: [develop]\n")))
+
     def test_adopted_bots_are_configured_with_their_rebase_label_and_staleness(self):
         spec = project.loads(MINIMAL + "adopt:\n  authors: ['renovate[bot]']\n  rebase_label: renovate-rebase\n  max_age_days: 3\n")
         self.assertEqual((spec.adopt.authors, spec.adopt.rebase_label, spec.adopt.max_age_days), (("renovate[bot]",), "renovate-rebase", 3))

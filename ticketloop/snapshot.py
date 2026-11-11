@@ -19,10 +19,12 @@ from ticketloop.model import (
     RUNNING,
     Epic,
     FlowsPullRequest,
+    HotfixMerge,
     Issue,
     PullRequest,
     Snapshot,
     Ticket,
+    backmerge_target,
 )
 
 
@@ -61,7 +63,13 @@ def _timestamp(value: Any) -> float:
 
 
 def _pull_request(
-    github: GitHub, config: Config, raw: dict[str, Any], detail: dict[str, Any], *, epic_number: int | None = None
+    github: GitHub,
+    config: Config,
+    raw: dict[str, Any],
+    detail: dict[str, Any],
+    *,
+    epic_number: int | None = None,
+    priority: bool = False,
 ) -> PullRequest:
     """Any PR the loop works on: a task into its epic, a task or the epic into develop; `raw` from the PR list (or the detail itself)."""
     head, base, sha = raw["head"]["ref"], raw["base"]["ref"], raw["head"]["sha"]
@@ -79,8 +87,8 @@ def _pull_request(
         review_state=statuses.get(REVIEW_CONTEXT),
         issue_number=contract.issue_number_of_branch(head),
         marker=state,
-        # A PR into develop is behind it when its ruleset is strict, and cannot merge.
-        behind_base=base == config.develop and github.behind_by(base=base, head=head) > 0,
+        # A PR into develop (or into a hotfix base) is behind it when its ruleset is strict, and cannot merge.
+        behind_base=base in (config.develop, *config.hotfix_bases) and github.behind_by(base=base, head=head) > 0,
         checks=github.pr_checks(raw["number"], sha),
         epic_number=epic_number,
         open_threads=github.open_thread_count(raw["number"]),
@@ -88,6 +96,7 @@ def _pull_request(
         author=author,
         created_at=_timestamp(raw.get("created_at") or detail.get("created_at")),
         adopted=author in config.adopt_authors,
+        priority=priority,
     )
 
 
@@ -124,12 +133,15 @@ def _epic(github: GitHub, issue: Issue, pr: PullRequest | None, merged_prs: set[
 def pull_request(github: GitHub, config: Config, number: int) -> PullRequest:
     """One PR as build() would see it, read afresh (engine.next_step)."""
     detail = github.pull_request(number)
-    return _pull_request(github, config, detail, detail)
+    issue_number = contract.issue_number_of_branch(detail["head"]["ref"])
+    priority = issue_number is not None and bool(_issue(github.issue(issue_number)).labels & config.priority_labels)
+    return _pull_request(github, config, detail, detail, priority=priority)
 
 
 def build(github: GitHub, config: Config, live_jobs: frozenset[str]) -> Snapshot:
     open_issues = [_issue(raw) for raw in github.open_issues()]
     open_numbers = {issue.number for issue in open_issues}
+    labels_by_number = {issue.number: issue.labels for issue in open_issues}
     epic_issues = [issue for issue in open_issues if _is_epic(issue)]
     epic_by_branch: dict[str, Issue] = {}
     for issue in epic_issues:
@@ -141,7 +153,8 @@ def build(github: GitHub, config: Config, live_jobs: frozenset[str]) -> Snapshot
     flows_prs: list[FlowsPullRequest] = []
     epic_prs: dict[str, PullRequest] = {}
     pr_issue_numbers: set[int] = set()
-    for raw in github.open_pull_requests():
+    open_prs = github.open_pull_requests()
+    for raw in open_prs:
         head, base = raw["head"]["ref"], raw["base"]["ref"]
         issue_number = contract.issue_number_of_branch(head)
         if head.startswith("epic/") and base == config.develop:
@@ -154,17 +167,31 @@ def build(github: GitHub, config: Config, live_jobs: frozenset[str]) -> Snapshot
         if head == FLOWS_BRANCH and base == config.develop:
             flows_prs.append(_flows_pull_request(github, raw))
             continue
+        if backmerge_target(head) is not None and base == config.develop:
+            # A merged hotfix base on its way into the integration branch: a PR like any other,
+            # with the supervisor's own branch as its head.
+            pull_requests.append(_pull_request(github, config, raw, github.pull_request(raw["number"])))
+            continue
         author = str((raw.get("user") or {}).get("login") or "")
         if author in config.adopt_authors and base == config.develop:
             # A bot's PR the loop adopts although no ticket branch names an issue.
             pull_requests.append(_pull_request(github, config, raw, github.pull_request(raw["number"])))
             continue
-        if issue_number is None or not (base.startswith("epic/") or base == config.develop):
+        if issue_number is None or not (base.startswith("epic/") or base == config.develop or base in config.hotfix_bases):
             continue
         pr_issue_numbers.add(issue_number)
-        pull_requests.append(_pull_request(github, config, raw, github.pull_request(raw["number"])))
+        pull_requests.append(
+            _pull_request(
+                github,
+                config,
+                raw,
+                github.pull_request(raw["number"]),
+                priority=bool(labels_by_number.get(issue_number, frozenset()) & config.priority_labels),
+            )
+        )
 
-    recently_merged = github.recently_merged()
+    recently_closed = github.recently_closed()
+    recently_merged = [raw for raw in recently_closed if raw.get("merged_at")]
     merged_prs = {raw["number"] for raw in recently_merged}
     epics: list[Epic] = []
     epic_branches: dict[int, str | None] = {}
@@ -179,7 +206,7 @@ def build(github: GitHub, config: Config, live_jobs: frozenset[str]) -> Snapshot
             continue
         parsed, error = None, None
         try:
-            parsed = contract.parse_ticket(issue.body, config.spec.contract, config.spec.ticket_types)
+            parsed = contract.parse_ticket(issue.body, config.spec.contract, config.spec.ticket_types, config.hotfix_bases)
         except contract.ContractError as exc:
             error = str(exc)
         parent = github.parent(issue.number)
@@ -206,11 +233,27 @@ def build(github: GitHub, config: Config, live_jobs: frozenset[str]) -> Snapshot
             )
         )
 
+    hotfix_bases = set(config.hotfix_bases)
+    # A merged hotfix PR is done with once a PR (open, merged or closed) carries it into the integration branch.
+    carried = {target for raw in [*open_prs, *recently_merged] if (target := backmerge_target(raw["head"]["ref"])) is not None}
+    merged_hotfixes = sorted(
+        {
+            HotfixMerge(issue=number, base=raw["base"]["ref"], pull_request=raw["number"])
+            for raw in recently_merged
+            if raw["base"]["ref"] in hotfix_bases
+            and (number := contract.issue_number_of_branch(raw["head"]["ref"])) is not None
+            and raw["number"] not in carried
+            and number not in pr_issue_numbers
+        },
+        key=lambda merge: (merge.issue, merge.base),
+    )
     merged_open = sorted(
         {
             number
             for raw in recently_merged
-            if (number := contract.issue_number_of_branch(raw["head"]["ref"])) in open_numbers and number not in pr_issue_numbers
+            if raw["base"]["ref"] not in hotfix_bases
+            and (number := contract.issue_number_of_branch(raw["head"]["ref"])) in open_numbers
+            and number not in pr_issue_numbers
         }
     )
     return Snapshot(
@@ -221,6 +264,7 @@ def build(github: GitHub, config: Config, live_jobs: frozenset[str]) -> Snapshot
         live_jobs=live_jobs,
         now=time.time(),
         flows_pull_requests=tuple(flows_prs),
+        merged_hotfixes=tuple(merged_hotfixes),
     )
 
 
@@ -274,6 +318,7 @@ def to_json(snap: Snapshot) -> dict[str, Any]:
         "now": snap.now,
         "flows_pull_requests": [{**dataclasses.asdict(value), "labels": sorted(value.labels)} for value in snap.flows_pull_requests],
         "flows_outdated": snap.flows_outdated,
+        "merged_hotfixes": [dataclasses.asdict(value) for value in snap.merged_hotfixes],
     }
 
 
@@ -293,6 +338,7 @@ def from_json(data: dict[str, Any]) -> Snapshot:
                 reqs=tuple(parsed.get("reqs") or ()),
                 e2e_reqs=tuple(parsed.get("e2e_reqs") or ()),
                 criteria=tuple(parsed.get("criteria") or ()),
+                base=str(parsed.get("base") or ""),
             )
             if parsed
             else None,
@@ -331,4 +377,5 @@ def from_json(data: dict[str, Any]) -> Snapshot:
             for raw in data.get("flows_pull_requests", [])
         ),
         flows_outdated=bool(data.get("flows_outdated", False)),
+        merged_hotfixes=tuple(HotfixMerge(**raw) for raw in data.get("merged_hotfixes", [])),
     )

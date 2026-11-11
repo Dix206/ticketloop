@@ -636,7 +636,8 @@ def _branch_review_prepare(j: Job) -> str:
 
 
 def _branch_review_merge(j: Job) -> str:
-    raw = j.box.call("merge", ref=f"origin/{j.config.develop}")
+    base = str(j.inputs.get("base") or j.config.develop)
+    raw = j.box.call("merge", ref=f"origin/{base}")
     if raw.get("merged") is not True:
         # The merge stays in progress: the resolver finishes it, the same one as for a PR.
         j.data["conflicts"] = [str(name) for name in _list(raw.get("conflicts"))]
@@ -652,7 +653,8 @@ def _branch_review_resolver(j: Job) -> str:
 
 
 def _branch_review_resolved(j: Job) -> str:
-    problem = j.box.call("merge-problem", base=j.config.develop).get("problem")
+    base = str(j.inputs.get("base") or j.config.develop)
+    problem = j.box.call("merge-problem", base=base).get("problem")
     if problem:
         # Still a conflict the loop cannot settle: the container is dropped, nothing is pushed; a human looks at it.
         j.fail("conflict", str(problem))
@@ -682,11 +684,11 @@ def _branch_review_commit(j: Job) -> str:
 
 def _branch_review_gate(j: Job) -> None:
     i = j.inputs
-    develop = j.config.develop
+    base = str(i.get("base") or j.config.develop)
     _gate(
         j,
-        base=develop,
-        context=f"Refactoring of {i['subject']} on branch `{i['branch']}` (base `{develop}`).",
+        base=base,
+        context=f"Refactoring of {i['subject']} on branch `{i['branch']}` (base `{base}`).",
         ticket_type=str(i.get("type") or ""),
         tests_since=str(j.data.get("tests_since") or ""),
     )
@@ -751,15 +753,20 @@ def _pr_fix_preflight(j: Job) -> str:
     if problem:
         j.fail("infra", str(problem))
         return "broken"
-    # One budget for the check on develop and the local re-check.
+    # One budget for the check on the base and the local re-check.
     j.data["budget_end"] = time.monotonic() + j.config.gate_timeout_sec
     return "ok"
 
 
 def _pr_fix_preexisting(j: Job) -> str:
-    raw = j.box.call("preexisting", findings=j.data["red"], budget_sec=max(0.0, j.data["budget_end"] - time.monotonic()))
+    raw = j.box.call(
+        "preexisting",
+        findings=j.data["red"],
+        base=str(j.inputs.get("base") or j.config.develop),
+        budget_sec=max(0.0, j.data["budget_end"] - time.monotonic()),
+    )
     if raw.get("timeout"):
-        j.fail("timeout", "Budget spent while checking develop for the same failures.")
+        j.fail("timeout", "Budget spent while checking the base for the same failures.")
         return "timeout"
     if _list(raw.get("findings")):
         j.fail("preexisting", str(raw.get("summary") or ""))

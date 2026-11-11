@@ -51,6 +51,7 @@ What the tick does for a project, from top to bottom. The diagram is the specifi
 Rules of the machine (`ticketloop/engine.py`):
 
 - A question that concerns several items (open PRs, epics, issues) applies to **every** matching item in turn, smallest number first. The item's path ends at its action or its job. Only then does the tick go on with `no`.
+- Priority work comes first: a PR of a ticket whose labels include one of `priority_labels`, and such a ticket itself, are asked before every other PR, epic and issue; among themselves the same order holds. A running job is not interrupted: with every slot busy, the priority item takes the next free slot.
 - An action without a slot (orange in the picture) always runs. A job starts only if a slot is free; otherwise it counts as "nothing to do". With one slot (the default) the tick ends with the first job.
 - A sub-workflow (double frame) is a diagram of its own. If it ends with "nothing to do", the tick goes on with the next question.
 
@@ -71,7 +72,23 @@ flowchart LR
     updateWorkflowChart --> cleanup
 
     cleanup[["Cleanup"]]
-    cleanup --> openPR
+    cleanup --> priorityPR
+
+    priorityPR{"Open PR of a ticket<br/>with a priority label?"}
+    workPriorityPR[["Handle PR"]]
+    priorityPR -. yes .-> workPriorityPR
+    priorityPR -. no .-> prioritySubissue
+    workPriorityPR -. nothing to do .-> prioritySubissue
+
+    prioritySubissue{"Open priority<br/>sub-issue of an epic<br/>that is ready for<br/>agent?"}
+    implementPrioritySubissue("Implement priority sub-issue: Job implement-subissue")
+    prioritySubissue -. yes .-> implementPrioritySubissue
+    prioritySubissue -. no .-> priorityMainIssue
+
+    priorityMainIssue{"Open priority issue<br/>without parent and<br/>without sub-issues<br/>that is ready for<br/>agent?"}
+    implementPriorityMainIssue("Implement priority main issue: Job implement-issue")
+    priorityMainIssue -. yes .-> implementPriorityMainIssue
+    priorityMainIssue -. no .-> openPR
 
     openPR{"Open PR without<br/>needs-human and<br/>without an active<br/>runner?"}
     workPR[["Handle PR"]]
@@ -94,13 +111,15 @@ flowchart LR
     openMainIssue -. yes .-> implementMainIssue
     openMainIssue -. no .-> nothing
     nothing(("Nothing to do"))
+    click implementPrioritySubissue "#implement-subissue" "implement-subissue"
+    click implementPriorityMainIssue "#implement-issue" "implement-issue"
     click finishEpic "#epic-finish" "epic-finish"
     click implementSubissue "#implement-subissue" "implement-subissue"
     click implementMainIssue "#implement-issue" "implement-issue"
-    class workflowChanges,openPR,epicToFinish,openSubissues,openMainIssue ask
-    class finishEpic,implementSubissue,implementMainIssue job
+    class workflowChanges,priorityPR,prioritySubissue,priorityMainIssue,openPR,epicToFinish,openSubissues,openMainIssue ask
+    class implementPrioritySubissue,implementPriorityMainIssue,finishEpic,implementSubissue,implementMainIssue job
     class updateWorkflowChart action
-    class cleanup,workPR foreign
+    class cleanup,workPriorityPR,workPR foreign
     class nothing ended
 ```
 
@@ -108,33 +127,48 @@ The jobs take care of everything else themselves:
 
 - `epic-finish`: creates the epic PR and reworks the code. If it has tried twice without a PR, it sets `needs-human`.
 - `implement-subissue`: creates the epic branch from the integration branch if it is missing, implements from the epic branch and opens the PR into the epic. There is no branch review here; the epic PR does that later.
-- `implement-issue`: implements from the integration branch, then does branch review and refactoring, and only then opens the PR into the integration branch.
+- `implement-issue`: implements from the integration branch (or the ticket's `- base:`, a hotfix base), then does branch review and refactoring, and only then opens the PR into that base.
 
 **Conditions of the questions**
 
-"Ready for the agent" means in the two issue questions: label `agent:ready`, contract valid (Cleanup has checked it), no open blocker (no open "blocked by" dependency), no open PR for the issue, no `needs-human`, no job on it, the model not paused (rate limit) and the latest retry time (`retry_after`) reached.
+"Ready for the agent" means in the issue questions: label `agent:ready`, contract valid (Cleanup has checked it), no open blocker (no open "blocked by" dependency), no open PR for the issue, no `needs-human`, no job on it, the model not paused (rate limit) and the latest retry time (`retry_after`) reached.
 
 | Node | Conditions |
 |---|---|
 | `workflowChanges` | The workflow picture that the core draws with the project's configuration differs from the one on the integration branch, or an outdated proposal (branch and PR) is still open. |
-| `openPR` | The PR is open and belongs to an issue (task branch, standalone branch or epic branch). It has no label `needs-human`, and no job is running for it. Several matches: in turn, smallest PR number first. |
+| `priorityPR` | The PR is open, belongs to a ticket whose labels include one of `priority_labels`, has no label `needs-human`, and no job is running for it. Several matches: in turn, smallest PR number first. |
+| `prioritySubissue` | Ready for the agent, has a parent issue (an epic) with a valid branch name and not `needs-human`, and the ticket carries one of `priority_labels`. Several matches: smallest number first. |
+| `priorityMainIssue` | Ready for the agent, has neither parent nor sub-issues, and carries one of `priority_labels`. Several matches: smallest number first. |
+| `openPR` | The PR is open, belongs to an issue (task branch, standalone branch or epic branch), and is not priority work. It has no label `needs-human`, and no job is running for it. Several matches: in turn, smallest PR number first. |
 | `epicToFinish` | The issue has sub-issues and **all** are closed. There is no PR from the epic branch to the integration branch yet and no merged one. It has a valid branch name, is not `needs-human`, has no open "blocked by" dependency, and no job is running on it. Several matches: smallest number first. |
-| `openSubissues` | Ready for the agent, has a parent issue (an epic), and this epic has a valid branch name and is not `needs-human`. Whether the epic branch already exists does not matter: the job creates it. Several matches: smallest number first. |
-| `openMainIssue` | Ready for the agent, has neither parent nor sub-issues. Several matches: smallest number first. |
+| `openSubissues` | Ready for the agent, has a parent issue (an epic), and this epic has a valid branch name and is not `needs-human`; not priority work. Whether the epic branch already exists does not matter: the job creates it. Several matches: smallest number first. |
+| `openMainIssue` | Ready for the agent, has neither parent nor sub-issues; not priority work. Several matches: smallest number first. |
 
 **Effect of actions and jobs**
 
 | Node | Effect |
 |---|---|
 | `updateWorkflowChart` | Proposes the drawn workflow picture on the branch `ticketloop/flows` (`FLOWS.md`, `FLOWS.html`, `mermaid.min.js`) and keeps exactly one PR open for it, which a human merges. If the picture on the integration branch is already current, PR and branch are removed again. |
+| `implementPrioritySubissue` | Starts `implement-subissue`, as for a non-priority sub-issue; the job takes the next free slot before all other work. |
+| `implementPriorityMainIssue` | Starts `implement-issue`, as for a non-priority main issue; the job takes the next free slot before all other work. |
 | `finishEpic` | Starts `epic-finish`: the epic PR is opened only after refactoring and the hard gate. On the epic, `finish_attempts` goes up; after two attempts without a PR it gets `needs-human`. |
 | `implementSubissue` | Starts `implement-subissue`: removes `agent:ready`, sets `agent:running` and comments on the run. The branch comes from the epic branch (created if needed), the result is a PR into the epic. If the run fails, the issue gets `needs-human` and a postmortem comment; if it hits the model limit, it goes back into the queue (`agent:ready`, `retry_after`). |
-| `implementMainIssue` | Starts `implement-issue`: like the sub-issue, but the branch comes from the integration branch. The branch is refactored and checked before the PR, and the PR goes into the integration branch. |
+| `implementMainIssue` | Starts `implement-issue`: like the sub-issue, but the branch comes from the integration branch, or from the base the ticket names (`- base: main`, only a `branches.hotfix_bases` branch). The branch is refactored and checked before the PR, and the PR goes into that base. After a hotfix PR is merged, Cleanup opens its back-merge into the integration branch. |
+
+**Settings**
+
+| Node | Setting | Value | Meaning |
+|---|---|---|---|
+| `priorityPR` | `priority_labels` | none | Labels that put a ticket and its PR before all other work (empty: no priority) |
+| `prioritySubissue` | `priority_labels` | none | Labels that put a ticket and its PR before all other work (empty: no priority) |
+| `priorityMainIssue` | `priority_labels` | none | Labels that put a ticket and its PR before all other work (empty: no priority) |
 
 **Jobs**
 
 | Node | Job | Models | Counters | Time limit | Chaining | Container |
 |---|---|---|---|---|---|---|
+| `implementPrioritySubissue` | `implement-subissue` | implementer `opencode-go/deepseek-v4.1-flash`, fixer `opencode-go/deepseek-v4.1-flash` | none | 9 h | none | `sync` → `implement` |
+| `implementPriorityMainIssue` | `implement-issue` | implementer `opencode-go/deepseek-v4.1-flash`, fixer `opencode-go/deepseek-v4.1-flash`, branch_reviewer `opus` | none | 18 h | two agent steps in one container | `implement` → `branch-review` |
 | `finishEpic` | `epic-finish` | branch_reviewer `opus`, fixer `opencode-go/deepseek-v4.1-flash` | `finish_attempts` | 9 h | none | `branch-review` |
 | `implementSubissue` | `implement-subissue` | implementer `opencode-go/deepseek-v4.1-flash`, fixer `opencode-go/deepseek-v4.1-flash` | none | 9 h | none | `sync` → `implement` |
 | `implementMainIssue` | `implement-issue` | implementer `opencode-go/deepseek-v4.1-flash`, fixer `opencode-go/deepseek-v4.1-flash`, branch_reviewer `opus` | none | 18 h | two agent steps in one container | `implement` → `branch-review` |
@@ -174,8 +208,14 @@ flowchart LR
     mergedIssue{"Open issue whose task<br/>PR or epic PR was<br/>merged?"}
     closeIssue("Close issue")
     mergedIssue -. yes .-> closeIssue
-    mergedIssue -. no .-> readyStale
-    closeIssue --> readyStale
+    mergedIssue -. no .-> hotfixMerged
+    closeIssue --> hotfixMerged
+
+    hotfixMerged{"Urgent fix merged into<br/>a hotfix base with no<br/>back-merge PR yet?"}
+    backMerge("Open back-merge PR into the integration branch, close the issue")
+    hotfixMerged -. yes .-> backMerge
+    hotfixMerged -. no .-> readyStale
+    backMerge --> readyStale
 
     readyStale{"PR with<br/>ready-for-merge whose<br/>head has changed<br/>since?"}
     unmarkReady("Remove ready-for-merge")
@@ -201,8 +241,8 @@ flowchart LR
     flowsUnmarked -. no .-> ende
     markFlowsPr --> ende
     ende(("Continue with the tick"))
-    class crashed,contractInvalid,epicNameInvalid,mergedIssue,readyStale,adoptedStale,flowsForeign,flowsUnmarked ask
-    class recover,reject,closeIssue,unmarkReady,closeAdoptedStale,markFlowsPr action
+    class crashed,contractInvalid,epicNameInvalid,mergedIssue,hotfixMerged,readyStale,adoptedStale,flowsForeign,flowsUnmarked ask
+    class recover,reject,closeIssue,backMerge,unmarkReady,closeAdoptedStale,markFlowsPr action
     class epicHuman,flowsHuman handoff
     class ende ended
 ```
@@ -214,7 +254,8 @@ flowchart LR
 | `crashed` | The issue has the label `agent:running`, but no job is running on it (the run crashed: crash, OOM, restart). The action discards the ticket's branch if there is no open PR for it, removes `agent:running`, sets `agent:ready` and comments. |
 | `contractInvalid` | The issue has `agent:ready`, but its text violates the project's contract (section `## Agent` with `type`, depending on the strategy `reqs` or acceptance criteria). The action removes `agent:ready`, sets `needs-human` and comments the reason and format. A human corrects it, removes `needs-human` and sets `agent:ready`. |
 | `epicNameInvalid` | An epic (issue with sub-issues or with `- epic:` in its text) that has no valid branch name `- epic: epic/<slug>` and is not yet `needs-human`. |
-| `mergedIssue` | An open issue whose task PR was recently merged and for which no PR is open any more, or an epic whose epic PR was merged. The action removes `agent:running` and `agent:ready` and closes the issue with a comment. |
+| `mergedIssue` | An open issue whose task PR was recently merged into the integration branch and for which no PR is open any more, or an epic whose epic PR was merged. The action removes `agent:running` and `agent:ready` and closes the issue with a comment. |
+| `hotfixMerged` | A task PR recently merged into a `branches.hotfix_bases` branch (e.g. `main`) whose branch names an issue, with no PR open for that issue any more, and no PR (open, merged or closed) on the back-merge branch carrying it. A failed attempt is retried on the next tick. |
 | `readyStale` | An open PR has the label `ready-for-merge`, but its head is a different one from the head at which it was set (marker `ready_sha`). The label then no longer applies. |
 | `adoptedStale` | An adopted PR (`adopt.authors`) older than `adopt.max_age_days`, with no job running on it, not `needs-human` and not `ready-for-merge`. The bot recreates it on the current base. `adopt.max_age_days: 0` turns this off. |
 | `flowsForeign` | The PR from branch `ticketloop/flows` to the integration branch changes more than `FLOWS.md`, `FLOWS.html` and `mermaid.min.js`, and is not yet `needs-human`. The supervisor proposes only these files; other changes come from someone else. |
@@ -228,6 +269,7 @@ flowchart LR
 | `reject` | Removes `agent:ready`, sets `needs-human` and comments the reason and format of the contract. A human corrects the issue, removes `needs-human` and sets `agent:ready`. |
 | `epicHuman` | Sets `needs-human` on the epic and comments that the branch name `- epic: epic/<slug>` is missing or invalid. |
 | `closeIssue` | Removes `agent:running` and `agent:ready`, comments and closes the issue. For an epic it remembers `merged` in the marker. |
+| `backMerge` | Creates the supervisor's branch `backmerge/<base>-<pr>` at the tip of the hotfix base, opens the PR into the integration branch (a standalone PR from then on: CI, review, description, live verification, `ready-for-merge`), comments the PR on the issue and closes the issue. Then removes `agent:running` and `agent:ready`. If opening it fails, nothing is recorded and the next tick tries again. |
 | `unmarkReady` | Removes `ready-for-merge` and forgets the remembered head (`ready_sha`). |
 | `closeAdoptedStale` | Closes the adopted PR with a comment and keeps its branch: the bot owns it and recreates the update. |
 | `flowsHuman` | Sets `needs-human` on the flows PR and comments that it changes more than the picture files. |
@@ -241,7 +283,7 @@ flowchart LR
 
 ## Handle PR
 
-Applies to every open PR the tick asks about (see Tick). There are three kinds: a **sub-PR** (a task of an epic, goes into the epic branch) and two **main PRs** that go into the integration branch, the **standalone PR** (a task without an epic) and the **epic PR** (all sub-issues of an epic together). An **adopted PR** is a fourth: a bot's PR (e.g. Renovate) from `adopt.authors`, with no ticket behind it; it runs like a standalone PR except where the table below says otherwise. Everything is the same up to the review; after it, the sub-PR parts ways with the main PRs.
+Applies to every open PR the tick asks about (see Tick). There are three kinds: a **sub-PR** (a task of an epic, goes into the epic branch) and two **main PRs** that go into the integration branch, the **standalone PR** (a task without an epic) and the **epic PR** (all sub-issues of an epic together). A **hotfix PR** is a standalone PR whose ticket names another base (`- base: main`, a `branches.hotfix_bases` branch): everything is the same, only its base is not the integration branch. A **back-merge PR** is the supervisor's branch `backmerge/<base>-<pr>` carrying a merged hotfix base into the integration branch; it runs like a standalone PR. An **adopted PR** is a bot's PR (e.g. Renovate) from `adopt.authors`, with no ticket behind it; it runs like a standalone PR except where the table below says otherwise. Everything is the same up to the review; after it, the sub-PR parts ways with the main PRs.
 
 A job ends the PR's path, and so does every action. "Nothing to do" means: nothing happens for this PR in this tick, and the tick checks the next one. `Set needs-human` appears several times in the drawing; the reason hangs on the question before it (see table).
 
@@ -361,9 +403,9 @@ The reason for `Set needs-human` (node `human`) hangs on the question the path c
 | `adoptConflict` | An adopted PR (`adopt.authors`) the loop has not pushed to yet (marker `adopted_pushed`). The bot maintains its own branch: the loop asks it to rebase instead of resolving. |
 | `resolverLeft` | The PR has fewer resolver attempts stored than the setting `limits.resolver_attempts` allows. |
 | `restartsLeft` | A sub-PR or standalone PR of an issue, and the PR has fewer restarts stored than `limits.restarts` allows. An epic PR is never discarded (it carries the work of all sub-issues); it goes to `needs-human`. |
-| `behind` | The PR goes into the integration branch (standalone PR or epic PR) and its branch is behind it (the project's rules require the current state). The action updates the branch via GitHub. For the epic PR (protected branch), the supervisor merges the integration branch into the epic branch itself. A conflict there shows up in the next tick as `conflict`. |
+| `behind` | The PR goes into the integration branch or a hotfix base (standalone, hotfix or epic PR) and its branch is behind it (the project's rules require the current state). The action updates the branch via GitHub, merging that base into the PR's head. For the epic PR (protected branch), the supervisor merges the integration branch into the epic branch itself. A conflict there shows up in the next tick as `conflict`. |
 | `adoptBehind` | An adopted PR (`adopt.authors`) that is behind the integration branch and the loop has not pushed to yet (marker `adopted_pushed`). The bot rebases its own branch instead of the loop updating it. |
-| `isPipelineRunning` | At least one check of the head is running (`pending`). For a PR into the integration branch, "no check reported yet" also counts as running. For a sub-PR it does not (there are projects without checks there). The `live-verification` status does not count. |
+| `isPipelineRunning` | At least one check of the head is running (`pending`). For a PR into the integration branch or a hotfix base, "no check reported yet" also counts as running. For a sub-PR it does not (there are projects without checks there). The `live-verification` status does not count. |
 | `pipelineError` | At least one check is red (`failure`, `cancelled`, `timed_out`, `action_required`, `error`, `startup_failure`), or the head's live review failed (status `live-verification` is `failure` or `error`). A failed live review is thus a red check named `live-verification`. |
 | `pipelineFixable` | At least one red check is a real CI failure a fixer can work on. A cancelled run, the agent's review (`agent-review`) and the live review are red checks but no pipeline findings: no fixer runs for them. |
 | `pipelineFixesSpent` | At least one fixable red check has already had as many fix attempts as `limits.check_fix_attempts` allows. The counter runs per check; fix attempts are counted in the marker under the check's name. |
@@ -489,7 +531,7 @@ Applies to **all** jobs: in the container, the respective state is cloned and th
 
 | Job | Before the run | After the run |
 |---|---|---|
-| `implement-issue` | Remove label `agent:ready`, set `agent:running`, comment "Run started" with branch, log and container. Clone at the integration branch. | Marker on the PR (`run_id`, `restarts`). Remove `agent:running`. |
+| `implement-issue` | Remove label `agent:ready`, set `agent:running`, comment "Run started" with branch, log and container. Clone at the ticket's base (the integration branch, or the hotfix base it names). | Marker on the PR (`run_id`, `restarts`). Remove `agent:running`. |
 | `implement-subissue` | As above. Clone at the epic branch. | As above. |
 | `epic-finish` | Marker on the epic: `finish_attempts` + 1. Clone at the epic branch. | Marker on the epic: `pr` = number (a merged epic PR closes the epic). Marker on the PR: `epic` = number of the epic. |
 | `resolve` | Marker: `resolver_attempts` + 1. Clone at the PR head. | nothing |
@@ -549,7 +591,7 @@ flowchart TB
 
 ### implement-issue
 
-For an issue without a parent and without sub-issues. The branch review (refactoring) runs **in the same job before the PR is opened**, because no epic takes it over later.
+For an issue without a parent and without sub-issues. The branch review (refactoring) runs **in the same job before the PR is opened**, because no epic takes it over later. The ticket's base is the integration branch, or the base the ticket names (`- base: main`): the branch, the merge and the gate use it.
 
 ```mermaid
 %%{init: {"theme": "base", "securityLevel": "loose", "flowchart": {"curve": "linear", "htmlLabels": true}, "themeVariables": {"lineColor": "#3f3f46", "clusterBkg": "#f3faff", "clusterBorder": "#bae6fd"}}}%%
@@ -573,7 +615,7 @@ flowchart TB
         committed -. yes .-> gate[["Hard gate"]]
         gate --> gateOk{"Gate green?"}
         gateOk -. yes .-> merge
-        merge{"Can the integration<br/>branch be merged?"}
+        merge{"Can the ticket's base<br/>be merged?"}
         merge -. yes .-> refactor
         refactor{{"Refactoring agent"}}
         refactor --> gate2[["Hard gate"]]
@@ -602,9 +644,9 @@ flowchart TB
 | `labels` | Removes the label `agent:ready`, sets `agent:running` and comments that the run has started. |
 | `implementer` | The agent gets the issue text and implements the task. |
 | `refactor` | Branch review: the agent revises the diff of the branch, the changes are committed. |
-| `conflict` | Sets `needs-human` and comments that the integration branch cannot be merged. |
+| `conflict` | Sets `needs-human` and comments that the ticket's base cannot be merged. |
 | `failed` | Sets `needs-human`, removes `agent:running` and comments the reason. |
-| `openPr` | Pushes the branch and opens the PR into the integration branch: title with issue number, body with `Closes #n`. |
+| `openPr` | Pushes the branch and opens the PR into the ticket's base (the integration branch, or the hotfix base it names): title with issue number, body with `Closes #n`. |
 
 After the refactoring the hard gate runs once more: the refactoring changes code, and a red pipeline costs more fix rounds than a gate run.
 
@@ -692,7 +734,7 @@ flowchart TB
     start(("Job starts"))
 
     subgraph container["In container"]
-        merge{"Can the integration<br/>branch be merged?"}
+        merge{"Can the ticket's base<br/>be merged?"}
         merge -. yes .-> refactor
         refactor{{"Refactoring agent"}}
         refactor --> gate[["Hard gate"]]

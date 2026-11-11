@@ -55,12 +55,23 @@ class RunStep(unittest.TestCase):
 
 class ImplementChain(unittest.TestCase):
     def run_implement(
-        self, tmp: Path, outcomes: list[str], *, epic_branch="epic/x", merge="auto-merge", push_error=None, extras=(), sha="a" * 40
+        self,
+        tmp: Path,
+        outcomes: list[str],
+        *,
+        epic_branch="epic/x",
+        merge="auto-merge",
+        push_error=None,
+        extras=(),
+        sha="a" * 40,
+        base="",
+        inputs=None,
     ):
         ctx = _ctx(tmp)
         ctx.config = dataclasses.replace(ctx.config, spec=dataclasses.replace(ctx.config.spec, sub_pr_merge=merge))
         self.ctx = ctx
         opened, steps = [], []
+        inputs = inputs if inputs is not None else []
         extras = list(extras)
 
         @contextlib.contextmanager
@@ -70,6 +81,7 @@ class ImplementChain(unittest.TestCase):
 
         def run_step(ctx_, box, *, kind, step="", **kw):
             steps.append((box.name, step or kind))
+            inputs.append((step or kind, kw.get("inputs")))
             if kind == "sync":
                 return flows.Outcome(ok=True, kind="", detail="", commits=0, gate_ok=True, verdict=None, sha=None, job_dir=tmp)
             kind_ = outcomes.pop(0)
@@ -86,7 +98,7 @@ class ImplementChain(unittest.TestCase):
             )
 
         raw = {"title": "T", "body": ""}
-        parsed = flows.contract.TicketContract(type="impl")
+        parsed = flows.contract.TicketContract(type="impl", base=base)
         epic = {"number": 1, "body": ""} if epic_branch else None
         ctx.github.read_marker.return_value = (None, {})
         ctx.github.find_pull_request.return_value = 30
@@ -127,6 +139,14 @@ class ImplementChain(unittest.TestCase):
         self.assertNotIn("Postmortem", text)
         github.create_pull_request.assert_not_called()
         self.assertTrue(self.ctx.result.startswith("🙋"))
+
+    def test_a_ticket_that_names_a_base_branches_and_opens_its_pr_there(self):
+        inputs: list = []
+        with tempfile.TemporaryDirectory() as tmp:
+            self.run_implement(Path(tmp), ["", ""], epic_branch=None, base="main", inputs=inputs)
+        github = self.ctx.github
+        self.assertEqual(github.find_pull_request.call_args.kwargs["base"], "main")
+        self.assertEqual(inputs[-1][1]["base"], "main")
 
     WORKFLOW = {"workflow_change": {"files": [".github/workflows/ci.yml"], "patch": "+on: pull_request", "note": "ci.yml must run on PRs."}}
 

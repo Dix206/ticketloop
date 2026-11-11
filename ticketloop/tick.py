@@ -14,7 +14,17 @@ from ticketloop import deploy, housekeeping, jobs, metrics, observe, picture, po
 from ticketloop.config import Config, CoreConfig
 from ticketloop.engine import candidates
 from ticketloop.github import GitHub
-from ticketloop.model import JOB_KINDS, LIVE_CONTEXT, NEEDS_HUMAN, READY, READY_FOR_MERGE, RUNNING, Action, Snapshot
+from ticketloop.model import (
+    JOB_KINDS,
+    LIVE_CONTEXT,
+    NEEDS_HUMAN,
+    READY,
+    READY_FOR_MERGE,
+    RUNNING,
+    Action,
+    Snapshot,
+    backmerge_branch,
+)
 from ticketloop.shell import CommandError, log
 
 
@@ -179,6 +189,7 @@ def execute(action: Action, github: GitHub, config: Config, snap: Snapshot) -> N
         "unmark-ready": _unmark_ready,
         "request-rebase": _request_rebase,
         "close-adopted-stale": _close_adopted_stale,
+        "back-merge": _back_merge,
     }[action.kind]
     handler(action, github, config, snap)
 
@@ -316,3 +327,36 @@ def _close_adopted_stale(action: Action, github: GitHub, config: Config, snap: S
         f"♻️ This adopted PR is {action.detail} and was not merged. Closing it so the bot recreates the update on the "
         f"current `{config.develop}`.",
     )
+
+
+def _back_merge(action: Action, github: GitHub, config: Config, snap: Snapshot) -> None:
+    """An urgent fix went into a hotfix base: carry that base into the integration branch, then close the issue.
+
+    The PR's head is the supervisor's own branch, not the hotfix base itself: the loop resolves its
+    conflicts and updates it like any other PR's branch, and never pushes to the protected base."""
+    base = str(action.extra["base"])
+    branch = backmerge_branch(base, int(action.extra["pr"]))
+    try:
+        if github.find_pull_request(head=branch, base=config.develop) is None:
+            workspace.fetch(config)
+            tip = workspace.rev(config, f"origin/{base}")
+            github.force_branch(branch, tip)
+            number = github.create_pull_request(
+                head=branch,
+                base=config.develop,
+                title=f"Back-merge `{base}` into `{config.develop}` (#{action.target})",
+                body=(
+                    f"The urgent fix of #{action.target} was merged into `{base}` (PR #{action.extra['pr']}). "
+                    f"This PR carries `{base}` into `{config.develop}` so the fix is not lost in the next release.\n\n"
+                    "Resolving a conflict here never changes the hotfix base; the loop works on its own "
+                    f"`{branch}` branch."
+                ),
+            )
+            github.comment(action.target, f"↩️ Back-merge PR #{number} opened: `{base}` → `{config.develop}`.")
+    except CommandError as error:
+        # No back-merge PR exists yet, so the next tick tries again.
+        log(f"back-merge #{action.target} ({base}) failed: {error.output[-300:]}")
+        return
+    for label in (RUNNING, READY):
+        github.remove_label(action.target, label)
+    github.close_issue(action.target, f"✅ Fix merged into `{base}` and its back-merge into `{config.develop}` is open.")

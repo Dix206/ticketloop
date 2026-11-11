@@ -40,6 +40,7 @@ LEGACY_SKILLS = {
 # Static checks whose output the core parses: eslint as JSON, typecheck as `tsc --pretty false`.
 PARSED_STATIC = ("eslint", "typecheck")
 _NAME = re.compile(r"^[a-z0-9][a-z0-9-]*$")
+_BRANCH = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._/-]*$")
 
 
 class ConfigError(ValueError):
@@ -201,9 +202,14 @@ class ProjectSpec:
     schema: int = SCHEMA
     integration: str = "develop"
     protected: tuple[str, ...] = ("develop", "main")
+    # Branches a ticket may name as its base (`- base: main`): urgent fixes that go to production
+    # without waiting for the next release, and are back-merged into the integration branch afterwards.
+    hotfix_bases: tuple[str, ...] = ()
     contract: str = "acceptance-criteria"
     contract_doc: str = ""
     ticket_types: tuple[str, ...] = ("impl", "fix")
+    # Labels that put a ticket and its pull request before every other PR, epic and issue in the tick.
+    priority_labels: tuple[str, ...] = ()
     sub_pr_merge: str = "auto-merge"
     gate: GateSpec = field(default_factory=GateSpec)
     lint_warnings_fail: bool = False
@@ -470,10 +476,19 @@ def parse(data: Any, source: str = "project.yaml") -> ProjectSpec:
     branches = top.sub("branches")
     integration = branches.str_("integration", "develop")
     protected = branches.list_("protected", ("develop", "main"))
+    hotfix_bases = branches.list_("hotfix_bases")
     branches.done()
+    for hotfix in hotfix_bases:
+        if not _BRANCH.match(hotfix):
+            problems.append(f"branches.hotfix_bases: {hotfix!r} is not a branch name")
+        if hotfix == integration:
+            problems.append("branches.hotfix_bases: must not name the integration branch itself")
 
     contract = top.str_("contract", "acceptance-criteria", choices=CONTRACTS)
     ticket_types = top.list_("ticket_types", ("impl", "fix"), choices=TICKET_TYPES)
+    priority_labels = top.list_("priority_labels")
+    if any(not label.strip() for label in priority_labels):
+        problems.append("priority_labels: a label must not be empty")
     if "journey" in ticket_types and contract != "req-ids":
         problems.append("ticket_types: `journey` needs contract `req-ids` (a journey proves scenarios by REQ-ID)")
     if not ticket_types:
@@ -644,9 +659,11 @@ def parse(data: Any, source: str = "project.yaml") -> ProjectSpec:
         schema=schema,
         integration=integration,
         protected=protected,
+        hotfix_bases=hotfix_bases,
         contract=contract,
         contract_doc=contract_doc,
         ticket_types=ticket_types,
+        priority_labels=priority_labels,
         sub_pr_merge=sub_pr_merge,
         gate=gate,
         lint_warnings_fail=warnings_fail,

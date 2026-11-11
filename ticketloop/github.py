@@ -197,9 +197,11 @@ class GitHub:
     def pull_request(self, number: int) -> dict[str, Any]:
         return self.api(f"repos/{{repo}}/pulls/{number}")
 
+    def recently_closed(self, limit: int = 50) -> list[dict[str, Any]]:
+        return self.api(f"repos/{{repo}}/pulls?state=closed&sort=updated&direction=desc&per_page={limit}") or []
+
     def recently_merged(self, limit: int = 50) -> list[dict[str, Any]]:
-        items = self.api(f"repos/{{repo}}/pulls?state=closed&sort=updated&direction=desc&per_page={limit}") or []
-        return [item for item in items if item.get("merged_at")]
+        return [item for item in self.recently_closed(limit) if item.get("merged_at")]
 
     def behind_by(self, *, base: str, head: str) -> int:
         """Commits on `base` that `head` does not contain yet."""
