@@ -66,6 +66,8 @@ Applies to **all** jobs: in the container, the respective state is cloned and th
 
 The loop that every job with a code change goes through before the push (in code `GATE` in `jobflows.py`). Technical branches (services not ready, time budget, stack died) are left out, see Frame.
 
+The gate is the same for every ticket type. `security` turns `specs-coverage` off; `journey` adds the epic's journey files as E2E and doubles the time budget. `impl`/`journey` need REQ-IDs, `fix`/`security` do not.
+
 ```mermaid
 flowchart TB
     autofix("Autofix")
@@ -139,7 +141,7 @@ flowchart TB
 | Node | Effect |
 |---|---|
 | `labels` | Removes the label `agent:ready`, sets `agent:running` and comments that the run has started. |
-| `implementer` | The agent gets the issue text and implements the task. |
+| `implementer` | The agent gets the issue text and implements the task. The skill is the project's `skills.implement.<type>`, else `skills.implement`. |
 | `refactor` | Branch review: the agent revises the diff of the branch, the changes are committed. |
 | `conflict` | Sets `needs-human` and comments that the ticket's base cannot be merged. |
 | `failed` | Sets `needs-human`, removes `agent:running` and comments the reason. |
@@ -193,7 +195,7 @@ flowchart TB
 | `labels` | Removes the label `agent:ready`, sets `agent:running` and comments that the run has started. |
 | `sync` | `git merge` of the integration branch into the epic branch, no agent. |
 | `skip` | The merge failed. The conflicts are left for the epic PR, the job continues without the sync. |
-| `implementer` | The agent gets the issue text and the epic text and implements the task. |
+| `implementer` | The agent gets the issue text and the epic text and implements the task. The skill is the project's `skills.implement.<type>`, else `skills.implement`. |
 | `failed` | Sets `needs-human`, removes `agent:running` and comments the reason. |
 | `openPr` | Pushes the branch and opens the PR into the epic branch. |
 
@@ -350,7 +352,7 @@ flowchart TB
 
 ## review
 
-The agent reads the PR without changing anything. The result is comments on the PR, not a fix round of its own.
+The agent reads the PR without changing anything. The result is comments on the PR, not a fix round of its own. The skill is `skills.review.<type>`, or `skills.review_adopted` for an adopted bot PR; the flow itself is the same for every type.
 
 ```mermaid
 flowchart TB
@@ -380,7 +382,7 @@ flowchart TB
 
 | Node | Effect |
 |---|---|
-| `reviewer` | The agent only reads the PR and returns a JSON verdict with findings. |
+| `reviewer` | The agent only reads the PR and returns a JSON verdict with findings. The skill is the project's `skills.review.<type>`, else `skills.review`. |
 | `noVerdict` | Sets the status `agent-review: error` and `needs-human` and comments that no verdict came twice. |
 | `green` | Sets the status `agent-review: success` and posts the review `green` with a summary. |
 | `red` | Sets the status `agent-review: failure`, creates the findings as review threads on file and line and posts the summary. |

@@ -57,7 +57,8 @@ LEGEND_TEXT = (
     "container without GitHub access in which agents and checks run; everything outside it the "
     "supervisor does on the server. Violet hands the item to a "
     "human (`needs-human`). A purple double frame is another workflow (click it); a black frame ends "
-    "a path: nothing (more) to do there."
+    "a path: nothing (more) to do there. A small line under an agent names the skill it runs; the "
+    "ticket type only picks that skill and the gate's inputs, never a node."
 )
 
 
@@ -245,9 +246,35 @@ def workflow_section(flow: Workflow, config: Config | None = None) -> str:
     return "\n".join(parts)
 
 
+# The skill an agent runs, as a small line under its hexagon; the job's source keeps the label short.
+AGENT_DETAILS = {
+    ("implement-issue", "implementer"): "skills.implement per ticket type",
+    ("implement-subissue", "implementer"): "skills.implement per ticket type",
+    ("pipeline-error-fix", "fixer"): "fix skill, not by ticket type",
+    ("fix-comments", "implementer"): "review-fix skill, not by ticket type",
+    ("review", "reviewer"): "skills.review per type; adopted: review_adopted",
+}
+_AGENT_LINE = re.compile(r'^(?P<indent>\s+)(?P<id>\w+)\{\{"(?P<label>[^"<]+)"\}\}$')
+
+
+def agent_details(text: str) -> str:
+    """A small line under each typed agent naming its skill; the source stays one line, the detail sits in the picture."""
+    job = ""
+    lines: list[str] = []
+    for line in text.splitlines():
+        if line.startswith("## "):
+            job = line[3:].strip()
+        match = _AGENT_LINE.match(line)
+        detail = AGENT_DETAILS.get((job, match.group("id"))) if match else None
+        if match and detail:
+            line = f'{match.group("indent")}{match.group("id")}{{{{"{match.group("label")}<br/><small>{detail}</small>"}}}}'
+        lines.append(line)
+    return "\n".join(lines)
+
+
 def jobs_section() -> str:
     """The jobs' drawings: `## Jobs`, and a section for each of them."""
-    text = workflow.read("jobs").strip()
+    text = agent_details(workflow.read("jobs").strip())
     title, _, rest = text.partition("\n")
     styled = re.sub(r"```mermaid\n.*?\n```", lambda match: style_block(match.group(0)), rest, flags=re.DOTALL)
     return "\n".join(["## Jobs", "", _demote(styled.strip()), ""])

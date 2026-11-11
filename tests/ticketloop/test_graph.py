@@ -100,11 +100,18 @@ class LookTest(unittest.TestCase):
 
     def test_what_an_agent_does_is_a_blue_hexagon(self) -> None:
         jobs = graph.jobs_section()
-        self.assertIn('implementer{{"Implementer agent"}}', jobs)
+        self.assertIn('implementer{{"Implementer agent<br/><small>skills.implement per ticket type</small>"}}', jobs)
         self.assertRegex(jobs, r"class [\w,]*implementer[\w,]* agent")
         self.assertIn("classDef agent", jobs)
         for agent in ("Reviewer agent", "Resolver agent", "Verifier agent", "Describer agent", "Fixer agent", "Refactoring agent"):
             self.assertRegex(jobs, rf'\{{\{{"[^"]*{agent}')
+
+    def test_an_agent_names_its_skill_under_the_hexagon(self) -> None:
+        jobs = graph.jobs_section()
+        self.assertEqual(jobs.count("skills.implement per ticket type"), 2)
+        self.assertIn("Implementer agent<br/><small>review-fix skill, not by ticket type</small>", jobs)
+        self.assertIn("Implementer agent<br/><small>fix skill, not by ticket type</small>", jobs)
+        self.assertIn("Reviewer agent<br/><small>skills.review per type; adopted: review_adopted</small>", jobs)
 
     def test_every_agent_step_of_the_jobs_is_a_hexagon(self) -> None:
         text = workflow.read("jobs")
