@@ -8,7 +8,7 @@ from collections.abc import Callable, Iterator
 from typing import Any
 
 from ticketloop import engine, rules, workflow
-from ticketloop.model import CHAINS, NEEDS_HUMAN, READY, READY_FOR_MERGE, RUNNING, Issue
+from ticketloop.model import CHAINS, NEEDS_HUMAN, READY, READY_FOR_MERGE, RUNNING, HotfixMerge, Issue
 from ticketloop.workflow import NO, QUESTION, YES, Workflow
 
 from .fixtures import AUTO_MERGE, CONFIG, SUPERVISOR, epic, flows_pr, kinds, pr, snap, ticket
@@ -293,6 +293,37 @@ class TickOrderTest(unittest.TestCase):
         snapshot = snap(prs=[pr(5, into_develop=True, behind_base=True)], tickets=[ticket(10, READY, epic=None)])
         self.assertEqual(kinds(engine.decide(snapshot, CONFIG, free=0)), [("update-branch", 5)])
 
+    def test_a_priority_ticket_takes_the_next_free_slot_before_an_open_pr(self) -> None:
+        config = dataclasses.replace(CONFIG, priority_labels=frozenset({"security"}))
+        snapshot = snap(prs=[pr(5, into_develop=True, mergeable_state="dirty")], tickets=[ticket(10, READY, "security", epic=None)])
+        self.assertEqual(kinds(engine.decide(snapshot, config, free=1)), [("implement-issue", 10)])
+        self.assertEqual(kinds(engine.decide(snapshot, CONFIG, free=1)), [("resolve", 5)])
+
+    def test_priority_work_still_waits_for_a_free_slot(self) -> None:
+        config = dataclasses.replace(CONFIG, priority_labels=frozenset({"security"}))
+        snapshot = snap(tickets=[ticket(10, READY, "security", epic=None)])
+        self.assertEqual(kinds(engine.decide(snapshot, config, free=0)), [])
+
+    def test_a_priority_pr_comes_before_the_other_prs(self) -> None:
+        urgent = pr(5, into_develop=True, mergeable_state="dirty", priority=True)
+        normal = pr(6, into_develop=True, mergeable_state="dirty")
+        _, jobs, _ = engine.candidates(snap(prs=[normal, urgent]), CONFIG)
+        self.assertEqual(kinds(jobs), [("resolve", 5), ("resolve", 6)])
+
+    def test_the_tick_asks_priority_work_before_everything_else(self) -> None:
+        config = dataclasses.replace(CONFIG, priority_labels=frozenset({"security"}))
+        snapshot = snap(prs=[pr(5, into_develop=True, mergeable_state="dirty")], tickets=[ticket(10, READY, "security", epic=None)])
+        run = engine.run_tick(snapshot, config)
+        asked = [line.split(":", 1)[1] for line in run.trace if line.startswith("tick:")]
+        self.assertLess(asked.index("priorityPR=0"), asked.index("openPR=1"))
+        self.assertIn("priorityMainIssue=1", asked)
+        self.assertEqual(kinds(engine.decide(snapshot, config, free=1)), [("implement-issue", 10)])
+
+    def test_a_priority_subissue_comes_before_a_priority_main_issue(self) -> None:
+        config = dataclasses.replace(CONFIG, priority_labels=frozenset({"security"}))
+        snapshot = snap(tickets=[ticket(5, READY, "security", epic=None), ticket(9, READY, "security", epic=3)])
+        self.assertEqual(kinds(engine.decide(snapshot, config, free=1)), [("implement-subissue", 9)])
+
     def test_the_workflow_chart_comes_first_when_it_changed(self) -> None:
         run = engine.run_tick(snap(flows_outdated=True), CONFIG)
         self.assertEqual(kinds(run.out), [("update-workflow-chart", 0)])
@@ -385,6 +416,16 @@ class CleanupTest(unittest.TestCase):
     def test_the_cleanup_runs_before_the_prs_are_asked(self) -> None:
         run = engine.run_tick(snap(merged=[7], prs=[pr(5, mergeable_state="dirty")]), CONFIG)
         self.assertEqual(kinds(run.out), [("close-issue", 7), ("resolve", 5)])
+
+    def test_a_merged_hotfix_gets_its_back_merge_and_then_closes(self) -> None:
+        [action] = engine.candidates(snap(hotfixes=[HotfixMerge(issue=7, base="main", pull_request=20)]), CONFIG)[0]
+        self.assertEqual((action.kind, action.target, action.extra), ("back-merge", 7, {"base": "main", "pr": 20}))
+
+    def test_a_hotfix_with_a_job_running_is_left_alone(self) -> None:
+        self.assertEqual(
+            self.actions(hotfixes=[HotfixMerge(issue=7, base="main", pull_request=20)], jobs=["implement-issue.issue7"]),
+            [],
+        )
 
     def test_the_ready_label_is_taken_off_when_the_head_changed(self) -> None:
         marked = pr(7, into_develop=True, labels=frozenset({READY_FOR_MERGE}), marker={"ready_sha": "old"}, head_sha="new")

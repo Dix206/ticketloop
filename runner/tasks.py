@@ -13,7 +13,7 @@ from typing import Any
 
 from runner import ci, contracts, gate, skills, work
 from runner import findings as F
-from runner.agents import AgentResult, last_json_block
+from runner.agents import AgentResult, is_claude_model, last_json_block
 from runner.context import Job
 from runner.findings import Finding
 from runner.templates import prompt
@@ -127,8 +127,9 @@ def review(job: Job, payload: dict[str, Any]) -> Ran:
         if adopted
         else f"It implements issue #{i['issue']}, a ticket of type `{i.get('type') or 'impl'}`."
     )
-    output = job.agents.opencode(
-        agent=job.settings["reviewer_agent"],
+    output = _review_agent(
+        job,
+        adopted=adopted,
         prompt=prompt(
             "review",
             repo=job.repo,
@@ -142,12 +143,29 @@ def review(job: Job, payload: dict[str, Any]) -> Ran:
             pr_text=i["pr_text"],
             skill=skill,
         ),
-        workspace=job.work,
-        read_only=True,
     )
     verdict = last_json_block(output.output)
     usable = verdict is not None and verdict.get("verdict") in ("pass", "fail")
     return Ran(output, {"verdict": verdict if usable else None})
+
+
+def _review_model(job: Job, *, adopted: bool) -> str:
+    models = job.settings.get("models") or {}
+    return str((models.get("reviewer_adopted") if adopted else "") or models.get("reviewer") or "")
+
+
+def _review_agent(job: Job, *, adopted: bool, prompt: str) -> AgentResult:
+    """The reviewer on its task's model; an adopted PR with a Claude Code model runs on Claude Code (and its token)."""
+    model = _review_model(job, adopted=adopted)
+    if adopted and is_claude_model(model):
+        return job.agents.claude(role="reviewer", prompt=prompt, workspace=job.work, model=model)
+    return job.agents.opencode(
+        agent=job.settings["reviewer_agent"],
+        prompt=prompt,
+        workspace=job.work,
+        read_only=True,
+        model=model if adopted else None,
+    )
 
 
 def _review_claims(job: Job) -> str:

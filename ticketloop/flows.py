@@ -112,6 +112,7 @@ def _settings(config: Config) -> dict[str, Any]:
         "models": {
             "implementer": config.spec.models.implementer,
             "reviewer": config.spec.models.reviewer,
+            "reviewer_adopted": config.spec.models.review_model(adopted=True),
             "resolver": config.spec.models.resolver,
             "fixer": config.spec.models.fixer,
             "branch_reviewer": config.spec.models.branch_reviewer,
@@ -301,7 +302,7 @@ def _continue(ctx: Context, after: str, read: Callable[[], Any], then: Callable[
 
 
 def _parse(config: Config, body: str) -> contract.TicketContract:
-    return contract.parse_ticket(body, config.spec.contract, config.spec.ticket_types)
+    return contract.parse_ticket(body, config.spec.contract, config.spec.ticket_types, config.hotfix_bases)
 
 
 def _ticket_of(
@@ -434,7 +435,8 @@ def _implement(ctx: Context, number: int, *, subissue: bool) -> None:
         raise CommandError(["implement-subissue", str(number)], 1, f"#{number} has no epic with a branch")
     if not subissue:
         epic = None
-    base = epic_branch or config.develop
+    # A ticket that names a base (`- base: main`) is an urgent fix: its branch and PR go there.
+    base = epic_branch or parsed.base or config.develop
     branch = contract.task_branch(number, raw["title"], parsed.type, epic_branch)
     kind = "implement-subissue" if subissue else "implement-issue"
     key = issue_key(number)
@@ -492,7 +494,13 @@ def _implement(ctx: Context, number: int, *, subissue: bool) -> None:
                     kind="branch-review",
                     key=finish_key,
                     step="finish",
-                    inputs={"branch": branch, "subject": f"ticket #{number}", "slug": branch.split("/", 1)[-1], "type": parsed.type},
+                    inputs={
+                        "branch": branch,
+                        "subject": f"ticket #{number}",
+                        "slug": branch.split("/", 1)[-1],
+                        "type": parsed.type,
+                        "base": base,
+                    },
                     log_path=ctx.log_path(finish_key),
                 )
                 # The finish's outcome is the job's; what the implementation held back of the workflows stays in it.
@@ -519,8 +527,8 @@ def _implement(ctx: Context, number: int, *, subissue: bool) -> None:
             return
         if outcome.kind == "conflict":
             github.remove_label(number, RUNNING)
-            _needs_human(ctx, [number], f"`{config.develop}` does not merge into `{branch}` without conflicts. Log: `{log_path}`")
-            ctx.result = f"🛑 conflict with `{config.develop}`"
+            _needs_human(ctx, [number], f"`{base}` does not merge into `{branch}` without conflicts. Log: `{log_path}`")
+            ctx.result = f"🛑 conflict with `{base}`"
             return
         if not outcome.ok:
             _park(ctx, number, outcome=outcome, log_path=log_path, branch=branch)

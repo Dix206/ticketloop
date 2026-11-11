@@ -96,9 +96,11 @@ so a typo never falls back to a default silently, and `validate` reports every p
 | `schema` | `1` | Schema version. A version newer than the core understands is an error: deploy the core first. |
 | `branches.integration` | `develop` | The branch humans merge into and the loop never merges into. |
 | `branches.protected` | `[develop, main]` | Branches the agents are told never to commit or push to. |
+| `branches.hotfix_bases` | empty | Branches a ticket may name as its base (`- base: main`): urgent fixes in production that must not wait for the next release. The PR goes into that base instead of the integration branch, and after its merge the loop opens a back-merge PR from the base into the integration branch. |
 | `contract` | `acceptance-criteria` | Ticket format: `acceptance-criteria` or `req-ids`; see [ticket format](#ticket-format). |
 | `contract_doc` | empty | Path of the project's ticket format document; named in the comment on a rejected ticket. |
 | `ticket_types` | `[impl, fix]` | Accepted ticket types, a subset of `impl`, `fix`, `journey`, `security`. `journey` needs `contract: req-ids` and `journeys`; `security` is maintenance work without REQ-IDs. |
+| `priority_labels` | empty | Labels that put a ticket and its pull request before every other PR, epic and issue in the tick, in the same order otherwise. A running job is never interrupted: with every slot busy, the priority item takes the next free slot. A `security` finding is the typical case. |
 | `merge.sub_pr` | `auto-merge` | Who merges a reviewed sub-PR into its epic branch: GitHub's auto-merge (`auto-merge`, for rulesets that require `agent-review` on `epic/**`) or the supervisor (`supervisor`, a squash merge bound to the reviewed head). |
 | `lint.warnings_fail` | `false` | `true`: an ESLint warning is a finding (pair it with `--max-warnings=0`). `false`: only files with errors are. |
 | `script_checks` | empty | Name to script path (from `gate.trusted_paths`); run by the gate check `script-checks`. |
@@ -245,12 +247,15 @@ skills:
 
 One model per agent role. The four opencode roles are required and name an opencode model, for
 example `opencode-go/deepseek-v4.1-flash`; the three Claude Code roles name a Claude Code model.
+`models.reviewer_adopted` may name either: a bare model (`opus`) runs the adopted review on Claude
+Code with the project's Claude Code token, a name with a provider prefix runs it on opencode.
 `ticketloop prices` looks up a price only for names with a provider prefix.
 
 | Key | Default | Usage |
 | --- | --- | --- |
 | `models.implementer` | required | Implements tickets, CI fixes and review threads (opencode). |
 | `models.reviewer` | required | The read-only review of every pull request head (opencode). |
+| `models.reviewer_adopted` | `models.reviewer` | The review of an adopted bot pull request; its own model for supply-chain judgement, e.g. `opus`. |
 | `models.resolver` | required | Resolves merge conflicts (opencode). |
 | `models.fixer` | required | Gets every finding of a gate round (opencode). |
 | `models.branch_reviewer` | `opus` | Reviews and refactors a whole branch before its pull request (Claude Code). |
@@ -307,6 +312,7 @@ proven by the live verification.
 ## Agent
 
 - type: impl            # impl | fix | security
+- base: main            # optional: an urgent fix for a `branches.hotfix_bases` branch
 ```
 
 `contract: req-ids`: the ticket names scenarios of the project's specification by ID. `e2e-reqs`
@@ -318,11 +324,15 @@ exist for `impl` only: scenarios this ticket implements and the epic's journey t
 - type: impl            # impl | fix | journey | security
 - reqs: REQ-FOO-001-S1, REQ-FOO-001-S2
 - e2e-reqs: REQ-FOO-002-S1
+- base: main            # optional: an urgent fix for a `branches.hotfix_bases` branch
 ```
 
 A `fix` or `security` ticket needs no `reqs`: maintenance work implements no requirement. `security`
 is the type for findings and upgrades (a CVE bump, a runtime upgrade) and skips `specs-coverage`
 in the gate, like `fix` it gets a `fix/<number>-<slug>` branch when it has no epic.
+
+`- base:` names a branch from `branches.hotfix_bases`; any other base is a contract violation and
+the ticket gets `needs-human` with the reason.
 
 An epic is an issue with native GitHub sub-issues and is never pulled itself. Its `## Agent`
 section names the epic branch as `- epic: epic/<slug>`. With `acceptance-criteria`, the epic's body
@@ -331,7 +341,10 @@ epic's end; with `req-ids`, a `## Journeys` section. A ticket waits while it has
 by" dependency on GitHub.
 
 The loop names the branches: `task/<number>-<slug>` for a sub-issue, `feature/<number>-<slug>` or
-`fix/<number>-<slug>` for an issue without an epic.
+`fix/<number>-<slug>` for an issue without an epic. A ticket with `- base:` branches from and opens
+its PR into that base; after the merge the loop opens a back-merge PR from the base into the
+integration branch on its own branch `backmerge/<base>-<pr>`, so the PR can be updated and its conflicts
+resolved without pushing to the protected base.
 
 ## What a project provides
 

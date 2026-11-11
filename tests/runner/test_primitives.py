@@ -200,6 +200,61 @@ class Agents(unittest.TestCase):
                 agents_.claude(role=role, prompt="p", workspace=Path("/tmp"))
         self.assertEqual(seen, [("sonnet", "branch_reviewer", "sonnet"), ("opus", "verifier", "opus"), ("haiku", "describer", "haiku")])
 
+    def test_a_bare_model_name_is_claude_codes_and_a_provider_prefix_is_opencodes(self):
+        self.assertTrue(agents_module.is_claude_model("opus"))
+        self.assertFalse(agents_module.is_claude_model("anthropic/claude-opus-5"))
+        self.assertFalse(agents_module.is_claude_model(""))
+
+    def test_an_adopted_review_runs_on_its_own_model_and_claude_code_uses_its_token(self):
+        def run_review(*, adopted: bool, models: dict[str, str]) -> dict:
+            job = context.Job(
+                kind="review",
+                run_id="r",
+                repo="o/r",
+                develop="develop",
+                settings={"agent_timeout_sec": 60, "reviewer_agent": "ticketloop-reviewer", "models": models},
+                inputs={
+                    "pr": 1,
+                    "head": "feature/x",
+                    "sha": "a" * 40,
+                    "base": "develop",
+                    "issue": None if adopted else 7,
+                    "type": "impl",
+                    "claims": "REQ-A-001",
+                    "issue_text": "the ticket",
+                    "pr_text": "Bump lodash",
+                    "adopted": adopted,
+                    "author": "renovate[bot]",
+                },
+            )
+            seen: dict = {}
+            passed = AgentResult(0, '```json\n{"verdict": "pass", "summary": "ok"}\n```')
+
+            def fake_opencode(self, **kw):
+                seen.update(engine="opencode", **kw)
+                return passed
+
+            def fake_claude(self, **kw):
+                seen.update(engine="claude", **kw)
+                return passed
+
+            with (
+                mock.patch.object(agents_module.Agents, "opencode", autospec=True, side_effect=fake_opencode),
+                mock.patch.object(agents_module.Agents, "claude", autospec=True, side_effect=fake_claude),
+            ):
+                ran = tasks.review(job, {})
+            self.assertEqual(ran.extra["verdict"]["verdict"], "pass")
+            return seen
+
+        ticket = run_review(adopted=False, models={"reviewer": "opencode-go/x", "reviewer_adopted": "opus"})
+        self.assertEqual((ticket["engine"], ticket["model"], ticket["read_only"]), ("opencode", None, True))
+        claude = run_review(adopted=True, models={"reviewer": "opencode-go/x", "reviewer_adopted": "opus"})
+        self.assertEqual((claude["engine"], claude["model"], claude["role"]), ("claude", "opus", "reviewer"))
+        opencode = run_review(adopted=True, models={"reviewer": "opencode-go/x", "reviewer_adopted": "opencode-go/y"})
+        self.assertEqual((opencode["engine"], opencode["model"], opencode["read_only"]), ("opencode", "opencode-go/y", True))
+        fallback = run_review(adopted=True, models={"reviewer": "opencode-go/x"})
+        self.assertEqual((fallback["engine"], fallback["model"]), ("opencode", "opencode-go/x"))
+
     def test_opencode_agents_never_see_the_other_clis_credentials(self):
         seen = {}
 
