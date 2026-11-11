@@ -1097,6 +1097,8 @@ def pipeline_error_fix(ctx: Context, number: int, red: list[str]) -> None:
         return
     state = github.read_marker(number)[1]
     attempts = {**state.get("fix_attempts", {})}
+    previous_attempts = dict(state.get("fix_attempts", {}))
+    previous_rounds = list(state.get("fix_rounds", []))
     for name in red:
         attempts[name] = attempts.get(name, 0) + 1
     rounds = [*state.get("fix_rounds", []), {"red": red}]
@@ -1152,13 +1154,27 @@ def pipeline_error_fix(ctx: Context, number: int, red: list[str]) -> None:
         ctx.result = f"🙋 round {len(rounds)}: {'no progress' if outcome.kind == 'no-progress' else 'pre-existing'}"
         return
     if outcome.kind == "empty" or (outcome.ok and outcome.sha is None):
-        ctx.result = f"⚠️ round {len(rounds)} ({', '.join(red)}) changed nothing"
-        hand_over_workflows(ctx, [issue, number], workflow_change(outcome), pushed=False)
+        change = workflow_change(outcome)
+        if change is not None and outcome.sha is None:
+            # The fix needed only a workflow file, which the loop may not push: no round was used.
+            github.update_marker(number, fix_attempts=previous_attempts, fix_rounds=previous_rounds)
+            ctx.result = f"🙋 round {len(rounds)} needs a workflow change the loop may not push"
+        else:
+            ctx.result = f"⚠️ round {len(rounds)} ({', '.join(red)}) changed nothing"
+        hand_over_workflows(ctx, [issue, number], change, pushed=False)
         return
     if not outcome.ok:
         raise CommandError(["runner", "pr-fix"], 1, f"{outcome.kind}: {outcome.detail}")
     assert outcome.sha is not None
-    _push(ctx, outcome.sha, head, reason=f"fix round {len(rounds)}")
+    try:
+        _push(ctx, outcome.sha, head, reason=f"fix round {len(rounds)}")
+    except WorkflowScopeRejected as error:
+        # GitHub refused the push because the fix touches workflow files. Not retryable, not an infra failure:
+        # hand it to a human with the reason and give the attempt back, so the limit is not spent on it.
+        github.update_marker(number, fix_attempts=previous_attempts, fix_rounds=previous_rounds)
+        report_workflow_scope(ctx, [number], error)
+        ctx.result = "🙋 push refused: the fix needs a workflow file"
+        return
     _mark_adopted_pushed(config, github, number, pr)
     github.update_marker(number, last_fix_range=f"{before}..{outcome.sha}")
     local = "green" if outcome.gate_ok else f"red (`{outcome.detail}`)"
