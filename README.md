@@ -27,16 +27,28 @@ repository contains no project names.
 6. On the pull request, further jobs resolve merge conflicts, fix red CI checks and work off
    review threads. A read-only reviewer agent judges every new head commit and sets the commit
    status `agent-review`.
-7. For a pull request into the integration branch, an agent writes the description with the
+7. For a pull request into the integration branch or a hotfix base, an agent writes the description with the
    project's `pr` skill. A verifier agent then starts the app, uses it through a browser and sets
    the status `live-verification`, with screenshots on the pull request.
 8. Once CI, review and live verification are green on the head, the pull request gets the label
    `ready-for-merge`, and a human merges it.
 
+A project can also let the loop adopt pull requests from bots such as Renovate
+(`adopt.authors` in `project.yaml`). They take the same path from step 6 without a ticket: before the
+loop's first push it asks the bot to rebase instead of resolving conflicts, the review and live
+verification follow the project's adopted skills, the description is posted as a comment (the bot
+owns the body), and an adopted pull request older than `adopt.max_age_days` is closed so the bot
+recreates it.
+
 Larger work runs as an epic: an issue whose native GitHub sub-issues are the tickets. Each
 sub-issue's pull request goes into the epic branch `epic/<slug>`, and the loop merges it there
 after a green review. When every sub-issue is closed, the loop opens the epic's pull request into
 the integration branch, which then goes through steps 6 to 8.
+
+An urgent fix can name another base in its ticket (`- base: main`, a branch the project lists under
+`branches.hotfix_bases`). Its pull request goes into that base and takes the standalone path; after
+a human merges it, the loop opens a back-merge pull request from that base into the integration
+branch, so the fix is not lost in the next release.
 
 When a limit is spent or a job cannot go on, the issue or pull request gets the label
 `needs-human` and a comment with the reason.

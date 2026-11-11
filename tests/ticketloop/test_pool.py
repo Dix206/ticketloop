@@ -102,6 +102,11 @@ class ModelPauses(unittest.TestCase):
         self.assertEqual(pool.models_of("live-review", config), frozenset({"v"}))
         self.assertEqual(pool.models_of("update-branch", config), frozenset())
 
+    def test_a_review_pauses_the_adopted_reviews_model_too(self):
+        config = project_config("a")
+        config = replace(config, spec=replace(config.spec, models=replace(config.spec.models, reviewer_adopted="opus")))
+        self.assertEqual(pool.models_of("review", config), frozenset({"review-model", "opus"}))
+
 
 if __name__ == "__main__":
     unittest.main()

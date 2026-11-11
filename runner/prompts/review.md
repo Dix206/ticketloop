@@ -1,14 +1,14 @@
-Judge pull request #{pr} of {repo} (head `{head}` at `{sha}`, base `{base}`). It implements issue #{issue}, a ticket of type `{type}`. {claims_line}
+Judge pull request #{pr} of {repo} (head `{head}` at `{sha}`, base `{base}`). {subject_line} {claims_line}
 
 ## Steps
 
 1. {skill}
 2. Read the change: `git diff origin/{base}...HEAD` (this directory is checked out at the PR head).
-3. Judge every deliverable of the ticket the way the skill says for a ticket of type `{type}`.
+3. Judge every deliverable the way the skill says; an adopted PR has no ticket, so its adopted-review rules apply.
 
 Done when every deliverable is judged with its evidence and your verdict block carries a finding only for a deliverable that falls short of the skill's bar; when none does, the verdict is `pass`.
 
-## Issue #{issue}
+## Issue
 
 ---
 

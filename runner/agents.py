@@ -51,6 +51,11 @@ class AgentResult:
     transcript: str = ""
 
 
+def is_claude_model(model: str) -> bool:
+    """Claude Code's models carry no provider prefix (`opus`); an opencode model names its provider (`anthropic/...`)."""
+    return bool(model) and "/" not in model
+
+
 @dataclass(frozen=True)
 class Agents:
     job_dir: Path
@@ -72,9 +77,9 @@ class Agents:
         unset = [name for name in os.environ if name.startswith(FOREIGN_CREDENTIALS)]
         return self._headless(cmd, workspace, name=agent, reader=reader, unset=unset)
 
-    def claude(self, *, role: str, prompt: str, workspace: Path, evidence_dir: Path | None = None) -> AgentResult:
+    def claude(self, *, role: str, prompt: str, workspace: Path, evidence_dir: Path | None = None, model: str | None = None) -> AgentResult:
         """Claude Code headless as `role` (branch_reviewer, verifier, describer; its model from `models`). With evidence_dir, also the Playwright MCP browser writing there."""
-        model = str(self.models[role])
+        model = model or str(self.models[role])
         cmd = [
             "claude",
             "-p",

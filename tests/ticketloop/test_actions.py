@@ -93,6 +93,19 @@ class Recovering(unittest.TestCase):
         github.add_labels.assert_called_once_with(7, READY)
 
 
+class AdoptedPrs(unittest.TestCase):
+    def test_requesting_a_rebase_sets_the_label_and_one_comment(self) -> None:
+        github = run(Action("request-rebase", 7, detail="set `rebase`"))
+        github.add_labels.assert_called_once_with(7, CONFIG.adopt_rebase_label)
+        github.upsert_tagged_comment.assert_called_once()
+        self.assertIn("Rebase", github.upsert_tagged_comment.call_args.args[1])
+
+    def test_a_stale_adopted_pr_is_closed_with_a_comment(self) -> None:
+        github = run(Action("close-adopted-stale", 7, detail="older than 7 days"))
+        github.close_pull_request.assert_called_once()
+        self.assertIn("recreates", github.close_pull_request.call_args.args[1])
+
+
 class Updating(unittest.TestCase):
     def test_a_task_branch_is_updated_by_github(self) -> None:
         github = run(Action("update-branch", 7), snap(prs=[pr(7, into_develop=True, head_sha="abc")]))

@@ -47,10 +47,50 @@ class Parse(unittest.TestCase):
         self.assertEqual(spec.apps[0].dir, "apps/backend")
         self.assertEqual(spec.apps[0].static, (("eslint", "pnpm exec eslint ."),))
         self.assertEqual((spec.models.branch_reviewer, spec.models.verifier, spec.models.describer), ("opus",) * 3)
+        self.assertEqual(spec.adopt.authors, ())
+        self.assertEqual((spec.adopt.rebase_label, spec.adopt.max_age_days), ("rebase", 7))
+
+    def test_hotfix_bases_allow_tickets_to_name_their_base(self):
+        spec = project.loads(MINIMAL + "branches:\n  hotfix_bases: [main, release/1.x]\n")
+        self.assertEqual(spec.hotfix_bases, ("main", "release/1.x"))
+        self.assertEqual(project.loads(MINIMAL).hotfix_bases, ())
+
+    def test_priority_labels_put_their_tickets_before_all_other_work(self):
+        spec = project.loads(MINIMAL + "priority_labels: [security, urgent]\n")
+        self.assertEqual(spec.priority_labels, ("security", "urgent"))
+        self.assertEqual(project.loads(MINIMAL).priority_labels, ())
+        self.assertTrue(any("priority_labels" in p for p in problems(MINIMAL + "priority_labels: ['']\n")))
+        self.assertTrue(any("priority_labels" in p for p in problems(MINIMAL + "priority_labels: security\n")))
+
+    def test_a_hotfix_base_must_be_a_branch_and_not_the_integration_branch(self):
+        self.assertTrue(any("branches.hotfix_bases" in p for p in problems(MINIMAL + "branches:\n  hotfix_bases: ['main ..evil']\n")))
+        self.assertTrue(any("integration branch" in p for p in problems(MINIMAL + "branches:\n  hotfix_bases: [develop]\n")))
+
+    def test_adopted_bots_are_configured_with_their_rebase_label_and_staleness(self):
+        spec = project.loads(MINIMAL + "adopt:\n  authors: ['renovate[bot]']\n  rebase_label: renovate-rebase\n  max_age_days: 3\n")
+        self.assertEqual((spec.adopt.authors, spec.adopt.rebase_label, spec.adopt.max_age_days), (("renovate[bot]",), "renovate-rebase", 3))
+        self.assertTrue(any("adopt.rebase_label" in p for p in problems(MINIMAL + "adopt:\n  rebase_label: ''\n")))
+        self.assertTrue(any("adopt.max_age_days" in p for p in problems(MINIMAL + "adopt:\n  max_age_days: -1\n")))
+        self.assertTrue(any("adopt.unknown" in p for p in problems(MINIMAL + "adopt:\n  unknown: x\n")))
+
+    def test_the_adopted_review_skill_can_differ_per_author(self):
+        text = (MINIMAL + "adopt:\n  authors: ['renovate[bot]']\n").replace(
+            "skills:\n", "skills:\n  review_adopted:\n    'renovate[bot]': skills/adopted\n"
+        )
+        spec = project.loads(text)
+        self.assertEqual(spec.skills["review_adopted.renovate[bot]"], "skills/adopted")
+        wrong = text.replace("'renovate[bot]': skills/adopted", "'other[bot]': skills/adopted")
+        self.assertTrue(any("is not one of adopt.authors" in p for p in problems(wrong)))
 
     def test_claude_code_has_a_model_for_each_of_its_three_jobs(self):
         spec = project.loads(MINIMAL.replace("  fixer: m-fix", "  fixer: m-fix\n  branch_reviewer: sonnet\n  describer: haiku"))
         self.assertEqual((spec.models.branch_reviewer, spec.models.verifier, spec.models.describer), ("sonnet", "opus", "haiku"))
+
+    def test_the_adopted_review_can_have_its_own_model_and_falls_back_to_the_reviewer(self):
+        self.assertEqual(project.loads(MINIMAL).models.reviewer_adopted, "m-review")
+        spec = project.loads(MINIMAL.replace("  reviewer: m-review", "  reviewer: m-review\n  reviewer_adopted: opus"))
+        self.assertEqual((spec.models.reviewer, spec.models.reviewer_adopted), ("m-review", "opus"))
+        self.assertTrue(any("reviewer_adapt" in p for p in problems(MINIMAL.replace("  reviewer: m-review", "  reviewer_adapt: opus"))))
 
     def test_the_old_shared_claude_model_is_still_the_default_of_all_three(self):
         spec = project.loads(MINIMAL.replace("  fixer: m-fix", "  fixer: m-fix\n  claude: sonnet\n  verifier: opus"))

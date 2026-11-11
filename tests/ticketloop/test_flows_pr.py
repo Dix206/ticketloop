@@ -64,7 +64,7 @@ class Reading(unittest.TestCase):
         gh = mock.Mock()
         gh.open_issues.return_value = []
         gh.open_pull_requests.return_value = [FLOWS_RAW]
-        gh.recently_merged.return_value = []
+        gh.recently_closed.return_value = []
         gh.status_of.return_value = live
         gh.pull_request_files.return_value = sorted(FLOWS_FILES)
         return gh

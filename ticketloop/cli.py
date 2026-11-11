@@ -49,7 +49,13 @@ def _prices(core: config_module.CoreConfig) -> int:
     names = {
         name
         for cfg in configs
-        for name in (cfg.spec.models.implementer, cfg.spec.models.reviewer, cfg.spec.models.resolver, cfg.spec.models.fixer)
+        for name in (
+            cfg.spec.models.implementer,
+            cfg.spec.models.reviewer,
+            cfg.spec.models.reviewer_adopted,
+            cfg.spec.models.resolver,
+            cfg.spec.models.fixer,
+        )
         if "/" in name
     }
     found = prices.from_catalogue(prices.fetch(), names)

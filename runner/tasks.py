@@ -13,7 +13,7 @@ from typing import Any
 
 from runner import ci, contracts, gate, skills, work
 from runner import findings as F
-from runner.agents import AgentResult, last_json_block
+from runner.agents import AgentResult, is_claude_model, last_json_block
 from runner.context import Job
 from runner.findings import Finding
 from runner.templates import prompt
@@ -114,8 +114,22 @@ def implement_prompt(job: Job) -> str:
 def review(job: Job, payload: dict[str, Any]) -> Ran:
     """The read-only reviewer; `verdict` is its JSON verdict when it gave a usable one."""
     i = job.inputs
-    output = job.agents.opencode(
-        agent=job.settings["reviewer_agent"],
+    adopted = bool(i.get("adopted"))
+    author = str(i.get("author") or "")
+    skill = ""
+    if adopted:
+        # `review_adopted` may name one skill for all adopted PRs or one per bot author.
+        skill = skills.instruction(job, "review_adopted", author)
+    if not skill:
+        skill = skills.instruction(job, "review", i.get("type") or "impl")
+    subject_line = (
+        f"It is an adopted bot pull request by `{author or 'a bot'}`; there is no ticket."
+        if adopted
+        else f"It implements issue #{i['issue']}, a ticket of type `{i.get('type') or 'impl'}`."
+    )
+    output = _review_agent(
+        job,
+        adopted=adopted,
         prompt=prompt(
             "review",
             repo=job.repo,
@@ -123,22 +137,40 @@ def review(job: Job, payload: dict[str, Any]) -> Ran:
             head=i["head"],
             sha=i["sha"],
             base=i["base"],
-            issue=i["issue"],
-            type=i.get("type") or "impl",
+            subject_line=subject_line,
             claims_line=_review_claims(job),
             issue_text=i["issue_text"],
             pr_text=i["pr_text"],
-            skill=skills.instruction(job, "review", i.get("type") or "impl"),
+            skill=skill,
         ),
-        workspace=job.work,
-        read_only=True,
     )
     verdict = last_json_block(output.output)
     usable = verdict is not None and verdict.get("verdict") in ("pass", "fail")
     return Ran(output, {"verdict": verdict if usable else None})
 
 
+def _review_model(job: Job, *, adopted: bool) -> str:
+    models = job.settings.get("models") or {}
+    return str((models.get("reviewer_adopted") if adopted else "") or models.get("reviewer") or "")
+
+
+def _review_agent(job: Job, *, adopted: bool, prompt: str) -> AgentResult:
+    """The reviewer on its task's model; an adopted PR with a Claude Code model runs on Claude Code (and its token)."""
+    model = _review_model(job, adopted=adopted)
+    if adopted and is_claude_model(model):
+        return job.agents.claude(role="reviewer", prompt=prompt, workspace=job.work, model=model)
+    return job.agents.opencode(
+        agent=job.settings["reviewer_agent"],
+        prompt=prompt,
+        workspace=job.work,
+        read_only=True,
+        model=model if adopted else None,
+    )
+
+
 def _review_claims(job: Job) -> str:
+    if job.inputs.get("adopted"):
+        return "Its review skill says what counts as a finding for an adopted PR."
     if job.project.contract == "req-ids":
         return f"REQ-IDs the ticket claims: {job.inputs.get('claims') or '(see the issue)'}"
     return "Its acceptance criteria are in the issue body below."
@@ -304,6 +336,9 @@ def live_verify(job: Job, payload: dict[str, Any]) -> Ran:
     evidence_dir = job.job_dir / "evidence"
     evidence_dir.mkdir(parents=True, exist_ok=True)
     texts = contracts.texts(job.project.contract)
+    skill = skills.instruction(job, "live-verify_adopted") if i.get("adopted") else ""
+    if not skill:
+        skill = skills.instruction(job, "live-verify")
     result = job.agents.claude(
         role="verifier",
         prompt=prompt(
@@ -314,7 +349,7 @@ def live_verify(job: Job, payload: dict[str, Any]) -> Ran:
             sha=i["sha"],
             pr=i["pr"],
             base=job.develop,
-            skill=skills.instruction(job, "live-verify"),
+            skill=skill,
             unit=texts.unit,
             deliverables_intro=texts.deliverables_intro,
             deliverables=i["deliverables"],

@@ -12,13 +12,14 @@ How a workflow runs:
   item, an action goes on along its `-->` edge.
 - An **end** ends the path.
 
-What comes out: actions the tick takes without a slot (always), jobs on work already under way
-(in order) and jobs on new work (implementing a ticket). The slot pool (`pool.py`) decides which of
-the jobs start; with one slot the tick ends with the first.
+What comes out: actions the tick takes without a slot (always), priority work and jobs on work
+already under way (in order) and jobs on new work (implementing a ticket). The slot pool
+(`pool.py`) decides which of the jobs start; with one slot the tick ends with the first.
 """
 
 from __future__ import annotations
 
+import dataclasses
 from dataclasses import dataclass, field
 from functools import cache
 from typing import Any
@@ -42,6 +43,8 @@ class _Run:
     out: list[Action] = field(default_factory=list)
     # Every question asked, as `workflow:node=yes|no` (for tests and for explaining a decision).
     trace: list[str] = field(default_factory=list)
+    # Walking the path of an item the project marks as priority: its jobs go before all other work.
+    priority: bool = False
 
 
 def _walk(run: _Run, name: str, start: str | None, item: Any, trail: list[str]) -> None:
@@ -59,7 +62,12 @@ def _walk(run: _Run, name: str, start: str | None, item: Any, trail: list[str]) 
                 items = list(question.fn(run.env))
                 run.trace.append(f"{name}:{node_id}={len(items)}")
                 for each_item in items:
-                    _walk(run, name, flow.target(node_id, YES), each_item, list(trail))
+                    outer = run.priority
+                    run.priority = outer or rules.is_priority(run.env, each_item)
+                    try:
+                        _walk(run, name, flow.target(node_id, YES), each_item, list(trail))
+                    finally:
+                        run.priority = outer
                 node_id = flow.target(node_id, NO)
             else:
                 answer = question.fn(run.env) if item is None else question.fn(run.env, item)
@@ -68,7 +76,7 @@ def _walk(run: _Run, name: str, start: str | None, item: Any, trail: list[str]) 
         elif node.kind == ACTION:
             action = rules.ACTIONS[(name, node_id)](run.env, item, trail)
             if action is not None:
-                run.out.append(action)
+                run.out.append(dataclasses.replace(action, priority=True) if run.priority else action)
             if item is not None:
                 return
             node_id = flow.follow(node_id)
@@ -80,12 +88,17 @@ def _walk(run: _Run, name: str, start: str | None, item: Any, trail: list[str]) 
 
 
 def _classify(actions: list[Action]) -> tuple[list[Action], list[Action], list[Action]]:
-    """(actions without a slot, jobs on work under way, jobs on new work, smallest ticket first)."""
+    """(actions without a slot, jobs that go before new tickets, jobs on new work, smallest ticket first).
+
+    Priority work (a ticket with one of `priority_labels`, or its PR) belongs to the middle list
+    whatever its kind, ahead of work under way: it takes the next free slot before everything else.
+    """
     plain = [action for action in actions if action.kind not in JOB_KINDS]
     jobs = [action for action in actions if action.kind in JOB_KINDS]
-    in_flight = [action for action in jobs if action.kind not in rules.NEW_WORK]
-    new = sorted((action for action in jobs if action.kind in rules.NEW_WORK), key=lambda action: action.target)
-    return plain, in_flight, new
+    priority = [action for action in jobs if action.priority]
+    in_flight = [action for action in jobs if not action.priority and action.kind not in rules.NEW_WORK]
+    new = sorted((action for action in jobs if not action.priority and action.kind in rules.NEW_WORK), key=lambda action: action.target)
+    return plain, priority + in_flight, new
 
 
 def run_tick(snapshot: Snapshot, config: Config) -> _Run:
@@ -96,12 +109,12 @@ def run_tick(snapshot: Snapshot, config: Config) -> _Run:
 
 
 def candidates(snapshot: Snapshot, config: Config) -> tuple[list[Action], list[Action], list[Action]]:
-    """(actions without a slot, in-flight jobs, new jobs)."""
+    """(actions without a slot, jobs that go before new tickets (priority work and work under way), new jobs)."""
     return _classify(run_tick(snapshot, config).out)
 
 
 def decide(snapshot: Snapshot, config: Config, *, free: int = 1) -> list[Action]:
-    """One project on its own with `free` slots: actions, then in-flight jobs, then new jobs."""
+    """One project on its own with `free` slots: actions, then priority and in-flight jobs, then new jobs."""
     actions, in_flight, new = candidates(snapshot, config)
     take_in_flight = in_flight[: max(0, free)]
     take_new = new[: max(0, free - len(take_in_flight))] if len(take_in_flight) == len(in_flight) else []
