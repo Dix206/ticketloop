@@ -123,6 +123,14 @@ class WhatIsRead(unittest.TestCase):
         gh.open_pull_requests.return_value = []
         self.assertEqual(snapshot.build(gh, CONFIG, frozenset()).tickets, ())
 
+    def test_a_pr_of_a_priority_ticket_is_priority(self):
+        gh = github()
+        gh.open_issues.return_value = [{**EPIC, "number": 7, "body": "", "labels": [{"name": "security"}]}]
+        config = dataclasses.replace(CONFIG, priority_labels=frozenset({"security"}))
+        [read] = snapshot.build(gh, config, frozenset()).pull_requests
+        self.assertTrue(read.priority)
+        self.assertFalse(snapshot.build(gh, CONFIG, frozenset()).pull_requests[0].priority)
+
 
 class Hotfixes(unittest.TestCase):
     def test_a_pr_into_a_hotfix_base_is_a_pr_of_the_loop(self):
@@ -198,12 +206,14 @@ class Recording(unittest.TestCase):
         self.assertEqual(candidates(restored, CONFIG), candidates(original, CONFIG))
 
     def test_an_old_recording_without_the_new_fields_still_loads(self):
-        old = snapshot.to_json(snap([ticket(10, READY)], epics=[epic()]))
+        old = snapshot.to_json(snap([ticket(10, READY)], prs=[pr(20)], epics=[epic()]))
         del old["flows_outdated"]
         del old["tickets"][0]["epic_needs_human"]
         del old["epics"][0]["open_blockers"]
+        del old["pull_requests"][0]["priority"]
         loaded = snapshot.from_json(old)
         self.assertEqual((loaded.flows_outdated, loaded.tickets[0].epic_needs_human, loaded.epics[0].open_blockers), (False, False, ()))
+        self.assertFalse(loaded.pull_requests[0].priority)
 
 
 if __name__ == "__main__":

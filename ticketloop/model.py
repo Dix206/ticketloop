@@ -107,6 +107,8 @@ class PullRequest:
     created_at: float = 0.0
     # Opened by a bot in `adopt.authors`: the loop works on it without a ticket.
     adopted: bool = False
+    # Its ticket carries one of the project's `priority_labels`: the tick handles it before all other work.
+    priority: bool = False
 
     @property
     def adopted_untouched(self) -> bool:
@@ -205,6 +207,8 @@ class Action:
     target: int
     detail: str = ""
     extra: dict[str, Any] = field(default_factory=dict)
+    # The path of an item the project marks as priority: its job takes the next free slot before all other work.
+    priority: bool = False
 
     @property
     def job_id(self) -> str:

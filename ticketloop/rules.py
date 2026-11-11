@@ -81,7 +81,11 @@ class Question:
 QUESTIONS: dict[tuple[str, str], Question] = {}
 ACTIONS: dict[tuple[str, str], Callable[..., Action | None]] = {}
 # (workflow, node) → the workflow the step runs.
-STEPS: dict[tuple[str, str], str] = {("tick", "cleanup"): "cleanup", ("tick", "workPR"): "pull-request"}
+STEPS: dict[tuple[str, str], str] = {
+    ("tick", "cleanup"): "cleanup",
+    ("tick", "workPriorityPR"): "pull-request",
+    ("tick", "workPR"): "pull-request",
+}
 
 
 def each(workflow: str, node: str) -> Callable[[Callable[[Env], Iterable[Any]]], Callable[[Env], Iterable[Any]]]:
@@ -141,11 +145,38 @@ SETTINGS: dict[tuple[str, str], Setting] = {
         lambda config: config.adopt_max_age_days,
         AdoptSpec.max_age_days,
     ),
+    ("tick", "priorityPR"): Setting(
+        "priority_labels",
+        "Labels that put a ticket and its PR before all other work (empty: no priority)",
+        lambda config: ", ".join(sorted(config.priority_labels)) or "none",
+        "none",
+    ),
+    ("tick", "prioritySubissue"): Setting(
+        "priority_labels",
+        "Labels that put a ticket and its PR before all other work (empty: no priority)",
+        lambda config: ", ".join(sorted(config.priority_labels)) or "none",
+        "none",
+    ),
+    ("tick", "priorityMainIssue"): Setting(
+        "priority_labels",
+        "Labels that put a ticket and its PR before all other work (empty: no priority)",
+        lambda config: ", ".join(sorted(config.priority_labels)) or "none",
+        "none",
+    ),
 }
 
 
 def _marker(item: Any, key: str, default: Any = 0) -> Any:
     return item.marker.get(key, default)
+
+
+def is_priority(env: Env, item: Any) -> bool:
+    """Whether the tick handles this item before all other work: its ticket carries one of `priority_labels`."""
+    if isinstance(item, PullRequest):
+        return item.priority
+    if isinstance(item, Ticket):
+        return bool(item.issue.labels & env.config.priority_labels)
+    return False
 
 
 # ── tick ─────────────────────────────────────────────────────────────────────
@@ -163,8 +194,17 @@ def update_workflow_chart(env: Env, item: Any, trail: list[str]) -> Action:
     return Action("update-workflow-chart", 0)
 
 
+@each("tick", "priorityPR")
+def priority_pull_requests(env: Env) -> list[PullRequest]:
+    return [pr for pr in _workable_pull_requests(env) if pr.priority]
+
+
 @each("tick", "openPR")
 def open_pull_requests(env: Env) -> list[PullRequest]:
+    return [pr for pr in _workable_pull_requests(env) if not pr.priority]
+
+
+def _workable_pull_requests(env: Env) -> list[PullRequest]:
     return [
         pr
         for pr in sorted(env.snapshot.pull_requests, key=lambda pr: pr.number)
@@ -209,8 +249,17 @@ def _ready_for_agent(env: Env, ticket: Ticket) -> bool:
     )
 
 
+@each("tick", "prioritySubissue")
+def priority_subissues(env: Env) -> list[Ticket]:
+    return [ticket for ticket in _ready_subissues(env) if is_priority(env, ticket)]
+
+
 @each("tick", "openSubissues")
 def open_subissues(env: Env) -> list[Ticket]:
+    return [ticket for ticket in _ready_subissues(env) if not is_priority(env, ticket)]
+
+
+def _ready_subissues(env: Env) -> list[Ticket]:
     return [
         ticket
         for ticket in sorted(env.snapshot.tickets, key=lambda ticket: ticket.number)
@@ -221,18 +270,37 @@ def open_subissues(env: Env) -> list[Ticket]:
     ]
 
 
+@do("tick", "implementPrioritySubissue")
+def implement_priority_subissue(env: Env, ticket: Ticket, trail: list[str]) -> Action:
+    return Action("implement-subissue", ticket.number)
+
+
 @do("tick", "implementSubissue")
 def implement_subissue(env: Env, ticket: Ticket, trail: list[str]) -> Action:
     return Action("implement-subissue", ticket.number)
 
 
+@each("tick", "priorityMainIssue")
+def priority_main_issues(env: Env) -> list[Ticket]:
+    return [ticket for ticket in _ready_main_issues(env) if is_priority(env, ticket)]
+
+
 @each("tick", "openMainIssue")
 def open_main_issues(env: Env) -> list[Ticket]:
+    return [ticket for ticket in _ready_main_issues(env) if not is_priority(env, ticket)]
+
+
+def _ready_main_issues(env: Env) -> list[Ticket]:
     return [
         ticket
         for ticket in sorted(env.snapshot.tickets, key=lambda ticket: ticket.number)
         if _ready_for_agent(env, ticket) and ticket.epic_number is None
     ]
+
+
+@do("tick", "implementPriorityMainIssue")
+def implement_priority_main_issue(env: Env, ticket: Ticket, trail: list[str]) -> Action:
+    return Action("implement-issue", ticket.number)
 
 
 @do("tick", "implementMainIssue")

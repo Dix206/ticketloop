@@ -63,7 +63,13 @@ def _timestamp(value: Any) -> float:
 
 
 def _pull_request(
-    github: GitHub, config: Config, raw: dict[str, Any], detail: dict[str, Any], *, epic_number: int | None = None
+    github: GitHub,
+    config: Config,
+    raw: dict[str, Any],
+    detail: dict[str, Any],
+    *,
+    epic_number: int | None = None,
+    priority: bool = False,
 ) -> PullRequest:
     """Any PR the loop works on: a task into its epic, a task or the epic into develop; `raw` from the PR list (or the detail itself)."""
     head, base, sha = raw["head"]["ref"], raw["base"]["ref"], raw["head"]["sha"]
@@ -90,6 +96,7 @@ def _pull_request(
         author=author,
         created_at=_timestamp(raw.get("created_at") or detail.get("created_at")),
         adopted=author in config.adopt_authors,
+        priority=priority,
     )
 
 
@@ -126,12 +133,15 @@ def _epic(github: GitHub, issue: Issue, pr: PullRequest | None, merged_prs: set[
 def pull_request(github: GitHub, config: Config, number: int) -> PullRequest:
     """One PR as build() would see it, read afresh (engine.next_step)."""
     detail = github.pull_request(number)
-    return _pull_request(github, config, detail, detail)
+    issue_number = contract.issue_number_of_branch(detail["head"]["ref"])
+    priority = issue_number is not None and bool(_issue(github.issue(issue_number)).labels & config.priority_labels)
+    return _pull_request(github, config, detail, detail, priority=priority)
 
 
 def build(github: GitHub, config: Config, live_jobs: frozenset[str]) -> Snapshot:
     open_issues = [_issue(raw) for raw in github.open_issues()]
     open_numbers = {issue.number for issue in open_issues}
+    labels_by_number = {issue.number: issue.labels for issue in open_issues}
     epic_issues = [issue for issue in open_issues if _is_epic(issue)]
     epic_by_branch: dict[str, Issue] = {}
     for issue in epic_issues:
@@ -170,7 +180,15 @@ def build(github: GitHub, config: Config, live_jobs: frozenset[str]) -> Snapshot
         if issue_number is None or not (base.startswith("epic/") or base == config.develop or base in config.hotfix_bases):
             continue
         pr_issue_numbers.add(issue_number)
-        pull_requests.append(_pull_request(github, config, raw, github.pull_request(raw["number"])))
+        pull_requests.append(
+            _pull_request(
+                github,
+                config,
+                raw,
+                github.pull_request(raw["number"]),
+                priority=bool(labels_by_number.get(issue_number, frozenset()) & config.priority_labels),
+            )
+        )
 
     recently_closed = github.recently_closed()
     recently_merged = [raw for raw in recently_closed if raw.get("merged_at")]
