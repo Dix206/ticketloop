@@ -6,7 +6,7 @@ How the agent loop works: the workflows the tick runs, and the jobs they start.
 
 ## Legend
 
-The same nodes in every picture. A yellow diamond is a question: `yes` and `no` lead on, and its conditions are in the table below the picture. Orange is an action the tick takes without a slot, turquoise a job (it takes a slot; click it for its drawing), a blue hexagon is what an agent does inside a job. The light dashed frame "In container" is the sandbox, the isolated run container without GitHub access in which agents and checks run; everything outside it the supervisor does on the server. Violet hands the item to a human (`needs-human`). A purple double frame is another workflow (click it); a black frame ends a path: nothing (more) to do there.
+The same nodes in every picture. A yellow diamond is a question: `yes` and `no` lead on, and its conditions are in the table below the picture. Orange is an action the tick takes without a slot, turquoise a job (it takes a slot; click it for its drawing), a blue hexagon is what an agent does inside a job. The light dashed frame "In container" is the sandbox, the isolated run container without GitHub access in which agents and checks run; everything outside it the supervisor does on the server. Violet hands the item to a human (`needs-human`). A purple double frame is another workflow (click it); a black frame ends a path: nothing (more) to do there. A small line under an agent names the skill it runs; the ticket type only picks that skill and the gate's inputs, never a node.
 
 ```mermaid
 %%{init: {"theme": "base", "securityLevel": "loose", "flowchart": {"curve": "linear", "htmlLabels": true}, "themeVariables": {"lineColor": "#3f3f46", "clusterBkg": "#f3faff", "clusterBorder": "#bae6fd"}}}%%
@@ -539,6 +539,8 @@ Applies to **all** jobs: in the container, the respective state is cloned and th
 
 The loop that every job with a code change goes through before the push (in code `GATE` in `jobflows.py`). Technical branches (services not ready, time budget, stack died) are left out, see Frame.
 
+The gate is the same for every ticket type. `security` turns `specs-coverage` off; `journey` adds the epic's journey files as E2E and doubles the time budget. `impl`/`journey` need REQ-IDs, `fix`/`security` do not.
+
 ```mermaid
 %%{init: {"theme": "base", "securityLevel": "loose", "flowchart": {"curve": "linear", "htmlLabels": true}, "themeVariables": {"lineColor": "#3f3f46", "clusterBkg": "#f3faff", "clusterBorder": "#bae6fd"}}}%%
 flowchart TB
@@ -602,7 +604,7 @@ flowchart TB
     start --> labels
 
     subgraph container["In container"]
-        implementer{{"Implementer agent"}}
+        implementer{{"Implementer agent<br/><small>skills.implement per ticket type</small>"}}
         commit("Commit")
         implementer --> commit
         commit --> committed{"Did the agent commit<br/>anything?"}
@@ -636,7 +638,7 @@ flowchart TB
 | Node | Effect |
 |---|---|
 | `labels` | Removes the label `agent:ready`, sets `agent:running` and comments that the run has started. |
-| `implementer` | The agent gets the issue text and implements the task. |
+| `implementer` | The agent gets the issue text and implements the task. The skill is the project's `skills.implement.<type>`, else `skills.implement`. |
 | `refactor` | Branch review: the agent revises the diff of the branch, the changes are committed. |
 | `conflict` | Sets `needs-human` and comments that the ticket's base cannot be merged. |
 | `failed` | Sets `needs-human`, removes `agent:running` and comments the reason. |
@@ -675,7 +677,7 @@ flowchart TB
         sync --> syncOk
         syncOk -. no .-> skip("Skip sync")
         syncOk -. yes .-> pushEpic("Push epic branch")
-        implementer{{"Implementer agent"}}
+        implementer{{"Implementer agent<br/><small>skills.implement per ticket type</small>"}}
         commit("Commit")
         skip --> implementer
         pushEpic --> implementer
@@ -703,7 +705,7 @@ flowchart TB
 | `labels` | Removes the label `agent:ready`, sets `agent:running` and comments that the run has started. |
 | `sync` | `git merge` of the integration branch into the epic branch, no agent. |
 | `skip` | The merge failed. The conflicts are left for the epic PR, the job continues without the sync. |
-| `implementer` | The agent gets the issue text and the epic text and implements the task. |
+| `implementer` | The agent gets the issue text and the epic text and implements the task. The skill is the project's `skills.implement.<type>`, else `skills.implement`. |
 | `failed` | Sets `needs-human`, removes `agent:running` and comments the reason. |
 | `openPr` | Pushes the branch and opens the PR into the epic branch. |
 
@@ -833,7 +835,7 @@ flowchart TB
         pre{"Are the same errors<br/>also red on the<br/>integration branch?"}
         pre -. yes .-> preexisting(("Result: preexisting"))
         pre -. no .-> fixer
-        fixer{{"Implementer agent"}}
+        fixer{{"Implementer agent<br/><small>fix skill, not by ticket type</small>"}}
         fixer --> commit("Commit")
         commit --> committed{"Did the agent commit<br/>anything?"}
         committed -. no .-> empty(("Result: empty"))
@@ -881,7 +883,7 @@ flowchart TB
     threads("Read open threads")
 
     subgraph container["In container"]
-        implementer{{"Implementer agent"}}
+        implementer{{"Implementer agent<br/><small>review-fix skill, not by ticket type</small>"}}
         commit("Commit")
         implementer --> commit
         commit --> gate[["Hard gate"]]
@@ -911,7 +913,7 @@ flowchart TB
 
 ### review
 
-The agent reads the PR without changing anything. The result is comments on the PR, not a fix round of its own.
+The agent reads the PR without changing anything. The result is comments on the PR, not a fix round of its own. The skill is `skills.review.<type>`, or `skills.review_adopted` for an adopted bot PR; the flow itself is the same for every type.
 
 ```mermaid
 %%{init: {"theme": "base", "securityLevel": "loose", "flowchart": {"curve": "linear", "htmlLabels": true}, "themeVariables": {"lineColor": "#3f3f46", "clusterBkg": "#f3faff", "clusterBorder": "#bae6fd"}}}%%
@@ -926,7 +928,7 @@ flowchart TB
     start(("Job starts"))
 
     subgraph container["In container"]
-        reviewer{{"Reviewer agent"}}
+        reviewer{{"Reviewer agent<br/><small>skills.review per type; adopted: review_adopted</small>"}}
         reviewer --> verdict{"Usable verdict?"}
         verdict -. no .-> again{"Second attempt?"}
         again -. yes .-> reviewer
@@ -953,7 +955,7 @@ flowchart TB
 
 | Node | Effect |
 |---|---|
-| `reviewer` | The agent only reads the PR and returns a JSON verdict with findings. |
+| `reviewer` | The agent only reads the PR and returns a JSON verdict with findings. The skill is the project's `skills.review.<type>`, else `skills.review`. |
 | `noVerdict` | Sets the status `agent-review: error` and `needs-human` and comments that no verdict came twice. |
 | `green` | Sets the status `agent-review: success` and posts the review `green` with a summary. |
 | `red` | Sets the status `agent-review: failure`, creates the findings as review threads on file and line and posts the summary. |
