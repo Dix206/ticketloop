@@ -13,7 +13,7 @@ from typing import Any
 
 from runner import ci, contracts, gate, skills, work
 from runner import findings as F
-from runner.agents import AgentResult, is_claude_model, last_json_block
+from runner.agents import AgentResult, last_json_block
 from runner.context import Job
 from runner.findings import Finding
 from runner.templates import prompt
@@ -63,7 +63,7 @@ def _epic_prd(body: str) -> str:
 
 
 def implement(job: Job, payload: dict[str, Any]) -> Ran:
-    return Ran(job.agents.opencode(agent=job.settings["implementer_agent"], prompt=implement_prompt(job), workspace=job.work))
+    return Ran(job.agents.run(role="implementer", prompt=implement_prompt(job), workspace=job.work))
 
 
 def implement_prompt(job: Job) -> str:
@@ -127,9 +127,11 @@ def review(job: Job, payload: dict[str, Any]) -> Ran:
         if adopted
         else f"It implements issue #{i['issue']}, a ticket of type `{i.get('type') or 'impl'}`."
     )
-    output = _review_agent(
-        job,
-        adopted=adopted,
+    output = job.agents.run(
+        role="reviewer",
+        models_key="reviewer_adopted" if adopted else "reviewer",
+        read_only=True,
+        workspace=job.work,
         prompt=prompt(
             "review",
             repo=job.repo,
@@ -149,25 +151,6 @@ def review(job: Job, payload: dict[str, Any]) -> Ran:
     return Ran(output, {"verdict": verdict if usable else None})
 
 
-def _review_model(job: Job, *, adopted: bool) -> str:
-    models = job.settings.get("models") or {}
-    return str((models.get("reviewer_adopted") if adopted else "") or models.get("reviewer") or "")
-
-
-def _review_agent(job: Job, *, adopted: bool, prompt: str) -> AgentResult:
-    """The reviewer on its task's model; an adopted PR with a Claude Code model runs on Claude Code (and its token)."""
-    model = _review_model(job, adopted=adopted)
-    if adopted and is_claude_model(model):
-        return job.agents.claude(role="reviewer", prompt=prompt, workspace=job.work, model=model)
-    return job.agents.opencode(
-        agent=job.settings["reviewer_agent"],
-        prompt=prompt,
-        workspace=job.work,
-        read_only=True,
-        model=model if adopted else None,
-    )
-
-
 def _review_claims(job: Job) -> str:
     if job.inputs.get("adopted"):
         return "Its review skill says what counts as a finding for an adopted PR."
@@ -179,8 +162,8 @@ def _review_claims(job: Job) -> str:
 def review_fix(job: Job, payload: dict[str, Any]) -> Ran:
     """Work off the PR's open review comments; `answers` is what the fixer says became of each thread."""
     i = job.inputs
-    output = job.agents.opencode(
-        agent=job.settings["implementer_agent"],
+    output = job.agents.run(
+        role="implementer",
         prompt=prompt(
             "review-fix",
             repo=job.repo,
@@ -209,8 +192,8 @@ def resolve(job: Job, payload: dict[str, Any]) -> Ran:
     i = job.inputs
     conflicts = [str(name) for name in payload.get("conflicts") or []]
     return Ran(
-        job.agents.opencode(
-            agent=job.settings["resolver_agent"],
+        job.agents.run(
+            role="resolver",
             prompt=prompt(
                 "resolve",
                 branch=i.get("head") or i["branch"],
@@ -231,7 +214,7 @@ def branch_review(job: Job, payload: dict[str, Any]) -> Ran:
     """The refactoring pass over the branch's diff (epic end, standalone ticket), Claude Code."""
     i = job.inputs
     return Ran(
-        job.agents.claude(
+        job.agents.run(
             role="branch_reviewer",
             prompt=prompt(
                 "branch-review",
@@ -262,8 +245,8 @@ def pr_fix(job: Job, payload: dict[str, Any]) -> Ran:
             f"```diff\n{str(i['previous_diff'])[-20_000:]}\n```\n"
         )
     return Ran(
-        job.agents.opencode(
-            agent=job.settings["implementer_agent"],
+        job.agents.run(
+            role="implementer",
             prompt=prompt(
                 "pr-fix",
                 repo=job.repo,
@@ -324,8 +307,7 @@ def fix(job: Job, payload: dict[str, Any]) -> Ran:
         check_rule=CHECK_RULE,
         workflow_rule=workflow_rule(job),
     )
-    agent = str(job.settings.get("fixer_agent") or "ticketloop-fixer")
-    return Ran(job.agents.opencode(agent=agent, model=job.settings.get("fixer_model"), prompt=text, workspace=job.work))
+    return Ran(job.agents.run(role="fixer", prompt=text, workspace=job.work))
 
 
 # ── after CI: description and live verification ──────────────────────────────
@@ -339,7 +321,7 @@ def live_verify(job: Job, payload: dict[str, Any]) -> Ran:
     skill = skills.instruction(job, "live-verify_adopted") if i.get("adopted") else ""
     if not skill:
         skill = skills.instruction(job, "live-verify")
-    result = job.agents.claude(
+    result = job.agents.run(
         role="verifier",
         prompt=prompt(
             "live-verify",
@@ -389,7 +371,7 @@ def pr_describe(job: Job, payload: dict[str, Any]) -> Ran:
     i = job.inputs
     body_file = job.job_dir / "pr-body.md"
     body_file.unlink(missing_ok=True)
-    result = job.agents.claude(
+    result = job.agents.run(
         role="describer",
         prompt=prompt(
             "pr-describe",

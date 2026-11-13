@@ -160,6 +160,10 @@ class Roles(unittest.TestCase):
         self.assertIn("edit: deny", text)
         self.assertIn('"*": deny', text)
 
+    def test_the_model_of_a_role_claude_code_runs_stays_out_of_the_opencode_files(self):
+        models = {"fixer": {"agent": "claude", "model": "opus"}, "resolver": {"agent": "opencode", "model": "p/r"}, "reviewer": "p/v"}
+        self.assertEqual([roles.model_of(models, r) for r in ("fixer", "resolver", "reviewer", "implementer")], ["", "p/r", "p/v", ""])
+
     def test_installed_roles_are_prefixed(self):
         import tempfile
         from pathlib import Path

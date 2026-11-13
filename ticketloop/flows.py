@@ -24,7 +24,7 @@ from pathlib import Path
 from typing import Any
 
 from ticketloop import contract, engine, evidence, jobflows, jobs, observe, pool, provenance, sandbox, segment, snapshot, workspace
-from ticketloop.config import FIXER_AGENT, Config
+from ticketloop.config import Config
 from ticketloop.github import GitHub
 from ticketloop.model import (
     LIVE_CONTEXT,
@@ -96,10 +96,6 @@ def _fence(text: str, limit: int = 6000) -> str:
 
 def _settings(config: Config) -> dict[str, Any]:
     return {
-        "implementer_agent": config.implementer_agent,
-        "reviewer_agent": config.reviewer_agent,
-        "resolver_agent": config.resolver_agent,
-        "fixer_model": config.fixer_model,
         "gate_rounds": config.gate_rounds,
         "gate_timeout_sec": config.gate_timeout_sec,
         "test_timeout_factor": config.test_timeout_factor,
@@ -108,17 +104,7 @@ def _settings(config: Config) -> dict[str, Any]:
         "git_name": config.git_name,
         "git_email": config.git_email,
         "gate_env": dict(config.spec.gate.env),
-        "fixer_agent": FIXER_AGENT,
-        "models": {
-            "implementer": config.spec.models.implementer,
-            "reviewer": config.spec.models.reviewer,
-            "reviewer_adopted": config.spec.models.review_model(adopted=True),
-            "resolver": config.spec.models.resolver,
-            "fixer": config.spec.models.fixer,
-            "branch_reviewer": config.spec.models.branch_reviewer,
-            "verifier": config.spec.models.verifier,
-            "describer": config.spec.models.describer,
-        },
+        "models": config.spec.models.as_settings(),
     }
 
 
