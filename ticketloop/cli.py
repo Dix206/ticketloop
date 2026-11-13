@@ -46,18 +46,7 @@ def _prices(core: config_module.CoreConfig) -> int:
     configs, problems = projects.load_all(core, fetch=False)
     for problem in problems:
         log(f"project {problem.name} skipped: {problem.reason}")
-    names = {
-        name
-        for cfg in configs
-        for name in (
-            cfg.spec.models.implementer,
-            cfg.spec.models.reviewer,
-            cfg.spec.models.reviewer_adopted,
-            cfg.spec.models.resolver,
-            cfg.spec.models.fixer,
-        )
-        if "/" in name
-    }
+    names = {name for cfg in configs for name in (cfg.spec.models.spec(role).model for role in project.ROLE_AGENTS) if "/" in name}
     found = prices.from_catalogue(prices.fetch(), names)
     target = prices.write(core.root, found, keep=prices.load(core.root))
     for name in sorted(names - set(found)):

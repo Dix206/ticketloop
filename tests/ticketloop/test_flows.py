@@ -21,10 +21,10 @@ def _ctx(tmp: Path, **kw) -> flows.Context:
 
 class Settings(unittest.TestCase):
     def test_an_adopted_review_gets_its_own_model_or_the_reviewers(self):
-        self.assertEqual(flows._settings(CONFIG)["models"]["reviewer_adopted"], "m-review")
+        self.assertEqual(flows._settings(CONFIG)["models"]["reviewer_adopted"]["model"], "m-review")
         models = dataclasses.replace(CONFIG.spec.models, reviewer_adopted="opus")
         config = dataclasses.replace(CONFIG, spec=dataclasses.replace(CONFIG.spec, models=models))
-        self.assertEqual(flows._settings(config)["models"]["reviewer_adopted"], "opus")
+        self.assertEqual(flows._settings(config)["models"]["reviewer_adopted"], {"agent": "claude", "model": "opus", "effort": ""})
 
 
 class RunStep(unittest.TestCase):

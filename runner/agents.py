@@ -22,6 +22,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from runner import roles
 from runner.shell import run_streamed
 from runner.telemetry import Reader
 
@@ -56,46 +57,93 @@ def is_claude_model(model: str) -> bool:
     return bool(model) and "/" not in model
 
 
+# The CLI of a role the project does not configure: the core's four roles run under opencode, the other three under Claude Code.
+DEFAULT_AGENT = {"implementer": "opencode", "reviewer": "opencode", "resolver": "opencode", "fixer": "opencode"}
+
+
 @dataclass(frozen=True)
 class Agents:
     job_dir: Path
     timeout_sec: int
-    # The model per role (project.yaml `models`); opencode reads its roles' from the role file, Claude Code's is passed on the command line.
-    models: Mapping[str, str] = field(default_factory=dict)
+    # Per role (project.yaml `models`): {agent, model, effort}; a plain string is the model under the role's default CLI.
+    models: Mapping[str, Any] = field(default_factory=dict)
+    # The branches the agents never commit or push to (named in the instructions of a role Claude Code runs).
+    protected: Sequence[str] = ()
 
-    def opencode(self, *, agent: str, prompt: str, workspace: Path, read_only: bool = False, model: str | None = None) -> AgentResult:
-        cmd = ["opencode", "run", "--format", "json", "--agent", agent, "--dir", str(workspace)]
-        if model:
-            cmd += ["--model", model]
-        role = agent.removeprefix("ticketloop-")
+    def spec(self, role: str) -> dict[str, str]:
+        entry = self.models.get(role)
+        if isinstance(entry, Mapping):
+            return {
+                "agent": str(entry.get("agent") or DEFAULT_AGENT.get(role, "claude")),
+                "model": str(entry.get("model") or ""),
+                "effort": str(entry.get("effort") or ""),
+            }
+        model = str(entry or "")
+        if role == "reviewer_adopted":
+            return {"agent": "claude" if is_claude_model(model) else "opencode", "model": model, "effort": ""}
+        return {"agent": DEFAULT_AGENT.get(role, "claude"), "model": model, "effort": ""}
+
+    def run(
+        self,
+        *,
+        role: str,
+        prompt: str,
+        workspace: Path,
+        read_only: bool = False,
+        evidence_dir: Path | None = None,
+        models_key: str | None = None,
+    ) -> AgentResult:
+        """`role` under the CLI, model and effort the project chose for it (`models_key`: another entry of `models`, e.g. reviewer_adopted for the reviewer)."""
+        key = models_key or role
+        if key == "reviewer_adopted" and not self.models.get(key):
+            key = "reviewer"
+        spec = self.spec(key)
+        if spec["agent"] == "claude":
+            return self._claude(role, spec, prompt, workspace, read_only=read_only, evidence_dir=evidence_dir)
+        return self._opencode(role, spec, prompt, workspace, read_only=read_only)
+
+    def _opencode(self, role: str, spec: dict[str, str], prompt: str, workspace: Path, *, read_only: bool) -> AgentResult:
+        cmd = ["opencode", "run", "--format", "json", "--dir", str(workspace)]
+        if role in roles.ROLES:
+            # The core's role with its permissions; the other roles run as opencode's default agent.
+            cmd += ["--agent", f"{roles.PREFIX}{role}"]
+        if spec["model"]:
+            cmd += ["--model", spec["model"]]
+        if spec["effort"]:
+            cmd += ["--variant", spec["effort"]]
         if not read_only:
             # The reviewer must hit its permission denies, so it never gets this flag.
             cmd.append("--dangerously-skip-permissions")
-        cmd.append(self._deliverable(prompt, workspace, name=agent))
-        reader = Reader("opencode", model=model or str(self.models.get(role) or ""), role=role)
+        cmd.append(self._deliverable(prompt, workspace, name=role))
+        reader = Reader("opencode", model=spec["model"], role=role)
         reader.prompt(prompt)
         unset = [name for name in os.environ if name.startswith(FOREIGN_CREDENTIALS)]
-        return self._headless(cmd, workspace, name=agent, reader=reader, unset=unset)
+        return self._headless(cmd, workspace, name=role, reader=reader, unset=unset)
 
-    def claude(self, *, role: str, prompt: str, workspace: Path, evidence_dir: Path | None = None, model: str | None = None) -> AgentResult:
-        """Claude Code headless as `role` (branch_reviewer, verifier, describer; its model from `models`). With evidence_dir, also the Playwright MCP browser writing there."""
-        model = model or str(self.models[role])
-        cmd = [
-            "claude",
-            "-p",
-            self._deliverable(prompt, workspace, name=role),
-            "--model",
-            model,
-            "--dangerously-skip-permissions",
-            "--output-format",
-            "stream-json",
-            "--verbose",
-        ]
+    def _claude(
+        self, role: str, spec: dict[str, str], prompt: str, workspace: Path, *, read_only: bool, evidence_dir: Path | None
+    ) -> AgentResult:
+        """Claude Code headless. A core role brings its instructions and the permissions its opencode role file has; with evidence_dir, also the Playwright MCP browser writing there."""
+        delivered = self._deliverable(prompt, workspace, name=role)
+        permissions = roles.CLAUDE_PERMISSIONS.get(role, {})
+        cmd = ["claude", "-p", delivered, "--model", spec["model"]]
+        if spec["effort"]:
+            cmd += ["--effort", spec["effort"]]
+        if role in roles.ROLES:
+            cmd += ["--append-system-prompt", roles.body(role, protected=self.protected)]
+        if read_only:
+            # Anything not allowed is refused (no prompt to answer headless), so the reviewer cannot write.
+            cmd += ["--permission-mode", "dontAsk", "--allowedTools", ",".join(permissions.get("allow") or ("Read", "Grep", "Glob"))]
+        else:
+            cmd.append("--dangerously-skip-permissions")
+            if permissions.get("deny"):
+                cmd += ["--disallowedTools", ",".join(permissions["deny"])]
+        cmd += ["--output-format", "stream-json", "--verbose"]
         env = {}
         if evidence_dir is not None:
             cmd += ["--mcp-config", str(PLAYWRIGHT_MCP_CONFIG)]
             env["VERIFY_EVIDENCE_DIR"] = str(evidence_dir)
-        reader = Reader("claude", model=model, role=role)
+        reader = Reader("claude", model=spec["model"], role=role)
         reader.prompt(prompt)
         return self._headless(cmd, workspace, name=role, env=env, reader=reader)
 

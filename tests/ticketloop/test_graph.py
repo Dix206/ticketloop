@@ -169,7 +169,7 @@ class DetailTest(unittest.TestCase):
 
     def test_a_job_shows_its_models_counters_limit_and_chain(self) -> None:
         info = graph.job_info("resolve", CONFIG)
-        self.assertEqual(info["Models"], "resolver `m-resolve`, fixer `m`")
+        self.assertEqual(info["Models"], "resolver `opencode/m-resolve`, fixer `opencode/m`")
         self.assertEqual(info["Counters"], "`resolver_attempts`")
         self.assertEqual(info["Container"], "`resolve`")
         self.assertIn("`fix-comments`", graph.job_info("review", CONFIG)["Chaining"])
@@ -187,7 +187,7 @@ class DetailTest(unittest.TestCase):
             roles = pool.ROLES[kind]
             self.assertEqual(
                 pool.models_of(kind, CONFIG),
-                frozenset(getattr(CONFIG.spec.models, role) for role in roles if getattr(CONFIG.spec.models, role)),
+                frozenset(CONFIG.spec.models.spec(role).model for role in roles if CONFIG.spec.models.spec(role).model),
             )
 
     def test_every_job_has_roles_counters_and_flows(self) -> None:
@@ -213,7 +213,9 @@ class DetailTest(unittest.TestCase):
         self.assertEqual(
             nodes["resolverLeft"]["settings"], [{"key": "limits.resolver_attempts", "value": "2", "meaning": "Resolver attempts per PR"}]
         )
-        self.assertEqual((nodes["resolve"]["job"], nodes["resolve"]["jobinfo"]["Models"]), ("resolve", "resolver m-resolve, fixer m"))
+        self.assertEqual(
+            (nodes["resolve"]["job"], nodes["resolve"]["jobinfo"]["Models"]), ("resolve", "resolver opencode/m-resolve, fixer opencode/m")
+        )
         self.assertIn("conflict", nodes["conflict"]["summary"])
         tick = {node["id"]: node for node in sections["Tick"]["nodes"]}
         self.assertIn("epic-finish", tick["finishEpic"]["effect"])

@@ -196,7 +196,10 @@ def job_info(kind: str, config: Config | None) -> dict[str, str]:
         models = ", ".join(roles) or "none"
         limit = "`agent_timeout_sec` × 3" + (" × 2" if kind in CHAINS or kind in jobs.TWO_STEPS else "")
     else:
-        models = ", ".join(f"{role} `{getattr(config.spec.models, role)}`" for role in roles if getattr(config.spec.models, role)) or "none"
+        models = (
+            ", ".join(f"{role} `{config.spec.models.spec(role).label()}`" for role in roles if config.spec.models.spec(role).model)
+            or "none"
+        )
         limit = _duration(jobs.runtime_max_sec(kind, config))
     chained = []
     if kind in CHAINS:

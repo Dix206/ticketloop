@@ -14,12 +14,6 @@ from pathlib import Path
 
 from ticketloop.project import Models, ProjectSpec
 
-# Role names of the core's opencode agents (runner/roles/); the models come from project.yaml.
-IMPLEMENTER_AGENT = "ticketloop-implementer"
-REVIEWER_AGENT = "ticketloop-reviewer"
-RESOLVER_AGENT = "ticketloop-resolver"
-FIXER_AGENT = "ticketloop-fixer"
-
 
 def _env(name: str, default: str) -> str:
     value = os.environ.get(name, "").strip()
@@ -117,10 +111,6 @@ class Config:
     develop: str
     # Branches a ticket may name as its base (`- base: main`); empty: only the integration branch.
     hotfix_bases: tuple[str, ...]
-    implementer_agent: str
-    reviewer_agent: str
-    resolver_agent: str
-    fixer_model: str
     # The hard gate's fix loop (runner/gate.py): fixer rounds and wall clock.
     gate_rounds: int
     gate_timeout_sec: int
@@ -199,10 +189,6 @@ def for_project(
         logs_dir=home / "logs",
         develop=spec.integration,
         hotfix_bases=spec.hotfix_bases,
-        implementer_agent=IMPLEMENTER_AGENT,
-        reviewer_agent=REVIEWER_AGENT,
-        resolver_agent=RESOLVER_AGENT,
-        fixer_model=spec.models.fixer,
         gate_rounds=spec.gate.rounds,
         gate_timeout_sec=spec.gate.timeout_sec,
         test_timeout_factor=spec.gate.test_timeout_factor,
