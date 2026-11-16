@@ -141,6 +141,16 @@ class PullRequestRulesTest(unittest.TestCase):
         self.assertEqual(action.kind, "needs-human")
         self.assertIn("cancelled run", action.detail)
 
+    def test_a_check_only_a_human_decides_goes_to_a_human_not_the_fixer(self) -> None:
+        human = dataclasses.replace(
+            SUPERVISOR, spec=dataclasses.replace(SUPERVISOR.spec, ci=dataclasses.replace(SUPERVISOR.spec.ci, human_checks="visual diff"))
+        )
+        [action] = self.run_pr(pr(7, into_develop=True, checks={"Visual Diff": "failure"}), human)
+        self.assertEqual(action.kind, "needs-human")
+        self.assertIn("`Visual Diff`", action.detail)
+        [action] = self.run_pr(pr(7, into_develop=True, checks={"Visual Diff": "failure", "static": "failure"}), human)
+        self.assertEqual(action.extra["red"], ["static"])
+
     def test_a_cancelled_check_does_not_stop_a_real_failure_from_being_fixed(self) -> None:
         item = pr(7, into_develop=True, checks={"ci": "failure", "e2e": "cancelled"})
         [action] = self.run_pr(item)

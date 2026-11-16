@@ -99,7 +99,7 @@ so a typo never falls back to a default silently, and `validate` reports every p
 | `branches.hotfix_bases` | empty | Branches a ticket may name as its base (`- base: main`): urgent fixes in production that must not wait for the next release. The PR goes into that base instead of the integration branch, and after its merge the loop opens a back-merge PR from the base into the integration branch. |
 | `contract` | `acceptance-criteria` | Ticket format: `acceptance-criteria` or `req-ids`; see [ticket format](#ticket-format). |
 | `contract_doc` | empty | Path of the project's ticket format document; named in the comment on a rejected ticket. |
-| `ticket_types` | `[impl, fix]` | Accepted ticket types, a subset of `impl`, `fix`, `journey`, `security`. `journey` needs `contract: req-ids` and `journeys`; `security` is maintenance work without REQ-IDs. |
+| `ticket_types` | `[impl, fix]` | Accepted ticket types, a subset of `impl`, `fix`, `journey`, `security`, `refactor`. `journey` needs `contract: req-ids` and `journeys`; `security` is maintenance work without REQ-IDs, `refactor` a restructuring without a behaviour change, also without REQ-IDs. |
 | `priority_labels` | empty | Labels that put a ticket and its pull request before every other PR, epic and issue in the tick, in the same order otherwise. A running job is never interrupted: with every slot busy, the priority item takes the next free slot. A `security` finding is the typical case. |
 | `merge.sub_pr` | `auto-merge` | Who merges a reviewed sub-PR into its epic branch: GitHub's auto-merge (`auto-merge`, for rulesets that require `agent-review` on `epic/**`) or the supervisor (`supervisor`, a squash merge bound to the reviewed head). |
 | `lint.warnings_fail` | `false` | `true`: an ESLint warning is a finding (pair it with `--max-warnings=0`). `false`: only files with errors are. |
@@ -182,6 +182,7 @@ keys.
 | `ci.check_scripts` | empty | Substring of a CI check name to a script check name or `specs-coverage`. |
 | `ci.test_step` | `\btests?\b\|playwright` | Regular expression: a failed step whose name matches is a test step. |
 | `ci.ci_only` | `semgrep\|vulnerab\|jscpd\|duplication\|coverage` | Regular expression: checks the container cannot re-run; fixed from their log and judged by the next CI run. |
+| `ci.human_checks` | empty | Regular expression, case-insensitive: checks only a human decides, such as a visual diff of the UI. A red one sends the pull request to `needs-human` and is never handed to a fixer; other red checks on the same head still are. |
 
 ### `journeys` and `live`
 
@@ -278,6 +279,22 @@ models:
 | `models.describer` | `opus`, claude | Writes the pull request description. |
 | `models.claude` | `opus` | Deprecated: the default model of the three Claude Code roles when they are not set. |
 
+`models.by_label.<label>.<role>` gives a role another agent for every job of a ticket that carries
+that label: its implementation, the CI and review fixes and the review of its pull request, and the
+end of an epic whose issue carries it. Each entry is written like `models.<role>`. When a ticket
+carries several listed labels, the first label in the file wins. A project gives screen work to a
+model that reads the design's images, for example:
+
+```yaml
+models:
+  implementer: opencode-go/deepseek-v4.1-flash
+  fixer: opencode-go/deepseek-v4.1-flash
+  by_label:
+    ui:
+      implementer: {agent: opencode, model: opencode-go/qwen3.7-plus, effort: high}
+      fixer: {agent: opencode, model: opencode-go/qwen3.7-plus, effort: high}
+```
+
 The core's roles keep their rules whichever CLI runs them. Under opencode they are the role files
 in `runner/roles/`. Under Claude Code the same text is the system prompt, the reviewer may only
 read, search and use skills, and the resolver may not `git push` or `gh pr merge`.
@@ -331,7 +348,7 @@ proven by the live verification.
 
 ## Agent
 
-- type: impl            # impl | fix | security
+- type: impl            # impl | fix | security | refactor
 - base: main            # optional: an urgent fix for a `branches.hotfix_bases` branch
 ```
 
@@ -341,15 +358,17 @@ exist for `impl` only: scenarios this ticket implements and the epic's journey t
 ```markdown
 ## Agent
 
-- type: impl            # impl | fix | journey | security
+- type: impl            # impl | fix | journey | security | refactor
 - reqs: REQ-FOO-001-S1, REQ-FOO-001-S2
 - e2e-reqs: REQ-FOO-002-S1
 - base: main            # optional: an urgent fix for a `branches.hotfix_bases` branch
 ```
 
-A `fix` or `security` ticket needs no `reqs`: maintenance work implements no requirement. `security`
+A `fix`, `security` or `refactor` ticket needs no `reqs`: maintenance work implements no requirement. `security`
 is the type for findings and upgrades (a CVE bump, a runtime upgrade) and skips `specs-coverage`
-in the gate, like `fix` it gets a `fix/<number>-<slug>` branch when it has no epic.
+in the gate, like `fix` it gets a `fix/<number>-<slug>` branch when it has no epic. `refactor` is
+a restructuring that keeps the behaviour (a design-system cleanup); it skips `specs-coverage` too
+and gets a `feature/<number>-<slug>` branch when it has no epic.
 
 `- base:` names a branch from `branches.hotfix_bases`; any other base is a contract violation and
 the ticket gets `needs-human` with the reason.

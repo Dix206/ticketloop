@@ -7,12 +7,12 @@ strategy (project.yaml). Both formats share the `## Agent` section with the tick
 
     ## Agent
 
-    - type: impl            # impl | journey | fix | security
+    - type: impl            # impl | journey | fix | security | refactor
     - reqs: REQ-FOO-001-S1, REQ-FOO-001-S2
     - e2e-reqs: REQ-FOO-002-S1   # impl only: implemented here, proven by the epic's journey
     - base: main            # optional, only a branch from `branches.hotfix_bases`
 
-    A `fix` or `security` ticket needs no REQ-IDs: maintenance work implements no requirement.
+    A `fix`, `security` or `refactor` ticket needs no REQ-IDs: maintenance work implements no requirement.
 
     Epic body: `## Agent` with `- epic: epic/<slug>`, and `## Journeys` (the journey list).
 
@@ -25,7 +25,7 @@ strategy (project.yaml). Both formats share the `## Agent` section with the tick
 
     ## Agent
 
-    - type: impl            # impl | fix | security
+    - type: impl            # impl | fix | security | refactor
     - base: main            # optional, only a branch from `branches.hotfix_bases`
 
     Epic body: the PRD, `## Live verification` (the flows to drive at the epic's end), and
@@ -40,9 +40,9 @@ from dataclasses import dataclass
 
 REQ_IDS = "req-ids"
 ACCEPTANCE_CRITERIA = "acceptance-criteria"
-TICKET_TYPES = ("impl", "journey", "fix", "security")
+TICKET_TYPES = ("impl", "journey", "fix", "security", "refactor")
 # Types that are maintenance work rather than spec work: no specs coverage in the gate.
-SPEC_FREE_TYPES = ("security",)
+SPEC_FREE_TYPES = ("security", "refactor")
 _FIELD = re.compile(r"^\s*[-*]\s*([a-z0-9-]+)\s*:\s*(.+?)\s*$", re.MULTILINE)
 _REQ = re.compile(r"REQ-[A-Z0-9-]+")
 _CHECKBOX = re.compile(r"^\s*[-*]\s*\[[ xX]\]\s*(.+?)\s*$", re.MULTILINE)

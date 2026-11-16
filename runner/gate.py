@@ -39,7 +39,7 @@ REPORT_INLINE_MAX = 40_000
 
 
 # Ticket types that are maintenance work rather than spec work: specs coverage does not apply.
-SPEC_FREE_TYPES = ("security",)
+SPEC_FREE_TYPES = ("security", "refactor")
 
 
 @dataclass(frozen=True)

@@ -8,7 +8,7 @@ branches:
 
 contract: req-ids
 contract_doc: .agents/skills/to-tickets/TICKET_CONTRACT.md
-ticket_types: [impl, fix, journey, security]
+ticket_types: [impl, fix, journey, security, refactor]
 
 merge:
   sub_pr: auto-merge
@@ -107,6 +107,8 @@ ci:
     legal document: legal-documents
     persisted cache: persisted-cache-fixture
     specs coverage: specs-coverage
+  # The visual diff of the UI is a human's call: red goes to `needs-human`, never to a fixer.
+  human_checks: visual diff
 
 journeys:
   app: e2e
@@ -128,10 +130,13 @@ skills:
     journey: .agents/skills/journey
     # Maintenance work without REQ-IDs (a security finding, a runtime upgrade).
     security: .agents/skills/implement-ticket
+    # Restructuring without a behaviour change (a design-system cleanup), no REQ-IDs either.
+    refactor: .agents/skills/refactor-ticket
   review:
     impl: .agents/skills/review-ticket
     fix: .agents/skills/review-ticket
     security: .agents/skills/review-ticket
+    refactor: .agents/skills/review-refactor
     # How this project writes journeys (page objects, seed helpers) and what a reviewer demands of them.
     journey: .agents/skills/journey-review
 
@@ -144,6 +149,11 @@ models:
   branch_reviewer: opus
   verifier: opus
   describer: opus
+  # A ticket labelled `ui` (it builds a screen from a design) runs implementer and fixer on a model that reads images.
+  by_label:
+    ui:
+      implementer: {agent: opencode, model: opencode-go/qwen3.7-plus, effort: high}
+      fixer: {agent: opencode, model: opencode-go/qwen3.7-plus, effort: high}
 
 run:
   memory: 5g

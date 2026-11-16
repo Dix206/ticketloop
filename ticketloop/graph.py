@@ -189,6 +189,14 @@ def settings_table(flow: Workflow, config: Config | None) -> str:
     return "\n".join(["| Node | Setting | Value | Meaning |", "|---|---|---|---|", *rows])
 
 
+def _label_models(config: Config, role: str) -> str:
+    """The agents a role runs on for labelled tickets, as ` (label `ui`: `…`)`."""
+    overrides = [
+        f"label `{label}`: `{spec.label()}`" for label, roles in config.spec.models.by_label for name, spec in roles if name == role
+    ]
+    return f" ({'; '.join(overrides)})" if overrides else ""
+
+
 def job_info(kind: str, config: Config | None) -> dict[str, str]:
     """What a job is behind its node: the models its agents use, the counters it keeps, its time limit, what it shares a container with."""
     roles = pool.ROLES.get(kind, ())
@@ -197,7 +205,11 @@ def job_info(kind: str, config: Config | None) -> dict[str, str]:
         limit = "`agent_timeout_sec` × 3" + (" × 2" if kind in CHAINS or kind in jobs.TWO_STEPS else "")
     else:
         models = (
-            ", ".join(f"{role} `{config.spec.models.spec(role).label()}`" for role in roles if config.spec.models.spec(role).model)
+            ", ".join(
+                f"{role} `{config.spec.models.spec(role).label()}`" + _label_models(config, role)
+                for role in roles
+                if config.spec.models.spec(role).model
+            )
             or "none"
         )
         limit = _duration(jobs.runtime_max_sec(kind, config))
