@@ -26,11 +26,6 @@ from ticketloop import flow, jobflows
 from ticketloop.segment import PrimitiveError
 
 SETTINGS = {
-    "implementer_agent": "ticketloop-implementer",
-    "reviewer_agent": "ticketloop-reviewer",
-    "resolver_agent": "ticketloop-resolver",
-    "fixer_agent": "ticketloop-fixer",
-    "fixer_model": "m",
     "agent_timeout_sec": 60,
 }
 IMPLEMENT_INPUTS = {"issue": 7, "title": "T", "body": "", "type": "impl", "reqs": ["REQ-1"], "branch": "task/7-t", "base": "epic/x"}
@@ -47,10 +42,7 @@ class FakeAgents:
         self.prompts.append(prompt)
         return self.results.pop(0) if self.results else AgentResult(0, "done")
 
-    def opencode(self, *, agent, prompt, workspace, read_only=False, model=None):
-        return self._next(prompt)
-
-    def claude(self, *, role, prompt, workspace, evidence_dir=None):
+    def run(self, *, role, prompt, workspace, read_only=False, evidence_dir=None, models_key=None):
         return self._next(prompt)
 
 
@@ -519,9 +511,9 @@ class AfterCi(unittest.TestCase):
         self.assertEqual((result["ok"], result["kind"]), (False, "empty"))
 
         class Writes(FakeAgents):
-            def claude(self, *, role, prompt, workspace, evidence_dir=None):
+            def run(self, *, role, prompt, workspace, read_only=False, evidence_dir=None, models_key=None):
                 (h.dir / "pr-body.md").write_text("The PR text")
-                return super().claude(role=role, prompt=prompt, workspace=workspace)
+                return super().run(role=role, prompt=prompt, workspace=workspace)
 
         h2 = Harness(self, agents=Writes())
         h2.dir = h.dir

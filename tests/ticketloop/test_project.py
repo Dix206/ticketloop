@@ -46,7 +46,7 @@ class Parse(unittest.TestCase):
         self.assertEqual(spec.gate.checks, ("static", "related-tests"))
         self.assertEqual(spec.apps[0].dir, "apps/backend")
         self.assertEqual(spec.apps[0].static, (("eslint", "pnpm exec eslint ."),))
-        self.assertEqual((spec.models.branch_reviewer, spec.models.verifier, spec.models.describer), ("opus",) * 3)
+        self.assertEqual([str(m) for m in (spec.models.branch_reviewer, spec.models.verifier, spec.models.describer)], ["opus"] * 3)
         self.assertEqual(spec.adopt.authors, ())
         self.assertEqual((spec.adopt.rebase_label, spec.adopt.max_age_days), ("rebase", 7))
 
@@ -89,17 +89,56 @@ class Parse(unittest.TestCase):
 
     def test_claude_code_has_a_model_for_each_of_its_three_jobs(self):
         spec = project.loads(MINIMAL.replace("  fixer: m-fix", "  fixer: m-fix\n  branch_reviewer: sonnet\n  describer: haiku"))
-        self.assertEqual((spec.models.branch_reviewer, spec.models.verifier, spec.models.describer), ("sonnet", "opus", "haiku"))
+        self.assertEqual(
+            [str(m) for m in (spec.models.branch_reviewer, spec.models.verifier, spec.models.describer)], ["sonnet", "opus", "haiku"]
+        )
 
     def test_the_adopted_review_can_have_its_own_model_and_falls_back_to_the_reviewer(self):
-        self.assertEqual(project.loads(MINIMAL).models.reviewer_adopted, "m-review")
+        self.assertEqual(project.loads(MINIMAL).models.reviewer_adopted, project.AgentSpec("m-review", "opencode"))
         spec = project.loads(MINIMAL.replace("  reviewer: m-review", "  reviewer: m-review\n  reviewer_adopted: opus"))
-        self.assertEqual((spec.models.reviewer, spec.models.reviewer_adopted), ("m-review", "opus"))
+        self.assertEqual((spec.models.reviewer.model, spec.models.reviewer_adopted), ("m-review", project.AgentSpec("opus", "claude")))
+        spec = project.loads(
+            MINIMAL.replace("  reviewer: m-review", "  reviewer: m-review\n  reviewer_adopted: {model: opus, effort: high}")
+        )
+        self.assertEqual(spec.models.reviewer_adopted, project.AgentSpec("opus", "claude", "high"))
         self.assertTrue(any("reviewer_adapt" in p for p in problems(MINIMAL.replace("  reviewer: m-review", "  reviewer_adapt: opus"))))
 
     def test_the_old_shared_claude_model_is_still_the_default_of_all_three(self):
         spec = project.loads(MINIMAL.replace("  fixer: m-fix", "  fixer: m-fix\n  claude: sonnet\n  verifier: opus"))
-        self.assertEqual((spec.models.branch_reviewer, spec.models.verifier, spec.models.describer), ("sonnet", "opus", "sonnet"))
+        self.assertEqual(
+            [str(m) for m in (spec.models.branch_reviewer, spec.models.verifier, spec.models.describer)], ["sonnet", "opus", "sonnet"]
+        )
+
+    def test_a_plain_model_runs_under_the_cli_the_role_always_had(self):
+        models = project.loads(MINIMAL).models
+        self.assertEqual(models.implementer, project.AgentSpec("m-impl", "opencode", ""))
+        self.assertEqual(models.describer, project.AgentSpec("opus", "claude", ""))
+
+    def test_a_role_names_its_cli_model_and_effort(self):
+        text = MINIMAL.replace("  implementer: m-impl", "  implementer:\n    agent: claude\n    model: sonnet\n    effort: high").replace(
+            "  fixer: m-fix", "  fixer: {model: p/m, effort: minimal}\n  describer: {agent: opencode, model: p/d}"
+        )
+        models = project.loads(text).models
+        self.assertEqual(models.implementer, project.AgentSpec("sonnet", "claude", "high"))
+        self.assertEqual(models.fixer, project.AgentSpec("p/m", "opencode", "minimal"))
+        self.assertEqual(models.describer, project.AgentSpec("p/d", "opencode", ""))
+        self.assertEqual(models.as_settings()["implementer"], {"model": "sonnet", "agent": "claude", "effort": "high"})
+
+    def test_a_role_entry_is_checked(self):
+        def found(entry: str) -> list[str]:
+            return problems(MINIMAL.replace("  implementer: m-impl", f"  implementer: {entry}"))
+
+        self.assertTrue(any("models.implementer.agent" in p for p in found("{agent: gemini, model: x}")))
+        self.assertTrue(any("models.implementer.effort" in p for p in found("{agent: claude, model: x, effort: turbo}")))
+        self.assertTrue(any("models.implementer: is required" in p or "models.implementer.model" in p for p in found("{agent: claude}")))
+        self.assertTrue(any("models.implementer.efford" in p for p in found("{model: x, efford: high}")))
+        self.assertEqual(found("{agent: opencode, model: x, effort: whatever}"), [])
+        self.assertTrue(
+            any(
+                "models.verifier.agent" in p
+                for p in problems(MINIMAL.replace("  fixer: m-fix", "  fixer: m-fix\n  verifier: {agent: opencode, model: x}"))
+            )
+        )
 
     def test_static_checks_keep_their_order(self):
         spec = project.loads(

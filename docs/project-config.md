@@ -247,23 +247,41 @@ skills:
 
 ### `models`
 
-One model per agent role. The four opencode roles are required and name an opencode model, for
-example `opencode-go/deepseek-v4.1-flash`; the three Claude Code roles name a Claude Code model.
-`models.reviewer_adopted` may name either: a bare model (`opus`) runs the adopted review on Claude
-Code with the project's Claude Code token, a name with a provider prefix runs it on opencode.
-`ticketloop prices` looks up a price only for names with a provider prefix.
+Each of the eight agent roles runs under a CLI (`claude` or `opencode`), a model and an effort. An
+entry is either a plain string, the model under the role's usual CLI, or a mapping:
+
+```yaml
+models:
+  implementer: opencode-go/deepseek-v4.1-flash      # shorthand: opencode, this model, default effort
+  reviewer:
+    agent: claude                                   # claude or opencode
+    model: opus
+    effort: high                                    # claude: low, medium, high, xhigh, max
+  fixer: {agent: opencode, model: opencode-go/gpt-6-luna, effort: minimal}   # opencode: a provider variant
+```
 
 | Key | Default | Usage |
 | --- | --- | --- |
-| `models.implementer` | required | Implements tickets, CI fixes and review threads (opencode). |
-| `models.reviewer` | required | The read-only review of every pull request head (opencode). |
-| `models.reviewer_adopted` | `models.reviewer` | The review of an adopted bot pull request; its own model for supply-chain judgement, e.g. `opus`. |
-| `models.resolver` | required | Resolves merge conflicts (opencode). |
-| `models.fixer` | required | Gets every finding of a gate round (opencode). |
-| `models.branch_reviewer` | `opus` | Reviews and refactors a whole branch before its pull request (Claude Code). |
-| `models.verifier` | `opus` | The live verification in the running app (Claude Code). |
-| `models.describer` | `opus` | Writes the pull request description (Claude Code). |
-| `models.claude` | `opus` | Deprecated: the default of the three Claude Code roles when they are not set. |
+| `models.<role>.agent` | the role's usual CLI | `claude` or `opencode`. |
+| `models.<role>.model` | required in the mapping form | A Claude Code model (`opus`) or an opencode `provider/model`. `ticketloop prices` looks up a price only for names with a provider prefix. |
+| `models.<role>.effort` | empty (the CLI's default) | Claude Code `--effort` (`low`, `medium`, `high`, `xhigh`, `max`) or opencode `--variant`, which is provider-specific (`high`, `max`, `minimal`, …) and not checked here. |
+
+| Role | Default | Usage |
+| --- | --- | --- |
+| `models.implementer` | required, opencode | Implements tickets, CI fixes and review threads. |
+| `models.reviewer` | required, opencode | The read-only review of every pull request head. |
+| `models.reviewer_adopted` | `models.reviewer` | The review of an adopted bot pull request, e.g. `opus` for supply-chain judgement. As a plain string, a bare model (`opus`) runs on Claude Code with the project's Claude Code token, a name with a provider prefix on opencode. |
+| `models.resolver` | required, opencode | Resolves merge conflicts. |
+| `models.fixer` | required, opencode | Gets every finding of a gate round. |
+| `models.branch_reviewer` | `opus`, claude | Reviews and refactors a whole branch before its pull request. |
+| `models.verifier` | `opus`, claude | The live verification in the running app; claude only, because its browser is a Claude Code MCP server. |
+| `models.describer` | `opus`, claude | Writes the pull request description. |
+| `models.claude` | `opus` | Deprecated: the default model of the three Claude Code roles when they are not set. |
+
+The core's roles keep their rules whichever CLI runs them. Under opencode they are the role files
+in `runner/roles/`. Under Claude Code the same text is the system prompt, the reviewer may only
+read, search and use skills, and the resolver may not `git push` or `gh pr merge`.
+A model that hits its quota is paused by its name, whichever role and CLI use it.
 
 ### `limits`, `run`, `image` and `monitoring`
 

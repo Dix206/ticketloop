@@ -167,11 +167,11 @@ The jobs take care of everything else themselves:
 
 | Node | Job | Models | Counters | Time limit | Chaining | Container |
 |---|---|---|---|---|---|---|
-| `implementPrioritySubissue` | `implement-subissue` | implementer `opencode-go/deepseek-v4.1-flash`, fixer `opencode-go/deepseek-v4.1-flash` | none | 9 h | none | `sync` → `implement` |
-| `implementPriorityMainIssue` | `implement-issue` | implementer `opencode-go/deepseek-v4.1-flash`, fixer `opencode-go/deepseek-v4.1-flash`, branch_reviewer `opus` | none | 18 h | two agent steps in one container | `implement` → `branch-review` |
-| `finishEpic` | `epic-finish` | branch_reviewer `opus`, fixer `opencode-go/deepseek-v4.1-flash` | `finish_attempts` | 9 h | none | `branch-review` |
-| `implementSubissue` | `implement-subissue` | implementer `opencode-go/deepseek-v4.1-flash`, fixer `opencode-go/deepseek-v4.1-flash` | none | 9 h | none | `sync` → `implement` |
-| `implementMainIssue` | `implement-issue` | implementer `opencode-go/deepseek-v4.1-flash`, fixer `opencode-go/deepseek-v4.1-flash`, branch_reviewer `opus` | none | 18 h | two agent steps in one container | `implement` → `branch-review` |
+| `implementPrioritySubissue` | `implement-subissue` | implementer `opencode/opencode-go/deepseek-v4.1-flash`, fixer `opencode/opencode-go/deepseek-v4.1-flash` | none | 9 h | none | `sync` → `implement` |
+| `implementPriorityMainIssue` | `implement-issue` | implementer `opencode/opencode-go/deepseek-v4.1-flash`, fixer `opencode/opencode-go/deepseek-v4.1-flash`, branch_reviewer `claude/opus` | none | 18 h | two agent steps in one container | `implement` → `branch-review` |
+| `finishEpic` | `epic-finish` | branch_reviewer `claude/opus`, fixer `opencode/opencode-go/deepseek-v4.1-flash` | `finish_attempts` | 9 h | none | `branch-review` |
+| `implementSubissue` | `implement-subissue` | implementer `opencode/opencode-go/deepseek-v4.1-flash`, fixer `opencode/opencode-go/deepseek-v4.1-flash` | none | 9 h | none | `sync` → `implement` |
+| `implementMainIssue` | `implement-issue` | implementer `opencode/opencode-go/deepseek-v4.1-flash`, fixer `opencode/opencode-go/deepseek-v4.1-flash`, branch_reviewer `claude/opus` | none | 18 h | two agent steps in one container | `implement` → `branch-review` |
 
 ## Cleanup
 
@@ -462,12 +462,12 @@ A PR from one of the `adopt.authors` bots (Renovate, Dependabot, …) into the i
 
 | Node | Job | Models | Counters | Time limit | Chaining | Container |
 |---|---|---|---|---|---|---|
-| `resolve` | `resolve` | resolver `opencode-go/deepseek-v4-pro`, fixer `opencode-go/deepseek-v4.1-flash` | `resolver_attempts` | 9 h | none | `resolve` |
-| `fixComments` | `fix-comments` | implementer `opencode-go/deepseek-v4.1-flash`, fixer `opencode-go/deepseek-v4.1-flash` | `comment_rounds` | 9 h | runs right after `review` in the same container, if the tick would start it then | `review-fix` |
-| `pipelineErrorFix` | `pipeline-error-fix` | implementer `opencode-go/deepseek-v4.1-flash`, fixer `opencode-go/deepseek-v4.1-flash` | `fix_attempts`, `fix_rounds` | 9 h | none | `pr-fix` |
-| `review` | `review` | reviewer `opencode-go/gpt-6-luna` | none | 18 h | then `fix-comments` in the same container, if the tick would start it next | `review` |
-| `prDescribe` | `pr-describe` | describer `opus` | `described` | 18 h | then `live-review` in the same container, if the tick would start it next | `pr-describe` |
-| `startLiveReview` | `live-review` | verifier `opus` | `live`, `live_attempts` | 9 h | runs right after `pr-describe` in the same container, if the tick would start it then | `live-verify` |
+| `resolve` | `resolve` | resolver `opencode/opencode-go/deepseek-v4-pro`, fixer `opencode/opencode-go/deepseek-v4.1-flash` | `resolver_attempts` | 9 h | none | `resolve` |
+| `fixComments` | `fix-comments` | implementer `opencode/opencode-go/deepseek-v4.1-flash`, fixer `opencode/opencode-go/deepseek-v4.1-flash` | `comment_rounds` | 9 h | runs right after `review` in the same container, if the tick would start it then | `review-fix` |
+| `pipelineErrorFix` | `pipeline-error-fix` | implementer `opencode/opencode-go/deepseek-v4.1-flash`, fixer `opencode/opencode-go/deepseek-v4.1-flash` | `fix_attempts`, `fix_rounds` | 9 h | none | `pr-fix` |
+| `review` | `review` | reviewer `opencode/opencode-go/gpt-6-luna` | none | 18 h | then `fix-comments` in the same container, if the tick would start it next | `review` |
+| `prDescribe` | `pr-describe` | describer `claude/opus` | `described` | 18 h | then `live-review` in the same container, if the tick would start it next | `pr-describe` |
+| `startLiveReview` | `live-review` | verifier `claude/opus` | `live`, `live_attempts` | 9 h | runs right after `pr-describe` in the same container, if the tick would start it then | `live-verify` |
 
 ## Jobs
 

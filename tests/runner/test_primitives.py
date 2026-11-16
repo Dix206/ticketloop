@@ -186,19 +186,77 @@ class Agents(unittest.TestCase):
             (out["exit_code"], out["rate_limited"], out["verdict"], len(out["output"])), (1, True, None, primitives.OUTPUT_TAIL)
         )
 
-    def test_each_claude_code_role_runs_on_its_own_model_and_is_reported_under_its_name(self):
+    def _commands(self, models, calls, **kw):
+        """The command line and reader of each `run` call, without starting a process."""
         seen = []
 
         def fake_run(cmd, **kw):
-            seen.append((cmd[cmd.index("--model") + 1], kw["render"].__self__.role, kw["render"].__self__.model))
+            seen.append((cmd, kw["render"].__self__))
             return 0
 
-        models = {"branch_reviewer": "sonnet", "verifier": "opus", "describer": "haiku"}
-        agents_ = agents_module.Agents(job_dir=Path(tempfile.mkdtemp()), timeout_sec=60, models=models)
+        agents_ = agents_module.Agents(job_dir=Path(tempfile.mkdtemp()), timeout_sec=60, models=models, **kw)
         with mock.patch.object(agents_module, "run_streamed", side_effect=fake_run):
-            for role in models:
-                agents_.claude(role=role, prompt="p", workspace=Path("/tmp"))
-        self.assertEqual(seen, [("sonnet", "branch_reviewer", "sonnet"), ("opus", "verifier", "opus"), ("haiku", "describer", "haiku")])
+            for call in calls:
+                agents_.run(prompt="p", workspace=Path("/tmp"), **call)
+        return seen
+
+    def test_each_claude_code_role_runs_on_its_own_model_and_is_reported_under_its_name(self):
+        models = {"branch_reviewer": "sonnet", "verifier": "opus", "describer": "haiku"}
+        seen = self._commands(models, [{"role": role} for role in models])
+        self.assertEqual(
+            [(cmd[cmd.index("--model") + 1], reader.role, reader.model) for cmd, reader in seen],
+            [("sonnet", "branch_reviewer", "sonnet"), ("opus", "verifier", "opus"), ("haiku", "describer", "haiku")],
+        )
+
+    def test_a_role_runs_under_the_cli_model_and_effort_the_project_chose(self):
+        models = {
+            "implementer": {"agent": "claude", "model": "sonnet", "effort": "high"},
+            "fixer": {"agent": "opencode", "model": "p/m", "effort": "minimal"},
+            "describer": {"agent": "opencode", "model": "p/d", "effort": ""},
+            "reviewer": "p/r",
+        }
+        seen = self._commands(models, [{"role": role} for role in models])
+        implementer, fixer, describer, reviewer = (cmd for cmd, _ in seen)
+        self.assertEqual((implementer[0], implementer[implementer.index("--effort") + 1]), ("claude", "high"))
+        self.assertEqual(
+            (fixer[:2], fixer[fixer.index("--agent") + 1], fixer[fixer.index("--variant") + 1]),
+            (["opencode", "run"], "ticketloop-fixer", "minimal"),
+        )
+        self.assertEqual(describer[0], "opencode")
+        self.assertNotIn("--agent", describer)  # not one of the core's roles: opencode's default agent
+        self.assertNotIn("--variant", describer)
+        self.assertEqual((reviewer[0], reviewer[reviewer.index("--model") + 1]), ("opencode", "p/r"))
+
+    def test_a_plain_model_without_effort_adds_no_effort_flag(self):
+        ((cmd, _),) = self._commands({"describer": "opus"}, [{"role": "describer"}])
+        self.assertNotIn("--effort", cmd)
+
+    def test_the_reviewer_stays_read_only_under_claude_code(self):
+        models = {"reviewer": {"agent": "claude", "model": "opus"}}
+        ((cmd, _),) = self._commands(models, [{"role": "reviewer", "read_only": True}], protected=("develop",))
+        self.assertNotIn("--dangerously-skip-permissions", cmd)
+        self.assertEqual(cmd[cmd.index("--permission-mode") + 1], "dontAsk")
+        allowed = cmd[cmd.index("--allowedTools") + 1].split(",")
+        self.assertEqual(sorted(allowed), ["Glob", "Grep", "Read", "Skill"])
+        self.assertIn("--append-system-prompt", cmd)
+
+    def test_the_resolver_cannot_push_or_merge_under_claude_code(self):
+        models = {"resolver": {"agent": "claude", "model": "opus"}}
+        ((cmd, _),) = self._commands(models, [{"role": "resolver"}], protected=("develop", "release/*"))
+        self.assertIn("--dangerously-skip-permissions", cmd)
+        self.assertEqual(cmd[cmd.index("--disallowedTools") + 1].split(","), ["Bash(git push:*)", "Bash(gh pr merge:*)"])
+        self.assertIn("`develop`, `release/*`", cmd[cmd.index("--append-system-prompt") + 1])
+
+    def test_a_core_role_under_claude_code_brings_its_instructions_without_the_opencode_frontmatter(self):
+        models = {"fixer": {"agent": "claude", "model": "opus"}}
+        ((cmd, _),) = self._commands(models, [{"role": "fixer"}])
+        system = cmd[cmd.index("--append-system-prompt") + 1]
+        self.assertTrue(system.startswith("You are the **fixer**"))
+        self.assertNotIn("mode: primary", system)
+
+    def test_the_live_check_still_gets_its_browser(self):
+        ((cmd, _),) = self._commands({"verifier": "opus"}, [{"role": "verifier", "evidence_dir": Path("/tmp/e")}])
+        self.assertIn("--mcp-config", cmd)
 
     def test_a_bare_model_name_is_claude_codes_and_a_provider_prefix_is_opencodes(self):
         self.assertTrue(agents_module.is_claude_model("opus"))
@@ -212,7 +270,8 @@ class Agents(unittest.TestCase):
                 run_id="r",
                 repo="o/r",
                 develop="develop",
-                settings={"agent_timeout_sec": 60, "reviewer_agent": "ticketloop-reviewer", "models": models},
+                settings={"agent_timeout_sec": 60, "models": models},
+                job_dir=Path(tempfile.mkdtemp()),
                 inputs={
                     "pr": 1,
                     "head": "feature/x",
@@ -230,26 +289,25 @@ class Agents(unittest.TestCase):
             seen: dict = {}
             passed = AgentResult(0, '```json\n{"verdict": "pass", "summary": "ok"}\n```')
 
-            def fake_opencode(self, **kw):
-                seen.update(engine="opencode", **kw)
-                return passed
+            def fake_run(cmd, **kw):
+                seen.update(
+                    engine=cmd[0],
+                    model=cmd[cmd.index("--model") + 1] if "--model" in cmd else None,
+                    read_only="--dangerously-skip-permissions" not in cmd,
+                    role=kw["render"].__self__.role,
+                )
+                kw["render"](passed.output)
+                return 0
 
-            def fake_claude(self, **kw):
-                seen.update(engine="claude", **kw)
-                return passed
-
-            with (
-                mock.patch.object(agents_module.Agents, "opencode", autospec=True, side_effect=fake_opencode),
-                mock.patch.object(agents_module.Agents, "claude", autospec=True, side_effect=fake_claude),
-            ):
+            with mock.patch.object(agents_module, "run_streamed", side_effect=fake_run):
                 ran = tasks.review(job, {})
             self.assertEqual(ran.extra["verdict"]["verdict"], "pass")
             return seen
 
         ticket = run_review(adopted=False, models={"reviewer": "opencode-go/x", "reviewer_adopted": "opus"})
-        self.assertEqual((ticket["engine"], ticket["model"], ticket["read_only"]), ("opencode", None, True))
+        self.assertEqual((ticket["engine"], ticket["model"], ticket["read_only"]), ("opencode", "opencode-go/x", True))
         claude = run_review(adopted=True, models={"reviewer": "opencode-go/x", "reviewer_adopted": "opus"})
-        self.assertEqual((claude["engine"], claude["model"], claude["role"]), ("claude", "opus", "reviewer"))
+        self.assertEqual((claude["engine"], claude["model"], claude["role"], claude["read_only"]), ("claude", "opus", "reviewer", True))
         opencode = run_review(adopted=True, models={"reviewer": "opencode-go/x", "reviewer_adopted": "opencode-go/y"})
         self.assertEqual((opencode["engine"], opencode["model"], opencode["read_only"]), ("opencode", "opencode-go/y", True))
         fallback = run_review(adopted=True, models={"reviewer": "opencode-go/x"})
@@ -265,7 +323,7 @@ class Agents(unittest.TestCase):
         agents_ = agents_module.Agents(job_dir=Path(tempfile.mkdtemp()), timeout_sec=60)
         env = {"CLAUDE_CODE_OAUTH_TOKEN": "t", "ANTHROPIC_API_KEY": "k", "PATH": "/bin"}
         with mock.patch.dict("os.environ", env, clear=True), mock.patch.object(agents_module, "run_streamed", side_effect=fake_run):
-            agents_.opencode(agent="ticketloop-fixer", prompt="p", workspace=Path("/tmp"))
+            agents_.run(role="fixer", prompt="p", workspace=Path("/tmp"))
         self.assertEqual(sorted(seen["unset"]), ["ANTHROPIC_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN"])
 
     def test_the_transcript_records_the_full_prompt_also_when_it_travels_as_a_file(self):
@@ -273,8 +331,8 @@ class Agents(unittest.TestCase):
         agents_ = agents_module.Agents(job_dir=job_dir, timeout_sec=60, models={"verifier": "opus"})
         big = "Verify the change.\n" + "x" * agents_module.PROMPT_INLINE_MAX
         with mock.patch.object(agents_module, "run_streamed", return_value=0):
-            small = agents_.opencode(agent="ticketloop-fixer", prompt="Fix it.", workspace=workspace)
-            large = agents_.claude(role="verifier", prompt=big, workspace=workspace)
+            small = agents_.run(role="fixer", prompt="Fix it.", workspace=workspace)
+            large = agents_.run(role="verifier", prompt=big, workspace=workspace)
         first = [json.loads((job_dir / r.transcript).read_text().splitlines()[0]) for r in (small, large)]
         self.assertEqual([(e["kind"], e["text"][:18]) for e in first], [("prompt", "Fix it."), ("prompt", "Verify the change.")])
 

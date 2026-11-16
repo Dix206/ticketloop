@@ -179,3 +179,49 @@ class NeverRan(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class FailedLog(unittest.TestCase):
+    JOB = {
+        "name": "Backend / Code Quality",
+        "steps": [
+            {"name": "Install", "conclusion": "success", "started_at": "2026-01-01T10:00:00Z", "completed_at": "2026-01-01T10:00:05Z"},
+            {"name": "Run ESLint", "conclusion": "failure", "started_at": "2026-01-01T10:00:05Z", "completed_at": "2026-01-01T10:00:09Z"},
+            {"name": "Type check", "conclusion": "skipped", "started_at": "2026-01-01T10:00:09Z", "completed_at": "2026-01-01T10:00:09Z"},
+        ],
+    }
+    RAW = (
+        "﻿2026-01-01T10:00:02.1000000Z installing\n"
+        "2026-01-01T10:00:06.2000000Z ##[error]  5:8  error  sonarjs/x\n"
+        "2026-01-01T10:00:09.5000000Z ##[error]Process completed with exit code 1.\n"
+    )
+
+    def _github(self, view_stdout: str) -> GitHub:
+        class Fake(GitHub):
+            def __init__(self) -> None:
+                super().__init__("o/r")
+
+            def _run(self, cmd, **kwargs):
+                class Result:
+                    stdout = view_stdout if cmd[:3] == ["gh", "run", "view"] else FailedLog.RAW
+                    stderr = ""
+
+                return Result()
+
+            def api(self, path, **kwargs):
+                return FailedLog.JOB
+
+        return Fake()
+
+    def test_empty_log_failed_falls_back_to_the_job_log(self):
+        text = self._github("").failed_log("1", "2")
+        self.assertEqual(
+            text.splitlines(),
+            [
+                "Backend / Code Quality\tRun ESLint\t2026-01-01T10:00:06.2000000Z ##[error]  5:8  error  sonarjs/x",
+                "Backend / Code Quality\tRun ESLint\t2026-01-01T10:00:09.5000000Z ##[error]Process completed with exit code 1.",
+            ],
+        )
+
+    def test_log_failed_output_is_kept_when_present(self):
+        self.assertEqual(self._github("job\tstep\tboom\n").failed_log("1", "2"), "job\tstep\tboom\n")

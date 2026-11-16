@@ -24,6 +24,9 @@ TICKET_TYPES = ("impl", "fix", "journey", "security")
 SUB_PR_MERGES = ("auto-merge", "supervisor")
 GATE_CHECKS = ("static", "related-tests", "diff-coverage", "specs-coverage", "script-checks")
 TEST_RUNNERS = ("jest", "vitest", "playwright")
+AGENTS = ("claude", "opencode")
+# The levels `claude --effort` takes. opencode's `--variant` is provider-specific (high, max, minimal, …), so it is not checked here.
+CLAUDE_EFFORTS = ("low", "medium", "high", "xhigh", "max")
 # The agent tasks (runner/tasks.py), each with its own core prompt; the keys of `skills`.
 TASKS = ("implement", "review", "review-fix", "resolve", "branch-review", "pr-fix", "fix", "live-verify", "pr-describe")
 # Skills only adopted PRs use: `review_adopted` (one path, or per bot author) and `live-verify_adopted` (the smoke flow).
@@ -152,22 +155,80 @@ class AdoptSpec:
 
 
 @dataclass(frozen=True)
-class Models:
-    implementer: str
-    reviewer: str
-    resolver: str
-    fixer: str
-    # The review of an adopted bot PR; empty: the reviewer's model. A bare name (`opus`) runs it on Claude Code,
-    # a name with a provider prefix (`anthropic/...`) on opencode.
-    reviewer_adopted: str = ""
-    # The three jobs of Claude Code (runner/tasks.py); each its own model.
-    branch_reviewer: str = "opus"
-    verifier: str = "opus"
-    describer: str = "opus"
+class AgentSpec:
+    """Which CLI runs a role, with which model, at which effort (`models.<role>` in project.yaml)."""
 
-    def review_model(self, *, adopted: bool) -> str:
-        """The model for a review: the adopted task's own when it has one, the reviewer's otherwise."""
-        return (self.reviewer_adopted or self.reviewer) if adopted else self.reviewer
+    model: str
+    agent: str = "opencode"
+    # Claude Code `--effort`, opencode `--variant`; empty: the CLI's own default.
+    effort: str = ""
+
+    def __str__(self) -> str:
+        return self.model
+
+    def label(self) -> str:
+        return f"{self.agent}/{self.model}" + (f" ({self.effort})" if self.effort else "")
+
+
+# The roles and the CLI each runs under unless the project names another.
+ROLE_AGENTS = {
+    "implementer": "opencode",
+    "reviewer": "opencode",
+    # The review of an adopted PR: the CLI follows its model (default_agent), the reviewer's unless named.
+    "reviewer_adopted": "opencode",
+    "resolver": "opencode",
+    "fixer": "opencode",
+    "branch_reviewer": "claude",
+    "verifier": "claude",
+    "describer": "claude",
+}
+
+
+def default_agent(role: str, model: str) -> str:
+    """The CLI of a role given as a plain model. Claude Code's models carry no provider prefix (`opus`); an opencode model names its provider."""
+    if role == "reviewer_adopted":
+        return "claude" if model and "/" not in model else "opencode"
+    return ROLE_AGENTS[role]
+
+
+# The live check drives a browser through a Playwright MCP server that only Claude Code is wired to.
+CLAUDE_ONLY_ROLES = ("verifier",)
+
+
+@dataclass(frozen=True)
+class Models:
+    """The agent of each role. A plain string is a model under the role's default CLI."""
+
+    implementer: AgentSpec | str
+    reviewer: AgentSpec | str
+    resolver: AgentSpec | str
+    fixer: AgentSpec | str
+    # The review of an adopted bot PR; empty: the reviewer's agent. A bare model name (`opus`) runs it on Claude Code,
+    # a name with a provider prefix (`anthropic/...`) on opencode.
+    reviewer_adopted: AgentSpec | str = ""
+    # The three jobs that ran under Claude Code before the CLI became a choice (runner/tasks.py).
+    branch_reviewer: AgentSpec | str = field(default_factory=lambda: AgentSpec("opus", "claude"))
+    verifier: AgentSpec | str = field(default_factory=lambda: AgentSpec("opus", "claude"))
+    describer: AgentSpec | str = field(default_factory=lambda: AgentSpec("opus", "claude"))
+
+    def __post_init__(self) -> None:
+        for role in ROLE_AGENTS:
+            value = getattr(self, role)
+            if isinstance(value, str):
+                if role == "reviewer_adopted" and not value:
+                    spec = self.reviewer if isinstance(self.reviewer, AgentSpec) else AgentSpec(self.reviewer, ROLE_AGENTS["reviewer"])
+                else:
+                    spec = AgentSpec(value, default_agent(role, value))
+                object.__setattr__(self, role, spec)
+
+    def spec(self, role: str) -> AgentSpec:
+        value = getattr(self, role)
+        assert isinstance(value, AgentSpec)  # __post_init__ made it one
+        return value
+
+    def as_settings(self) -> dict[str, dict[str, str]]:
+        """What the run container is handed: role to {agent, model, effort}."""
+        return {role: asdict(self.spec(role)) for role in ROLE_AGENTS}
 
 
 @dataclass(frozen=True)
@@ -353,6 +414,36 @@ class _Reader:
     def done(self) -> None:
         for key in sorted(set(self.data) - self.seen):
             self._problem(key, "unknown key")
+
+
+def _agent_spec(models: _Reader, role: str, fallback: AgentSpec | str | None, problems: list[str]) -> AgentSpec:
+    """`models.<role>`: a model string (the role's default CLI), or a mapping of agent, model and effort."""
+    value = models.raw(role)
+    where = f"models.{role}"
+    if value is None:
+        if fallback is None:
+            problems.append(f"{where}: is required")
+            return AgentSpec("", ROLE_AGENTS[role])
+        return fallback if isinstance(fallback, AgentSpec) else AgentSpec(fallback, default_agent(role, fallback))
+    default_model = fallback.model if isinstance(fallback, AgentSpec) else fallback
+    if isinstance(value, str):
+        spec = AgentSpec(value, default_agent(role, value))
+    else:
+        reader = _Reader(value, where, problems)
+        model = reader.str_("model", default_model or "", required=default_model is None)
+        spec = AgentSpec(
+            model=model,
+            agent=reader.str_("agent", default_agent(role, model), choices=AGENTS),
+            effort=reader.str_("effort"),
+        )
+        reader.done()
+    if not spec.model.strip() and (isinstance(value, str) or (isinstance(value, dict) and "model" in value)):
+        problems.append(f"{where}: the model must not be empty")
+    if role in CLAUDE_ONLY_ROLES and spec.agent != "claude":
+        problems.append(f"{where}.agent: the {role} needs claude (its browser is a Claude Code MCP server)")
+    if spec.agent == "claude" and spec.effort and spec.effort not in CLAUDE_EFFORTS:
+        problems.append(f"{where}.effort: must be one of {', '.join(CLAUDE_EFFORTS)} for claude, is {spec.effort!r}")
+    return spec
 
 
 def _test_spec(reader: _Reader) -> TestSpec:
@@ -591,17 +682,13 @@ def parse(data: Any, source: str = "project.yaml") -> ProjectSpec:
     models_reader = top.sub("models")
     # Deprecated: the one model all three Claude Code roles shared. It is still the default of each until the project names them.
     claude = models_reader.str_("claude", "opus")
-    reviewer = models_reader.str_("reviewer", required=True)
-    models = Models(
-        implementer=models_reader.str_("implementer", required=True),
-        reviewer=reviewer,
-        resolver=models_reader.str_("resolver", required=True),
-        fixer=models_reader.str_("fixer", required=True),
-        reviewer_adopted=models_reader.str_("reviewer_adopted", reviewer),
-        branch_reviewer=models_reader.str_("branch_reviewer", claude),
-        verifier=models_reader.str_("verifier", claude),
-        describer=models_reader.str_("describer", claude),
-    )
+    fallback: dict[str, AgentSpec | str] = {"branch_reviewer": claude, "verifier": claude, "describer": claude}
+    specs: dict[str, AgentSpec] = {}
+    for role in ROLE_AGENTS:
+        if role == "reviewer_adopted":
+            fallback[role] = specs["reviewer"]
+        specs[role] = _agent_spec(models_reader, role, fallback.get(role), problems)
+    models = Models(**specs)
     models_reader.done()
 
     limits_reader = top.sub("limits")

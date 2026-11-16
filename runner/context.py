@@ -39,6 +39,7 @@ class Job:
             job_dir=self.job_dir,
             timeout_sec=int(self.settings["agent_timeout_sec"]),
             models=self.settings.get("models") or {},
+            protected=self.project.protected,
         )
 
 
