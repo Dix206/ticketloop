@@ -175,6 +175,8 @@ class Config:
     adopt_rebase_label: str = "rebase"
     # Days after which an adopted PR is closed with a comment; the bot recreates it. 0: never.
     adopt_max_age_days: int = 7
+    # False: an adopted PR skips the live review and goes to `ready-for-merge` without it.
+    adopt_live_review: bool = True
 
 
 def for_project(
@@ -240,5 +242,6 @@ def for_project(
         adopt_authors=frozenset(spec.adopt.authors),
         adopt_rebase_label=spec.adopt.rebase_label,
         adopt_max_age_days=spec.adopt.max_age_days,
+        adopt_live_review=spec.adopt.live_review,
         priority_labels=frozenset(spec.priority_labels),
     )

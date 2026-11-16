@@ -113,7 +113,7 @@ The reason for `Set needs-human` (node `human`) hangs on the question the path c
 | `isSubPr` | The PR goes into an epic branch (`epic/…`). |
 | `subMergeable` | Only with `merge.sub_pr: supervisor`: the head's review is green (`agent-review: success`) and GitHub reports the PR as mergeable (`clean`, `unstable`, `has_hooks` or `behind`). With `auto-merge`, GitHub merges by itself. |
 | `undescribed` | Main PRs only. Pipeline green and review passed (the questions before), and the PR text has not yet been written by the project's PR skill (once per PR, not per head). The header line `Closes #n` or `Epic #n` and the provenance block are kept in the new text. |
-| `hasLiveReview` | The head has the status `live-verification: success`. A failed live review is a red check and was already caught at `pipelineFixable`. The action sets the label `ready-for-merge` only if it is still missing (otherwise nothing happens), and remembers the head (`ready_sha`). |
+| `hasLiveReview` | The head has the status `live-verification: success`, or the PR is adopted and `adopt.live_review` is `false`. A failed live review is a red check and was already caught at `pipelineFixable`. The action sets the label `ready-for-merge` only if it is still missing (otherwise nothing happens), and remembers the head (`ready_sha`). |
 
 ## Effect of actions and jobs
 
@@ -140,7 +140,7 @@ A PR from one of the `adopt.authors` bots (Renovate, Dependabot, …) into the i
 - **Red CI**: `pipeline-error-fix` as for any PR.
 - **Review**: the project's `skills.review_adopted` (one path, or per adopted author) instead of the ticket review. It runs on `models.reviewer_adopted` (default: `models.reviewer`), so a Claude Code model such as `opus` judges the dependency update and the fixer's commits. It checks, for example, weakened checks (new `eslint-disable`, deleted or softened tests, blindly updated snapshots), changelogs against the actual usage, new transitive packages and install scripts.
 - **Description**: the `pr` skill writes it, but the supervisor posts it as a **comment**, never into the PR body, which the bot owns.
-- **Live review**: runs with the project's `skills.live-verify_adopted` smoke flow (falling back to `skills.live-verify`), since there is no ticket.
+- **Live review**: runs with the project's `skills.live-verify_adopted` smoke flow (falling back to `skills.live-verify`), since there is no ticket. `adopt.live_review: false` skips it.
 - **Branch review / refactoring**: skipped (no ticket, and the adopted branch is the bot's).
 - **Discard and restart**: not possible (there is no issue); the PR goes to `needs-human`.
 - **Staleness**: an adopted PR older than `adopt.max_age_days` is closed with a comment in Cleanup; the bot recreates it.
