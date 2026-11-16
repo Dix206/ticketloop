@@ -6,6 +6,7 @@ import base64
 import json
 import re
 from collections.abc import Sequence
+from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
 from urllib.parse import quote
@@ -76,6 +77,15 @@ def _items(data: Any, key: str) -> list[dict[str, Any]]:
     """The `key` list of an object endpoint, whether `--paginate` returned one page or several."""
     pages = data if isinstance(data, list) else [data or {}]
     return [item for page in pages for item in page.get(key, [])]
+
+
+def _second_after(stamp: str) -> str:
+    """`2026-11-15T23:55:25Z` → `2026-11-15T23:55:26`: lines up to the end of the step's last second belong to it."""
+    try:
+        moment = datetime.strptime(stamp, "%Y-%m-%dT%H:%M:%SZ") + timedelta(seconds=1)
+    except ValueError:
+        return ""
+    return moment.strftime("%Y-%m-%dT%H:%M:%S")
 
 
 class GitHub:
@@ -416,7 +426,38 @@ class GitHub:
     def failed_log(self, run_id: str, job_id: str) -> str:
         """`gh run view --log-failed` of one job: "<job>\t<step>\t<line>" for every failed step."""
         result = self._run(["gh", "run", "view", run_id, "--job", job_id, "--log-failed", "--repo", self.repo], check=False)
-        return result.stdout or result.stderr
+        text = result.stdout
+        if not text.strip():
+            # `--log-failed` prints nothing (exit 0) for jobs of reusable workflows ("Backend Quality / Code Quality").
+            # The job's own log through the REST API is there, so cut the failed steps out of it.
+            try:
+                text = self.failed_log_from_job(job_id)
+            except CommandError as error:
+                log(f"log of job {job_id} not readable through the API: {error.output[-200:]}")
+        return text or result.stderr
+
+    def failed_log_from_job(self, job_id: str) -> str:
+        """The failed steps of one job as `--log-failed` would print them, from `actions/jobs/<id>` and its raw log.
+
+        Log lines are assigned to a step by their timestamp (the API times steps to the second)."""
+        job = self.api(f"repos/{{repo}}/actions/jobs/{job_id}") or {}
+        failed = [step for step in job.get("steps") or [] if step.get("conclusion") == "failure"]
+        if not failed:
+            return ""
+        raw = self._run(["gh", "api", f"repos/{self.repo}/actions/jobs/{job_id}/logs"]).stdout
+        windows = [
+            (str(step.get("started_at") or "")[:19], _second_after(str(step.get("completed_at") or "")), str(step.get("name") or ""))
+            for step in failed
+        ]
+        name = str(job.get("name") or "")
+        lines: list[str] = []
+        for line in raw.lstrip("\ufeff").splitlines():
+            stamp = line[:19]
+            for start, end, step in windows:
+                if start and end and start <= stamp < end:
+                    lines.append(f"{name}\t{step}\t{line}")
+                    break
+        return "\n".join(lines) + "\n" if lines else ""
 
     def download_test_reports(self, run_id: str, directory: Path) -> None:
         """The run's *-test-report artifacts (JSON test results). A run without them is fine."""
