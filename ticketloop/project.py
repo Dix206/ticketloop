@@ -150,6 +150,8 @@ class AdoptSpec:
     rebase_label: str = "rebase"
     # Days after which an adopted PR is closed with a comment and the bot recreates it; 0: never.
     max_age_days: int = 7
+    # Whether an adopted PR gets a live review before `ready-for-merge`; false: the live review is skipped.
+    live_review: bool = True
 
 
 @dataclass(frozen=True)
@@ -594,6 +596,7 @@ def parse(data: Any, source: str = "project.yaml") -> ProjectSpec:
         authors=adopt_reader.list_("authors"),
         rebase_label=adopt_reader.str_("rebase_label", AdoptSpec.rebase_label),
         max_age_days=adopt_reader.int_("max_age_days", AdoptSpec.max_age_days),
+        live_review=adopt_reader.bool_("live_review", AdoptSpec.live_review),
     )
     adopt_reader.done()
     if not adopt.rebase_label.strip():

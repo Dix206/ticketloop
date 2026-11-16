@@ -228,6 +228,14 @@ class PullRequestRulesTest(unittest.TestCase):
         self.assertEqual(kinds(self.run_pr(pr(7, marker=described, **base))), [("live-review", 7)])
         self.assertEqual(kinds(self.run_pr(pr(7, marker=described, live_state="success", **base))), [("mark-ready", 7)])
 
+    def test_an_adopted_pr_skips_the_live_review_when_the_project_turns_it_off(self) -> None:
+        item = pr(7, into_develop=True, review_state="success", adopted=True, issue_number=None, marker={"described": True})
+        self.assertEqual(kinds(self.run_pr(item)), [("live-review", 7)])
+        off = dataclasses.replace(SUPERVISOR, adopt_live_review=False)
+        self.assertEqual(kinds(self.run_pr(item, off)), [("mark-ready", 7)])
+        main = pr(7, into_develop=True, review_state="success", marker={"described": True})
+        self.assertEqual(kinds(self.run_pr(main, off)), [("live-review", 7)])
+
     def test_a_marked_pr_is_left_alone_until_its_head_changes(self) -> None:
         marked = pr(7, into_develop=True, review_state="success", live_state="success", labels=frozenset({READY_FOR_MERGE}))
         item = dataclasses.replace(marked, marker={"described": True, "ready_sha": "abc"})

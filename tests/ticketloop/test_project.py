@@ -73,6 +73,11 @@ class Parse(unittest.TestCase):
         self.assertTrue(any("adopt.max_age_days" in p for p in problems(MINIMAL + "adopt:\n  max_age_days: -1\n")))
         self.assertTrue(any("adopt.unknown" in p for p in problems(MINIMAL + "adopt:\n  unknown: x\n")))
 
+    def test_the_live_review_of_adopted_prs_can_be_turned_off(self):
+        self.assertTrue(project.loads(MINIMAL).adopt.live_review)
+        self.assertFalse(project.loads(MINIMAL + "adopt:\n  live_review: false\n").adopt.live_review)
+        self.assertTrue(any("adopt.live_review" in p for p in problems(MINIMAL + "adopt:\n  live_review: nope\n")))
+
     def test_the_adopted_review_skill_can_differ_per_author(self):
         text = (MINIMAL + "adopt:\n  authors: ['renovate[bot]']\n").replace(
             "skills:\n", "skills:\n  review_adopted:\n    'renovate[bot]': skills/adopted\n"

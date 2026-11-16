@@ -145,6 +145,12 @@ SETTINGS: dict[tuple[str, str], Setting] = {
         lambda config: config.adopt_max_age_days,
         AdoptSpec.max_age_days,
     ),
+    ("pull-request", "hasLiveReview"): Setting(
+        "adopt.live_review",
+        "`false`: an adopted PR skips the live review",
+        lambda config: config.adopt_live_review,
+        AdoptSpec.live_review,
+    ),
     ("tick", "priorityPR"): Setting(
         "priority_labels",
         "Labels that put a ticket and its PR before all other work (empty: no priority)",
@@ -640,6 +646,8 @@ def pr_describe(env: Env, pr: PullRequest, trail: list[str]) -> Action:
 
 @when(PR, "hasLiveReview")
 def has_live_review(env: Env, pr: PullRequest) -> bool:
+    if pr.adopted and not env.config.adopt_live_review:
+        return True
     return pr.live_state == "success"
 
 
