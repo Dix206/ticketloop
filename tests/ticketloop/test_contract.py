@@ -53,6 +53,11 @@ class TicketContract(unittest.TestCase):
         parsed = contract.parse_ticket("## Agent\n\n- type: impl\n- e2e-reqs: REQ-A-002-S1\n")
         self.assertEqual(parsed.scenarios, ("REQ-A-002-S1",))
 
+    def test_a_refactor_ticket_needs_no_req_ids_and_is_spec_free(self):
+        self.assertEqual(contract.parse_ticket("## Agent\n\n- type: refactor\n").type, "refactor")
+        self.assertIn("refactor", contract.SPEC_FREE_TYPES)
+        self.assertEqual(contract.task_branch(12, "Button widths", "refactor", None), "feature/12-button-widths")
+
     def test_a_hotfix_base_is_read_from_the_agent_section(self):
         parsed = contract.parse_ticket("## Agent\n\n- type: security\n- base: main\n", hotfix_bases=("main",))
         self.assertEqual(parsed.base, "main")

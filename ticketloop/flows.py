@@ -61,6 +61,8 @@ class Context:
     # The job's kind and the core commit it runs: for the commits' trailers.
     kind: str = ""
     core: str = ""
+    # The labels of the ticket the job works for: `models.by_label` may give its roles other agents.
+    labels: frozenset[str] = frozenset()
 
     def has_time_for_step(self) -> bool:
         """A chained step starts only if the unit's limit leaves it its full timeout."""
@@ -94,7 +96,7 @@ def _fence(text: str, limit: int = 6000) -> str:
     return "```text\n" + text[-limit:].replace("```", "'''") + "\n```"
 
 
-def _settings(config: Config) -> dict[str, Any]:
+def _settings(config: Config, labels: frozenset[str] = frozenset()) -> dict[str, Any]:
     return {
         "gate_rounds": config.gate_rounds,
         "gate_timeout_sec": config.gate_timeout_sec,
@@ -104,7 +106,7 @@ def _settings(config: Config) -> dict[str, Any]:
         "git_name": config.git_name,
         "git_email": config.git_email,
         "gate_env": dict(config.spec.gate.env),
-        "models": config.spec.models.as_settings(),
+        "models": config.spec.models.as_settings(labels),
     }
 
 
@@ -185,7 +187,7 @@ def run_step(
                 "run_id": ctx.run_id,
                 "repo": config.repo,
                 "develop": config.develop,
-                "settings": _settings(config),
+                "settings": _settings(config, ctx.labels),
                 # What the run checks and how: the project's configuration from the integration branch.
                 "project": config.spec.runner_view(),
                 "inputs": inputs,
@@ -289,6 +291,16 @@ def _continue(ctx: Context, after: str, read: Callable[[], Any], then: Callable[
 
 def _parse(config: Config, body: str) -> contract.TicketContract:
     return contract.parse_ticket(body, config.spec.contract, config.spec.ticket_types, config.hotfix_bases)
+
+
+def _labels_of(raw: dict[str, Any] | None) -> frozenset[str]:
+    return frozenset(label["name"] for label in (raw or {}).get("labels", []) if isinstance(label, dict) and "name" in label)
+
+
+def _take_ticket_labels(ctx: Context, issue: int | None) -> None:
+    """Let the job's roles run on the agents `models.by_label` gives the labels of its ticket."""
+    if issue is not None and ctx.config.spec.models.by_label:
+        ctx.labels = _labels_of(ctx.github.issue(issue))
 
 
 def _ticket_of(
@@ -416,6 +428,7 @@ def implement_issue(ctx: Context, number: int) -> None:
 def _implement(ctx: Context, number: int, *, subissue: bool) -> None:
     config, github = ctx.config, ctx.github
     raw, parsed, parent_branch, epic = _ticket_of(config, github, number)
+    ctx.labels = _labels_of(raw)
     epic_branch = parent_branch if subissue else None
     if subissue and epic_branch is None:
         raise CommandError(["implement-subissue", str(number)], 1, f"#{number} has no epic with a branch")
@@ -729,6 +742,7 @@ def _review(ctx: Context, number: int, box: sandbox.Box) -> None:
     pr = github.pull_request(number)
     sha, head, base = pr["head"]["sha"], pr["head"]["ref"], pr["base"]["ref"]
     issue = _pr_owner(github, head, number)
+    _take_ticket_labels(ctx, issue)
     key = f"review-{pr_key(number)}"
     log_path = ctx.log_path(key)
     github.set_status(sha, context=REVIEW_CONTEXT, state="pending", description="Reviewer running")
@@ -857,6 +871,7 @@ def fix_comments(ctx: Context, number: int, *, box: sandbox.Box | None = None) -
     pr = github.pull_request(number)
     head, base, sha = pr["head"]["ref"], pr["base"]["ref"], pr["head"]["sha"]
     issue = _pr_owner(github, head, number)
+    _take_ticket_labels(ctx, issue)
     key = pr_key(number)
     log_path = ctx.log_path(f"fix-comments-{key}")
     threads = github.trusted_threads(number)
@@ -937,6 +952,7 @@ def resolve(ctx: Context, number: int) -> None:
 
     workspace.fetch(config)
     issue = _pr_owner(github, head, number)
+    _take_ticket_labels(ctx, issue)
     outcome = run_in_container(
         ctx,
         kind="resolve",
@@ -972,6 +988,7 @@ def epic_finish(ctx: Context, number: int) -> None:
     """All sub-issues are done: refactor the epic as a whole (branch-review, then the gate) and open its PR into develop."""
     config, github = ctx.config, ctx.github
     raw, branch = _epic(github, number)
+    ctx.labels = _labels_of(raw)
     state = github.read_marker(number)[1]
     attempts = state.get("finish_attempts", 0)
     if attempts >= MAX_JOB_ATTEMPTS:
@@ -1076,6 +1093,7 @@ def pipeline_error_fix(ctx: Context, number: int, red: list[str]) -> None:
     pr = github.pull_request(number)
     head, base = pr["head"]["ref"], pr["base"]["ref"]
     issue = _pr_owner(github, head, number)
+    _take_ticket_labels(ctx, issue)
     never = github.checks_that_never_ran(number, red)
     if never:
         # Before the round is counted or a container started: there is nothing to fix.

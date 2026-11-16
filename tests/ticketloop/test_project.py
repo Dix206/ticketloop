@@ -114,6 +114,41 @@ class Parse(unittest.TestCase):
         self.assertEqual(models.implementer, project.AgentSpec("m-impl", "opencode", ""))
         self.assertEqual(models.describer, project.AgentSpec("opus", "claude", ""))
 
+    def test_a_label_gives_roles_another_agent_for_its_tickets(self):
+        models = project.loads(
+            BARE.replace(
+                "models:\n", "models:\n  by_label:\n    ui:\n      implementer: {model: p/vision, effort: high}\n      fixer: p/vision\n"
+            )
+            + "skills:\n  implement: skills/implement\n  review: skills/review\n"
+        ).models
+        self.assertEqual(
+            models.for_labels({"ui", "other"}),
+            {
+                "implementer": project.AgentSpec("p/vision", "opencode", "high"),
+                "fixer": project.AgentSpec("p/vision", "opencode", ""),
+            },
+        )
+        self.assertEqual(models.as_settings({"ui"})["implementer"], {"model": "p/vision", "agent": "opencode", "effort": "high"})
+        self.assertEqual(models.as_settings({"ui"})["reviewer"]["model"], "m-review")
+        self.assertEqual(models.as_settings()["implementer"]["model"], "m-impl")
+        self.assertEqual(models.label_specs("fixer"), (project.AgentSpec("p/vision", "opencode", ""),))
+
+    def test_a_label_entry_is_checked_like_a_role(self):
+        found = problems(
+            BARE.replace(
+                "models:\n",
+                "models:\n  by_label:\n    ui:\n      painter: p/x\n    empty: {}\n    claude-ui:\n      verifier: {agent: opencode, model: p/x}\n",
+            )
+            + "skills:\n  implement: s\n  review: s\n"
+        )
+        self.assertIn("models.by_label.ui.painter: unknown key", found)
+        self.assertIn("models.by_label.empty: at least one role (a mapping of role → model)", found)
+        self.assertTrue(any(p.startswith("models.by_label.claude-ui.verifier.agent: the verifier needs claude") for p in found), found)
+
+    def test_a_human_check_pattern_must_be_a_regular_expression(self):
+        self.assertEqual(project.loads(MINIMAL + "ci:\n  human_checks: visual diff\n").ci.human_checks, "visual diff")
+        self.assertIn("ci.human_checks: not a regular expression", " ".join(problems(MINIMAL + "ci:\n  human_checks: '('\n")))
+
     def test_a_role_names_its_cli_model_and_effort(self):
         text = MINIMAL.replace("  implementer: m-impl", "  implementer:\n    agent: claude\n    model: sonnet\n    effort: high").replace(
             "  fixer: m-fix", "  fixer: {model: p/m, effort: minimal}\n  describer: {agent: opencode, model: p/d}"

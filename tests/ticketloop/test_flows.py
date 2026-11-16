@@ -9,7 +9,7 @@ from pathlib import Path
 from unittest import mock
 
 from tests.ticketloop.fixtures import CONFIG, workflow_refusal
-from ticketloop import evidence, flows, jobs, sandbox
+from ticketloop import evidence, flows, jobs, project, sandbox
 from ticketloop.model import Action
 from ticketloop.shell import CommandError
 
@@ -25,6 +25,20 @@ class Settings(unittest.TestCase):
         models = dataclasses.replace(CONFIG.spec.models, reviewer_adopted="opus")
         config = dataclasses.replace(CONFIG, spec=dataclasses.replace(CONFIG.spec, models=models))
         self.assertEqual(flows._settings(config)["models"]["reviewer_adopted"], {"agent": "claude", "model": "opus", "effort": ""})
+
+    def test_the_labels_of_the_ticket_give_its_roles_their_agents(self):
+        ui = (("implementer", project.AgentSpec("p/vision", "opencode", "high")),)
+        models = dataclasses.replace(CONFIG.spec.models, by_label=(("ui", ui),))
+        config = dataclasses.replace(CONFIG, spec=dataclasses.replace(CONFIG.spec, models=models))
+        self.assertEqual(flows._settings(config, frozenset({"ui"}))["models"]["implementer"]["model"], "p/vision")
+        self.assertEqual(flows._settings(config)["models"]["implementer"]["model"], "m-impl")
+        github = mock.Mock()
+        github.issue.return_value = {"labels": [{"name": "ui"}, {"name": "agent:running"}]}
+        ctx = flows.Context(config=config, github=github, run_id="r1")
+        flows._take_ticket_labels(ctx, 12)
+        self.assertEqual(ctx.labels, frozenset({"ui", "agent:running"}))
+        flows._take_ticket_labels(ctx, None)
+        self.assertEqual(ctx.labels, frozenset({"ui", "agent:running"}))
 
 
 class RunStep(unittest.TestCase):

@@ -122,7 +122,8 @@ def models_of(kind: str, config: Config) -> frozenset[str]:
     """The models a job of `kind` calls."""
     models = config.spec.models
     roles = (*ROLES.get(kind, ()), *TASK_MODELS.get(kind, ()))
-    return frozenset(spec.model for role in roles if (spec := models.spec(role)).model)
+    specs = [spec for role in roles for spec in (models.spec(role), *models.label_specs(role))]
+    return frozenset(spec.model for spec in specs if spec.model)
 
 
 def pauses(state_dir: Path, now: float) -> dict[str, float]:

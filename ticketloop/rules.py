@@ -17,6 +17,7 @@ Three kinds of binding:
 
 from __future__ import annotations
 
+import re
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from typing import Any
@@ -468,21 +469,23 @@ def failed_checks(pr: PullRequest) -> list[str]:
     return red
 
 
-def unfixable_checks(pr: PullRequest) -> list[str]:
-    """Red checks a pipeline fixer cannot repair: a cancelled run, the agent's review, the live review."""
+def unfixable_checks(pr: PullRequest, human: str = "") -> list[str]:
+    """Red checks a pipeline fixer cannot repair: a cancelled run, the agent's review, the live review, and
+    the checks only a human decides (`ci.human_checks`, a pattern on the check name)."""
     red = [
         name
         for name, conclusion in pr.checks.items()
-        if conclusion in FAILED_CONCLUSIONS and (conclusion == "cancelled" or name == REVIEW_CONTEXT)
+        if conclusion in FAILED_CONCLUSIONS
+        and (conclusion == "cancelled" or name == REVIEW_CONTEXT or (human and re.search(human, name, re.IGNORECASE)))
     ]
     if pr.live_state in ("failure", "error"):
         red.append(LIVE_CHECK)
     return sorted(red)
 
 
-def red_checks(pr: PullRequest) -> list[str]:
-    """The red checks a pipeline fixer may work on: real CI failures, not a verdict or a cancelled run."""
-    blocked = set(unfixable_checks(pr))
+def red_checks(pr: PullRequest, human: str = "") -> list[str]:
+    """The red checks a pipeline fixer may work on: real CI failures, not a verdict, a cancelled run or a human's check."""
+    blocked = set(unfixable_checks(pr, human))
     return [name for name in failed_checks(pr) if name not in blocked]
 
 
@@ -528,22 +531,26 @@ def discard(env: Env, pr: PullRequest, trail: list[str]) -> Action:
 
 HUMAN_REASONS = {
     "restartsLeft": "conflict still unresolvable after a restart",
-    "pipelineFixable": "the red check is not one a pipeline fix can repair (a cancelled run, the agent's review or the live verification)",
+    "pipelineFixable": "the red check is not one a pipeline fix can repair (a cancelled run, the agent's review, the live verification or a check only a human decides)",
     "pipelineFixesSpent": "a red check is still red after its fix attempts",
     "commentRoundsLeft": "the review comments are not worked off after the allowed rounds",
 }
 
 
-def _human_reason(pr: PullRequest, trail: list[str]) -> str:
+def _human_checks(env: Env) -> str:
+    return env.config.spec.ci.human_checks
+
+
+def _human_reason(env: Env, pr: PullRequest, trail: list[str]) -> str:
     if trail and trail[-1] == "pipelineFixable":
-        names = ", ".join(f"`{name}`" for name in unfixable_checks(pr)) or "a red check"
+        names = ", ".join(f"`{name}`" for name in unfixable_checks(pr, _human_checks(env))) or "a red check"
         return f"{HUMAN_REASONS['pipelineFixable']}: {names}"
     return HUMAN_REASONS.get(trail[-1], "a human has to look at this") if trail else "a human has to look at this"
 
 
 @do(PR, "human")
 def human(env: Env, pr: PullRequest, trail: list[str]) -> Action:
-    return Action("needs-human", pr.number, detail=_human_reason(pr, trail))
+    return Action("needs-human", pr.number, detail=_human_reason(env, pr, trail))
 
 
 @when(PR, "behind")
@@ -578,18 +585,18 @@ def pipeline_error(env: Env, pr: PullRequest) -> bool:
 @when(PR, "pipelineFixable")
 def pipeline_fixable(env: Env, pr: PullRequest) -> bool:
     """Whether a fixer can help at all: a cancelled run, the review and the live review are no code findings."""
-    return bool(red_checks(pr))
+    return bool(red_checks(pr, _human_checks(env)))
 
 
 @when(PR, "pipelineFixesSpent")
 def pipeline_fixes_spent(env: Env, pr: PullRequest) -> bool:
     attempts = pr.marker.get("fix_attempts", {})
-    return any(int(attempts.get(name, 0)) >= env.config.check_fix_attempts for name in red_checks(pr))
+    return any(int(attempts.get(name, 0)) >= env.config.check_fix_attempts for name in red_checks(pr, _human_checks(env)))
 
 
 @do(PR, "pipelineErrorFix")
 def pipeline_error_fix(env: Env, pr: PullRequest, trail: list[str]) -> Action:
-    return Action("pipeline-error-fix", pr.number, extra={"red": red_checks(pr)})
+    return Action("pipeline-error-fix", pr.number, extra={"red": red_checks(pr, _human_checks(env))})
 
 
 @when(PR, "openComments")

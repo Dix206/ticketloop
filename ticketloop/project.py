@@ -20,7 +20,7 @@ import yaml
 
 SCHEMA = 1
 CONTRACTS = ("req-ids", "acceptance-criteria")
-TICKET_TYPES = ("impl", "fix", "journey", "security")
+TICKET_TYPES = ("impl", "fix", "journey", "security", "refactor")
 SUB_PR_MERGES = ("auto-merge", "supervisor")
 GATE_CHECKS = ("static", "related-tests", "diff-coverage", "specs-coverage", "script-checks")
 TEST_RUNNERS = ("jest", "vitest", "playwright")
@@ -125,6 +125,8 @@ class CiSpec:
     test_step: str = r"\btests?\b|playwright"
     # Checks the container cannot re-run: fixed from their log, judged by the next CI run.
     ci_only: str = r"semgrep|vulnerab|jscpd|duplication|coverage"
+    # Checks only a human decides (a visual diff, an approval): red goes to `needs-human`, never to a fixer. Empty: none.
+    human_checks: str = ""
 
 
 @dataclass(frozen=True)
@@ -210,6 +212,9 @@ class Models:
     branch_reviewer: AgentSpec | str = field(default_factory=lambda: AgentSpec("opus", "claude"))
     verifier: AgentSpec | str = field(default_factory=lambda: AgentSpec("opus", "claude"))
     describer: AgentSpec | str = field(default_factory=lambda: AgentSpec("opus", "claude"))
+    # Per ticket label, the roles that run another agent for that ticket and its PR (`models.by_label`).
+    # The first label of the ticket found here wins, in the order of project.yaml.
+    by_label: tuple[tuple[str, tuple[tuple[str, AgentSpec], ...]], ...] = ()
 
     def __post_init__(self) -> None:
         for role in ROLE_AGENTS:
@@ -226,9 +231,21 @@ class Models:
         assert isinstance(value, AgentSpec)  # __post_init__ made it one
         return value
 
-    def as_settings(self) -> dict[str, dict[str, str]]:
-        """What the run container is handed: role to {agent, model, effort}."""
-        return {role: asdict(self.spec(role)) for role in ROLE_AGENTS}
+    def for_labels(self, labels: frozenset[str] | set[str]) -> dict[str, AgentSpec]:
+        """The roles a ticket with these labels runs on another agent: those of its first label under `by_label`."""
+        for label, roles in self.by_label:
+            if label in labels:
+                return dict(roles)
+        return {}
+
+    def label_specs(self, role: str) -> tuple[AgentSpec, ...]:
+        """Every agent a role may run on besides its own, one per label that names it."""
+        return tuple(spec for _, roles in self.by_label for name, spec in roles if name == role)
+
+    def as_settings(self, labels: frozenset[str] | set[str] = frozenset()) -> dict[str, dict[str, str]]:
+        """What the run container is handed: role to {agent, model, effort}, with the ticket's label overrides."""
+        overrides = self.for_labels(labels)
+        return {role: asdict(overrides.get(role) or self.spec(role)) for role in ROLE_AGENTS}
 
 
 @dataclass(frozen=True)
@@ -419,7 +436,7 @@ class _Reader:
 def _agent_spec(models: _Reader, role: str, fallback: AgentSpec | str | None, problems: list[str]) -> AgentSpec:
     """`models.<role>`: a model string (the role's default CLI), or a mapping of agent, model and effort."""
     value = models.raw(role)
-    where = f"models.{role}"
+    where = models._where(role)
     if value is None:
         if fallback is None:
             problems.append(f"{where}: is required")
@@ -444,6 +461,29 @@ def _agent_spec(models: _Reader, role: str, fallback: AgentSpec | str | None, pr
     if spec.agent == "claude" and spec.effort and spec.effort not in CLAUDE_EFFORTS:
         problems.append(f"{where}.effort: must be one of {', '.join(CLAUDE_EFFORTS)} for claude, is {spec.effort!r}")
     return spec
+
+
+def _by_label(
+    reader: _Reader, specs: Mapping[str, AgentSpec], problems: list[str]
+) -> tuple[tuple[str, tuple[tuple[str, AgentSpec], ...]], ...]:
+    """`models.by_label.<label>.<role>`: the agent a role runs on for a ticket with that label, written like `models.<role>`."""
+    if not reader.data:
+        return ()
+    result = []
+    for label in reader.data:
+        if not str(label).strip():
+            problems.append("models.by_label: a label must not be empty")
+            continue
+        roles_reader = reader.sub(label)
+        if not isinstance(roles_reader.data, dict) or not roles_reader.data:
+            problems.append(f"models.by_label.{label}: at least one role (a mapping of role → model)")
+            continue
+        roles = [
+            (role, _agent_spec(roles_reader, role, specs[role], problems)) for role in ROLE_AGENTS if roles_reader.raw(role) is not None
+        ]
+        roles_reader.done()
+        result.append((str(label), tuple(roles)))
+    return tuple(result)
 
 
 def _test_spec(reader: _Reader) -> TestSpec:
@@ -646,9 +686,10 @@ def parse(data: Any, source: str = "project.yaml") -> ProjectSpec:
         check_scripts=ci_reader.pairs("check_scripts"),
         test_step=ci_reader.str_("test_step", CiSpec.test_step),
         ci_only=ci_reader.str_("ci_only", CiSpec.ci_only),
+        human_checks=ci_reader.str_("human_checks", CiSpec.human_checks),
     )
     ci_reader.done()
-    for pattern_key, pattern in (("ci.test_step", ci.test_step), ("ci.ci_only", ci.ci_only)):
+    for pattern_key, pattern in (("ci.test_step", ci.test_step), ("ci.ci_only", ci.ci_only), ("ci.human_checks", ci.human_checks)):
         try:
             re.compile(pattern)
         except re.error as error:
@@ -688,7 +729,7 @@ def parse(data: Any, source: str = "project.yaml") -> ProjectSpec:
         if role == "reviewer_adopted":
             fallback[role] = specs["reviewer"]
         specs[role] = _agent_spec(models_reader, role, fallback.get(role), problems)
-    models = Models(**specs)
+    models = Models(**specs, by_label=_by_label(models_reader.sub("by_label"), specs, problems))
     models_reader.done()
 
     limits_reader = top.sub("limits")
