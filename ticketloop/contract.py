@@ -13,6 +13,9 @@ strategy (project.yaml). Both formats share the `## Agent` section with the tick
     - base: main            # optional, only a branch from `branches.hotfix_bases`
 
     A `fix`, `security` or `refactor` ticket needs no REQ-IDs: maintenance work implements no requirement.
+    An `impl` ticket without REQ-IDs is technical work the spec does not describe (an import
+    endpoint, a seed); its `## Acceptance criteria` are then the contract, as in the
+    `acceptance-criteria` format. A `journey` ticket always needs REQ-IDs.
 
     Epic body: `## Agent` with `- epic: epic/<slug>`, and `## Journeys` (the journey list).
 
@@ -118,8 +121,16 @@ def parse_ticket(
         raise ContractError(f"e2e-reqs only exist for type 'impl', not for '{ticket_type}'")
     if overlap := set(reqs) & set(e2e_reqs):
         raise ContractError(f"{', '.join(sorted(overlap))} is under reqs and e2e-reqs; a scenario has exactly one proof")
-    if ticket_type in ("impl", "journey") and not reqs + e2e_reqs:
-        raise ContractError(f"type '{ticket_type}' needs at least one REQ-ID under reqs")
+    if ticket_type == "journey" and not reqs:
+        raise ContractError("type 'journey' needs at least one REQ-ID under reqs")
+    if ticket_type == "impl" and not reqs + e2e_reqs:
+        criteria = tuple(_CHECKBOX.findall(section(body, "Acceptance criteria")))
+        if not criteria:
+            raise ContractError(
+                "type 'impl' needs at least one REQ-ID under reqs, or a section '## Acceptance criteria' "
+                "with at least one `- [ ]` criterion"
+            )
+        return TicketContract(type=ticket_type, criteria=criteria, base=base)
     return TicketContract(type=ticket_type, reqs=reqs, e2e_reqs=e2e_reqs, base=base)
 
 
