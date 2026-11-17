@@ -30,13 +30,28 @@ class TicketContract(unittest.TestCase):
         with self.assertRaises(contract.ContractError):
             contract.parse_ticket("## What to build\n\nstuff")
 
-    def test_impl_without_reqs_is_rejected(self):
+    def test_impl_without_reqs_or_criteria_is_rejected(self):
         with self.assertRaises(contract.ContractError):
             contract.parse_ticket("## Agent\n\n- type: impl\n")
+
+    def test_impl_without_reqs_falls_back_to_acceptance_criteria(self):
+        parsed = contract.parse_ticket(
+            "## Acceptance criteria\n\n- [ ] Import is all or nothing\n- [ ] A repeated batch creates nothing\n\n## Agent\n\n- type: impl\n"
+        )
+        self.assertEqual(parsed.type, "impl")
+        self.assertEqual(parsed.scenarios, ())
+        self.assertEqual(parsed.criteria, ("Import is all or nothing", "A repeated batch creates nothing"))
+        self.assertEqual(parsed.deliverables, parsed.criteria)
+
+    def test_impl_with_reqs_ignores_acceptance_criteria(self):
+        parsed = contract.parse_ticket("## Acceptance criteria\n\n- [ ] Something\n\n## Agent\n\n- type: impl\n- reqs: REQ-A-001-S1\n")
+        self.assertEqual((parsed.reqs, parsed.criteria), (("REQ-A-001-S1",), ()))
 
     def test_journey_needs_reqs(self):
         with self.assertRaises(contract.ContractError):
             contract.parse_ticket("## Agent\n\n- type: journey\n")
+        with self.assertRaises(contract.ContractError):
+            contract.parse_ticket("## Acceptance criteria\n\n- [ ] Something\n\n## Agent\n\n- type: journey\n")
         self.assertEqual(contract.parse_ticket("## Agent\n\n- type: journey\n- reqs: REQ-A-001-S1\n").reqs, ("REQ-A-001-S1",))
 
     def test_old_journey_types_are_rejected(self):

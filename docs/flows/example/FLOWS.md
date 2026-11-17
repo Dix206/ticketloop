@@ -546,7 +546,7 @@ Applies to **all** jobs: in the container, the respective state is cloned and th
 
 The loop that every job with a code change goes through before the push (in code `GATE` in `jobflows.py`). Technical branches (services not ready, time budget, stack died) are left out, see Frame.
 
-The gate is the same for every ticket type. `security` turns `specs-coverage` off; `journey` adds the epic's journey files as E2E and doubles the time budget. `impl`/`journey` need REQ-IDs, `fix`/`security` do not.
+The gate is the same for every ticket type. `security` turns `specs-coverage` off; `journey` adds the epic's journey files as E2E and doubles the time budget. `journey` needs REQ-IDs; `impl` needs REQ-IDs or, without them, acceptance criteria; `fix`/`security`/`refactor` need neither.
 
 ```mermaid
 %%{init: {"theme": "base", "securityLevel": "loose", "flowchart": {"curve": "linear", "htmlLabels": true}, "themeVariables": {"lineColor": "#3f3f46", "clusterBkg": "#f3faff", "clusterBorder": "#bae6fd"}}}%%
