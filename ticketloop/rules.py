@@ -651,11 +651,13 @@ def pr_describe(env: Env, pr: PullRequest, trail: list[str]) -> Action:
     return Action("pr-describe", pr.number)
 
 
+def _live_review_skipped(env: Env, pr: PullRequest) -> bool:
+    return (pr.adopted and not env.config.adopt_live_review) or pr.skip_live_review
+
+
 @when(PR, "hasLiveReview")
 def has_live_review(env: Env, pr: PullRequest) -> bool:
-    if (pr.adopted and not env.config.adopt_live_review) or pr.skip_live_review:
-        return True
-    return pr.live_state == "success"
+    return _live_review_skipped(env, pr) or pr.live_state == "success"
 
 
 @do(PR, "startLiveReview")
@@ -667,4 +669,6 @@ def start_live_review(env: Env, pr: PullRequest, trail: list[str]) -> Action:
 def mark_as_ready(env: Env, pr: PullRequest, trail: list[str]) -> Action | None:
     if READY_FOR_MERGE in pr.labels and pr.marker.get("ready_sha") == pr.head_sha:
         return None
-    return Action("mark-ready", pr.number, extra={"sha": pr.head_sha})
+    # A ruleset may require `live-verification`: a skipped live review sets it as not applicable.
+    unset = _live_review_skipped(env, pr) and pr.live_state != "success"
+    return Action("mark-ready", pr.number, extra={"sha": pr.head_sha, "live_not_applicable": unset})
