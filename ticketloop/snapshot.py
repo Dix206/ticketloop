@@ -26,6 +26,7 @@ from ticketloop.model import (
     Ticket,
     backmerge_target,
 )
+from ticketloop.shell import log
 
 
 def _issue(raw: dict[str, Any]) -> Issue:
@@ -70,12 +71,13 @@ def _pull_request(
     *,
     epic_number: int | None = None,
     priority: bool = False,
+    skip_live_review: bool = False,
 ) -> PullRequest:
     """Any PR the loop works on: a task into its epic, a task or the epic into develop; `raw` from the PR list (or the detail itself)."""
     head, base, sha = raw["head"]["ref"], raw["base"]["ref"], raw["head"]["sha"]
     author = str((raw.get("user") or detail.get("user") or {}).get("login") or "")
     _, state = github.read_marker(raw["number"])
-    statuses = github.statuses(sha)
+    statuses = _carry_over_statuses(github, config, raw["number"], base, sha, github.statuses(sha))
     return PullRequest(
         number=raw["number"],
         head=head,
@@ -97,7 +99,39 @@ def _pull_request(
         created_at=_timestamp(raw.get("created_at") or detail.get("created_at")),
         adopted=author in config.adopt_authors,
         priority=priority,
+        skip_live_review=skip_live_review,
     )
+
+
+def _carry_over_statuses(github: GitHub, config: Config, number: int, base: str, sha: str, statuses: dict[str, str]) -> dict[str, str]:
+    """A head that only merged the base into the PR keeps the previous head's green review and live review.
+
+    Both statuses belong to a commit, and the loop's own `update-branch` makes a new one. When the PR's files are
+    byte-identical before and after that merge, the verdicts still hold: they are set on the new head, as a ruleset
+    that requires `agent-review` needs them there too. CI runs on the new head by itself.
+    """
+    missing = [context for context in (REVIEW_CONTEXT, LIVE_CONTEXT) if statuses.get(context) in (None, "")]
+    if not missing or base not in (config.develop, *config.hotfix_bases):
+        return statuses
+    previous = github.merged_base_parent(sha)
+    if previous is None:
+        return statuses
+    earlier = github.statuses(previous)
+    carried = [context for context in missing if earlier.get(context) == "success"]
+    if not carried:
+        return statuses
+    before = github.pull_request_blobs(base=base, head=previous)
+    if before is None or before != github.pull_request_blobs(base=base, head=sha):
+        return statuses
+    for context in carried:
+        github.set_status(
+            sha,
+            context=context,
+            state="success",
+            description=f"Carried over from {previous[:8]}: base merged, the PR's files are unchanged",
+        )
+    log(f"#{number}: {', '.join(carried)} carried over from {previous[:8]} to {sha[:8]} (only the base was merged)")
+    return {**statuses, **{context: "success" for context in carried}}
 
 
 def _flows_pull_request(github: GitHub, raw: dict[str, Any]) -> FlowsPullRequest:
@@ -134,8 +168,15 @@ def pull_request(github: GitHub, config: Config, number: int) -> PullRequest:
     """One PR as build() would see it, read afresh (engine.next_step)."""
     detail = github.pull_request(number)
     issue_number = contract.issue_number_of_branch(detail["head"]["ref"])
-    priority = issue_number is not None and bool(_issue(github.issue(issue_number)).labels & config.priority_labels)
-    return _pull_request(github, config, detail, detail, priority=priority)
+    labels = _issue(github.issue(issue_number)).labels if issue_number is not None else frozenset()
+    return _pull_request(
+        github,
+        config,
+        detail,
+        detail,
+        priority=bool(labels & config.priority_labels),
+        skip_live_review=bool(labels & config.live_skip_labels),
+    )
 
 
 def build(github: GitHub, config: Config, live_jobs: frozenset[str]) -> Snapshot:
@@ -187,6 +228,7 @@ def build(github: GitHub, config: Config, live_jobs: frozenset[str]) -> Snapshot
                 raw,
                 github.pull_request(raw["number"]),
                 priority=bool(labels_by_number.get(issue_number, frozenset()) & config.priority_labels),
+                skip_live_review=bool(labels_by_number.get(issue_number, frozenset()) & config.live_skip_labels),
             )
         )
 

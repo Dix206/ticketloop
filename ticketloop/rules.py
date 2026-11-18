@@ -148,7 +148,7 @@ SETTINGS: dict[tuple[str, str], Setting] = {
     ),
     ("pull-request", "hasLiveReview"): Setting(
         "adopt.live_review",
-        "`false`: an adopted PR skips the live review",
+        "`false`: an adopted PR skips the live review (`live.skip_labels` does the same for tickets)",
         lambda config: config.adopt_live_review,
         AdoptSpec.live_review,
     ),
@@ -653,7 +653,7 @@ def pr_describe(env: Env, pr: PullRequest, trail: list[str]) -> Action:
 
 @when(PR, "hasLiveReview")
 def has_live_review(env: Env, pr: PullRequest) -> bool:
-    if pr.adopted and not env.config.adopt_live_review:
+    if (pr.adopted and not env.config.adopt_live_review) or pr.skip_live_review:
         return True
     return pr.live_state == "success"
 

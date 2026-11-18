@@ -59,6 +59,42 @@ class OneTarget(unittest.TestCase):
         self.assertEqual(snapshot.pull_request(github(), CONFIG, 30), dataclasses.replace(epic_pr, epic_number=None))
 
 
+class CarriedOverVerdicts(unittest.TestCase):
+    """The loop's own merge of develop into a PR head must not throw a green review away."""
+
+    def read(self, *, earlier, blobs, now=None, statuses=None):
+        gh = github()
+        gh.statuses.side_effect = lambda sha: {"abc": statuses or {}, "old": earlier}[sha]
+        gh.merged_base_parent.return_value = "old"
+        gh.pull_request_blobs.side_effect = lambda base, head: {"old": blobs, "abc": now or blobs}[head]
+        return gh, snapshot.pull_request(gh, CONFIG, 20)
+
+    def test_a_merge_that_leaves_the_pr_files_alone_keeps_review_and_live_review(self):
+        gh, read = self.read(earlier={REVIEW_CONTEXT: "success", LIVE_CONTEXT: "success"}, blobs={"a.py": "1"})
+        self.assertEqual((read.review_state, read.live_state), ("success", "success"))
+        self.assertEqual({call.kwargs["context"] for call in gh.set_status.call_args_list}, {REVIEW_CONTEXT, LIVE_CONTEXT})
+
+    def test_a_changed_pr_file_asks_for_a_new_review(self):
+        gh, read = self.read(earlier={REVIEW_CONTEXT: "success"}, blobs={"a.py": "1"}, now={"a.py": "2"})
+        self.assertIsNone(read.review_state)
+        gh.set_status.assert_not_called()
+
+    def test_a_red_verdict_is_never_carried_over(self):
+        gh, read = self.read(earlier={REVIEW_CONTEXT: "failure"}, blobs={"a.py": "1"})
+        self.assertIsNone(read.review_state)
+        gh.set_status.assert_not_called()
+
+    def test_a_list_that_may_be_cut_is_not_trusted(self):
+        gh, read = self.read(earlier={REVIEW_CONTEXT: "success"}, blobs=None)
+        self.assertIsNone(read.review_state)
+        gh.set_status.assert_not_called()
+
+    def test_a_head_that_has_its_verdicts_is_not_looked_at_again(self):
+        gh = github()
+        snapshot.pull_request(gh, CONFIG, 20)
+        gh.merged_base_parent.assert_not_called()
+
+
 class WhatIsRead(unittest.TestCase):
     def test_every_pull_request_reads_its_checks_threads_and_statuses(self):
         full = snapshot.build(github(), CONFIG, frozenset())

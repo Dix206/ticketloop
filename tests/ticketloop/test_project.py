@@ -78,6 +78,10 @@ class Parse(unittest.TestCase):
         self.assertFalse(project.loads(MINIMAL + "adopt:\n  live_review: false\n").adopt.live_review)
         self.assertTrue(any("adopt.live_review" in p for p in problems(MINIMAL + "adopt:\n  live_review: nope\n")))
 
+    def test_tickets_with_a_label_can_skip_the_live_review(self):
+        self.assertEqual(project.loads(MINIMAL).live.skip_labels, ())
+        self.assertEqual(project.loads(MINIMAL + "live:\n  skip_labels: [security]\n").live.skip_labels, ("security",))
+
     def test_the_adopted_review_skill_can_differ_per_author(self):
         text = (MINIMAL + "adopt:\n  authors: ['renovate[bot]']\n").replace(
             "skills:\n", "skills:\n  review_adopted:\n    'renovate[bot]': skills/adopted\n"
