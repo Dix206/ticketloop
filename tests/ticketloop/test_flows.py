@@ -592,8 +592,20 @@ class ReviewSubject(unittest.TestCase):
         self.assertEqual(flows._review_subject(CONFIG, github, 5)[:2], ("impl", "(see the issue)"))
 
     def test_a_security_ticket_needs_no_reqs(self):
-        github = self.FakeGitHub({11: {"title": "Bump undici", "body": "## Agent\n\n- type: security\n"}})
-        self.assertEqual(flows._review_subject(CONFIG, github, 11)[:2], ("security", "(see the issue)"))
+        github = self.FakeGitHub(
+            {
+                11: {
+                    "title": "Bump undici",
+                    "body": "## Acceptance criteria\n\n- [ ] undici is 7.2\n- [ ] no pin of 7.1 is left\n\n## Agent\n\n- type: security\n",
+                }
+            }
+        )
+        self.assertEqual(flows._review_subject(CONFIG, github, 11)[:2], ("security", "1. undici is 7.2\n2. no pin of 7.1 is left"))
+
+    def test_a_finding_without_a_deliverable_is_outside_the_review(self):
+        findings = [{"path": "a.ts", "body": "x", "criterion": "  "}, {"path": "b.ts", "body": "y", "criterion": "2. retry"}]
+        self.assertEqual(flows._anchored(findings), [findings[1]])
+        self.assertEqual(flows._finding_body(findings[1]), "**2. retry**\n\ny")
 
     def test_an_adopted_pr_has_no_ticket_and_gets_its_own_review_input(self):
         ticket_type, claims, text = flows._review_subject(

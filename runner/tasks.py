@@ -154,9 +154,7 @@ def review(job: Job, payload: dict[str, Any]) -> Ran:
 def _review_claims(job: Job) -> str:
     if job.inputs.get("adopted"):
         return "Its review skill says what counts as a finding for an adopted PR."
-    if job.project.contract == "req-ids":
-        return f"REQ-IDs the ticket claims: {job.inputs.get('claims') or '(see the issue)'}"
-    return "Its acceptance criteria are in the issue body below."
+    return f"Its deliverables, the whole contract of this review:\n{job.inputs.get('claims') or '(see the issue)'}"
 
 
 def review_fix(job: Job, payload: dict[str, Any]) -> Ran:

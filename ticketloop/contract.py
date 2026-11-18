@@ -13,6 +13,7 @@ strategy (project.yaml). Both formats share the `## Agent` section with the tick
     - base: main            # optional, only a branch from `branches.hotfix_bases`
 
     A `fix`, `security` or `refactor` ticket needs no REQ-IDs: maintenance work implements no requirement.
+    Its `## Acceptance criteria` (at least one `- [ ]`) are the contract the reviewer judges against.
     An `impl` ticket without REQ-IDs is technical work the spec does not describe (an import
     endpoint, a seed); its `## Acceptance criteria` are then the contract, as in the
     `acceptance-criteria` format. A `journey` ticket always needs REQ-IDs.
@@ -46,6 +47,8 @@ ACCEPTANCE_CRITERIA = "acceptance-criteria"
 TICKET_TYPES = ("impl", "journey", "fix", "security", "refactor")
 # Types that are maintenance work rather than spec work: no specs coverage in the gate.
 SPEC_FREE_TYPES = ("security", "refactor")
+# Types without scenarios: their acceptance criteria are the contract, so they must have some.
+CRITERIA_TYPES = ("fix", "security", "refactor")
 _FIELD = re.compile(r"^\s*[-*]\s*([a-z0-9-]+)\s*:\s*(.+?)\s*$", re.MULTILINE)
 _REQ = re.compile(r"REQ-[A-Z0-9-]+")
 _CHECKBOX = re.compile(r"^\s*[-*]\s*\[[ xX]\]\s*(.+?)\s*$", re.MULTILINE)
@@ -130,6 +133,11 @@ def parse_ticket(
                 "type 'impl' needs at least one REQ-ID under reqs, or a section '## Acceptance criteria' "
                 "with at least one `- [ ]` criterion"
             )
+        return TicketContract(type=ticket_type, criteria=criteria, base=base)
+    if ticket_type in CRITERIA_TYPES:
+        criteria = tuple(_CHECKBOX.findall(section(body, "Acceptance criteria")))
+        if not criteria:
+            raise ContractError(f"type '{ticket_type}' needs a section '## Acceptance criteria' with at least one `- [ ]` criterion")
         return TicketContract(type=ticket_type, criteria=criteria, base=base)
     return TicketContract(type=ticket_type, reqs=reqs, e2e_reqs=e2e_reqs, base=base)
 

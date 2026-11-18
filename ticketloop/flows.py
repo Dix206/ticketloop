@@ -722,7 +722,8 @@ def _review_subject(
         parent = github.parent(issue)
         journeys = contract.section(github.issue(parent["number"]).get("body") or "", "Journeys") if parent else ""
         issue_text += f"\n\n## The epic's journey list\n\n{journeys or '(none found)'}"
-    return parsed.type, reqs or "(see the issue)", issue_text
+    criteria = "\n".join(f"{number}. {criterion}" for number, criterion in enumerate(parsed.criteria, 1))
+    return parsed.type, reqs or criteria or "(see the issue)", issue_text
 
 
 def review(ctx: Context, number: int) -> None:
@@ -735,6 +736,17 @@ def review(ctx: Context, number: int) -> None:
             lambda: snapshot.pull_request(ctx.github, ctx.config, number),
             lambda: fix_comments(ctx, number, box=box),
         )
+
+
+def _anchored(findings: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """The findings that name the deliverable of the ticket they fall under; the rest is outside the review."""
+    return [f for f in findings if str(f.get("criterion") or "").strip()]
+
+
+def _finding_body(finding: dict[str, Any]) -> str:
+    """The review comment: the deliverable the finding falls under, then what is wrong."""
+    criterion = " ".join(str(finding.get("criterion") or "").split())
+    return f"**{criterion}**\n\n{finding['body']}" if criterion else str(finding["body"])
 
 
 def _review(ctx: Context, number: int, box: sandbox.Box) -> None:
@@ -784,6 +796,12 @@ def _review(ctx: Context, number: int, box: sandbox.Box) -> None:
         return
 
     findings = [f for f in verdict.get("findings") or [] if isinstance(f, dict) and f.get("path") and f.get("body")]
+    if not adopted:
+        anchored = _anchored(findings)
+        if findings and not anchored:
+            log(f"review #{number}: {len(findings)} findings name no deliverable, dropped")
+            verdict = {**verdict, "verdict": "pass"}
+        findings = anchored
     if verdict["verdict"] == "pass":
         passed = "Every REQ scenario proven" if config.spec.contract == contract.REQ_IDS else "Every acceptance criterion met"
         github.set_status(sha, context=REVIEW_CONTEXT, state="success", description=passed)
@@ -792,7 +810,7 @@ def _review(ctx: Context, number: int, box: sandbox.Box) -> None:
         return
 
     # The findings become review threads on the diff: the next step of the PR workflow fixes what is open.
-    comments = [{"path": str(f["path"]), "line": _line(f.get("line")), "side": "RIGHT", "body": str(f["body"])} for f in findings]
+    comments = [{"path": str(f["path"]), "line": _line(f.get("line")), "side": "RIGHT", "body": _finding_body(f)} for f in findings]
     github.post_review(number, sha=sha, body=f"{REVIEW_HEADER_FAIL}\n\n{verdict.get('summary', '')}", comments=comments)
     github.set_status(sha, context=REVIEW_CONTEXT, state="failure", description=f"{len(findings)} findings")
     ctx.result = f"❌ red, {len(findings)} findings (PR #{number})"
