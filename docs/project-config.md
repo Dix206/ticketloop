@@ -190,6 +190,7 @@ keys.
 | --- | --- | --- |
 | `journeys.app` | empty | App that runs the epic's journey specs; required for the ticket type `journey`. |
 | `journeys.glob` | empty | Repository-relative glob of the journey specs; required for `journey`. |
+| `live.skip_labels` | empty | Labels of a ticket whose PR skips the live review and goes to `ready-for-merge` once CI and the review are green, e.g. `security` for version bumps the CI and the E2E suite cover. Adopted PRs have `adopt.live_review` for that. |
 | `live.ui_paths` | empty | Paths of UI code; the verifier shows every changed file under them with a screenshot or names why there is none. |
 | `live.skill` | empty | Deprecated: the verify skill's name under `.claude/skills/`. Use `skills.live-verify`; both together are an error. |
 

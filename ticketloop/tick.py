@@ -293,6 +293,10 @@ def _discard(action: Action, github: GitHub, config: Config, snap: Snapshot) -> 
 
 def _mark_ready(action: Action, github: GitHub, config: Config, snap: Snapshot) -> None:
     """Pipeline, review and live review are green on this head: label it for the human who decides about the merge."""
+    if action.extra.get("live_not_applicable"):
+        github.set_status(
+            str(action.extra["sha"]), context=LIVE_CONTEXT, state="success", description="Not applicable: live review skipped"
+        )
     github.add_labels(action.target, READY_FOR_MERGE)
     github.update_marker(action.target, ready_sha=str(action.extra["sha"]))
     github.comment(action.target, f"✅ Ready for merge: pipeline, review and live review are green on `{str(action.extra['sha'])[:8]}`.")

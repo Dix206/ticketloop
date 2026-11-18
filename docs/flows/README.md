@@ -405,11 +405,11 @@ The reason for `Set needs-human` (node `human`) hangs on the question the path c
 | `pipelineFixesSpent` | At least one fixable red check has already had as many fix attempts as `limits.check_fix_attempts` allows. The counter runs per check; fix attempts are counted in the marker under the check's name. |
 | `openComments` | The PR has open (unresolved) review threads, or the head's agent review is red (`agent-review: failure`), whose findings are then in the review text because GitHub could not accept them as threads. |
 | `commentRoundsLeft` | The PR has fewer comment rounds stored than `limits.comment_rounds` allows. |
-| `noReview` | The head has no `agent-review` status yet (neither `success` nor `failure`). This applies to **all** PRs: the verdict belongs to the head, every new head is reviewed again, also after pipeline fixes, comment fixes, branch updates and resolved conflicts. |
+| `noReview` | The head has no `agent-review` status yet (neither `success` nor `failure`). This applies to **all** PRs: the verdict belongs to the head, every new head is reviewed again, also after pipeline fixes, comment fixes and resolved conflicts. A head that only merged the base into the PR (branch update) inherits a green `agent-review` and `live-verification` from the previous head when the PR's files are byte-identical on both (blob SHAs against the base); the snapshot sets the statuses on the new head. |
 | `isSubPr` | The PR goes into an epic branch (`epic/…`). |
 | `subMergeable` | Only with `merge.sub_pr: supervisor`: the head's review is green (`agent-review: success`) and GitHub reports the PR as mergeable (`clean`, `unstable`, `has_hooks` or `behind`). With `auto-merge`, GitHub merges by itself. |
 | `undescribed` | Main PRs only. Pipeline green and review passed (the questions before), and the PR text has not yet been written by the project's PR skill (once per PR, not per head). The header line `Closes #n` or `Epic #n` and the provenance block are kept in the new text. |
-| `hasLiveReview` | The head has the status `live-verification: success`, or the PR is adopted and `adopt.live_review` is `false`. A failed live review is a red check and was already caught at `pipelineFixable`. The action sets the label `ready-for-merge` only if it is still missing (otherwise nothing happens), and remembers the head (`ready_sha`). |
+| `hasLiveReview` | The head has the status `live-verification: success`, or the PR is adopted and `adopt.live_review` is `false`, or its ticket carries a label of `live.skip_labels`. A failed live review is a red check and was already caught at `pipelineFixable`. The action sets the label `ready-for-merge` only if it is still missing (otherwise nothing happens), and remembers the head (`ready_sha`). When the live review is skipped, it also sets `live-verification: success` ("not applicable"), because a ruleset may require that status. |
 
 **Effect of actions and jobs**
 
@@ -450,7 +450,7 @@ A PR from one of the `adopt.authors` bots (Renovate, Dependabot, …) into the i
 | `commentRoundsLeft` | `limits.comment_rounds` | Default 4 | Rounds in which open review threads are worked off |
 | `pipelineFixesSpent` | `limits.check_fix_attempts` | Default 2 | Fix attempts per red check |
 | `subMergeable` | `merge.sub_pr` | Default auto-merge | `supervisor`: the tick merges sub-PRs itself. `auto-merge`: GitHub merges as soon as the rules are met |
-| `hasLiveReview` | `adopt.live_review` | Default True | `false`: an adopted PR skips the live review |
+| `hasLiveReview` | `adopt.live_review` | Default True | `false`: an adopted PR skips the live review (`live.skip_labels` does the same for tickets) |
 
 **Jobs**
 

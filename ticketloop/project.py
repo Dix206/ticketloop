@@ -140,6 +140,8 @@ class JourneySpec:
 @dataclass(frozen=True)
 class LiveSpec:
     ui_paths: tuple[str, ...] = ()
+    # Labels of a ticket whose PR skips the live review (e.g. `security`: a version bump the CI and the E2E suite cover).
+    skip_labels: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -704,7 +706,7 @@ def parse(data: Any, source: str = "project.yaml") -> ProjectSpec:
     live_reader = top.sub("live")
     # Deprecated: the verify skill's name under `.claude/skills/`; `skills.live-verify` names any path.
     live_skill = live_reader.str_("skill")
-    live = LiveSpec(ui_paths=live_reader.list_("ui_paths"))
+    live = LiveSpec(ui_paths=live_reader.list_("ui_paths"), skip_labels=live_reader.list_("skip_labels"))
     live_reader.done()
 
     skills = _skills(top.sub("skills"), ticket_types, adopt.authors)

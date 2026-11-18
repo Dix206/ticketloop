@@ -167,6 +167,8 @@ class Config:
     adopt_max_age_days: int = 7
     # False: an adopted PR skips the live review and goes to `ready-for-merge` without it.
     adopt_live_review: bool = True
+    # Labels of a ticket whose PR skips the live review (project.LiveSpec).
+    live_skip_labels: frozenset[str] = frozenset()
 
 
 def for_project(
@@ -229,5 +231,6 @@ def for_project(
         adopt_rebase_label=spec.adopt.rebase_label,
         adopt_max_age_days=spec.adopt.max_age_days,
         adopt_live_review=spec.adopt.live_review,
+        live_skip_labels=frozenset(spec.live.skip_labels),
         priority_labels=frozenset(spec.priority_labels),
     )

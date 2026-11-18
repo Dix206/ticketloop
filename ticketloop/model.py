@@ -109,6 +109,8 @@ class PullRequest:
     adopted: bool = False
     # Its ticket carries one of the project's `priority_labels`: the tick handles it before all other work.
     priority: bool = False
+    # Its ticket carries one of the project's `live.skip_labels`: no live review before `ready-for-merge`.
+    skip_live_review: bool = False
 
     @property
     def adopted_untouched(self) -> bool:

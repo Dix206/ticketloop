@@ -217,6 +217,16 @@ class GitHub:
         """Commits on `base` that `head` does not contain yet."""
         return int((self.api(f"repos/{{repo}}/compare/{base}...{head}") or {}).get("behind_by", 0))
 
+    def merged_base_parent(self, sha: str) -> str | None:
+        """The PR head a merge commit continues (its first parent), or None when `sha` is no two-parent merge."""
+        parents = (self.api(f"repos/{{repo}}/commits/{sha}") or {}).get("parents", [])
+        return parents[0]["sha"] if len(parents) == 2 else None
+
+    def pull_request_blobs(self, *, base: str, head: str) -> dict[str, str] | None:
+        """File → blob SHA of what `head` changes against `base`; None when the list may be cut (one page of 100)."""
+        files = (self.api(f"repos/{{repo}}/compare/{base}...{head}?per_page=100") or {}).get("files", [])
+        return {item["filename"]: item.get("sha", "") for item in files} if 0 < len(files) < 100 else None
+
     def update_branch(self, number: int, *, head_sha: str) -> None:
         """Merge the base into the PR head on GitHub's side (only for unprotected heads)."""
         self.api(f"repos/{{repo}}/pulls/{number}/update-branch", method="PUT", body={"expected_head_sha": head_sha})
