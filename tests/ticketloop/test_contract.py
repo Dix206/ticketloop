@@ -69,14 +69,16 @@ class TicketContract(unittest.TestCase):
         self.assertEqual(parsed.scenarios, ("REQ-A-002-S1",))
 
     def test_a_refactor_ticket_needs_no_req_ids_and_is_spec_free(self):
-        self.assertEqual(contract.parse_ticket("## Agent\n\n- type: refactor\n").type, "refactor")
+        self.assertEqual(contract.parse_ticket("## Acceptance criteria\n\n- [ ] holds\n\n## Agent\n\n- type: refactor\n").type, "refactor")
         self.assertIn("refactor", contract.SPEC_FREE_TYPES)
         self.assertEqual(contract.task_branch(12, "Button widths", "refactor", None), "feature/12-button-widths")
 
     def test_a_hotfix_base_is_read_from_the_agent_section(self):
-        parsed = contract.parse_ticket("## Agent\n\n- type: security\n- base: main\n", hotfix_bases=("main",))
+        parsed = contract.parse_ticket(
+            "## Acceptance criteria\n\n- [ ] holds\n\n## Agent\n\n- type: security\n- base: main\n", hotfix_bases=("main",)
+        )
         self.assertEqual(parsed.base, "main")
-        self.assertEqual(contract.parse_ticket("## Agent\n\n- type: security\n").base, "")
+        self.assertEqual(contract.parse_ticket("## Acceptance criteria\n\n- [ ] holds\n\n## Agent\n\n- type: security\n").base, "")
 
     def test_a_base_the_project_does_not_list_is_rejected_with_the_reason(self):
         with self.assertRaises(contract.ContractError) as raised:
@@ -107,8 +109,14 @@ class TicketContract(unittest.TestCase):
             contract.parse_ticket("## Agent\n\n- type: journey\n- reqs: REQ-A-001-S1\n- e2e-reqs: REQ-A-002-S1\n")
 
     def test_security_needs_no_reqs(self):
-        parsed = contract.parse_ticket("## Agent\n\n- type: security\n")
-        self.assertEqual((parsed.type, parsed.reqs, parsed.e2e_reqs), ("security", (), ()))
+        parsed = contract.parse_ticket("## Acceptance criteria\n\n- [ ] holds\n\n## Agent\n\n- type: security\n")
+        self.assertEqual((parsed.type, parsed.reqs, parsed.e2e_reqs, parsed.criteria), ("security", (), (), ("holds",)))
+
+    def test_fix_security_and_refactor_need_acceptance_criteria(self):
+        for ticket_type in ("fix", "security", "refactor"):
+            with self.subTest(type=ticket_type), self.assertRaises(contract.ContractError) as raised:
+                contract.parse_ticket(f"## Agent\n\n- type: {ticket_type}\n")
+            self.assertIn("Acceptance criteria", str(raised.exception))
 
     def test_security_takes_no_e2e_reqs(self):
         with self.assertRaises(contract.ContractError):
