@@ -41,6 +41,7 @@ def tool_cache(kind: str, app: str) -> Path:
     path.mkdir(parents=True, exist_ok=True)
     return path
 
+
 _CODE_DIRS = ("src/", "test/", "tests/")
 _CODE_SUFFIXES = (".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".json")
 _TEST_FILE = re.compile(r"\.(test|spec|e2e-spec)\.tsx?$")
@@ -570,7 +571,9 @@ class Checker:
         return [
             replace(
                 finding,
-                rerun=shell_line(spec.dir, verify_command(spec.tests, app_inner(app, finding.file) if finding.file else ""), spec.tests.env),
+                rerun=shell_line(
+                    spec.dir, verify_command(spec.tests, app_inner(app, finding.file) if finding.file else ""), spec.tests.env
+                ),
             )
             for finding in found
         ]

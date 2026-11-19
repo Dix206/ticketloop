@@ -170,7 +170,9 @@ class Report(unittest.TestCase):
 
 class RerunReport(unittest.TestCase):
     def test_the_report_gives_the_fixer_the_command_that_reproduces_a_finding(self):
-        finding = Finding("web-app", "test", "apps/web-app/src/a.test.tsx", "case", "boom", rerun="cd apps/web-app && vitest run src/a.test.tsx")
+        finding = Finding(
+            "web-app", "test", "apps/web-app/src/a.test.tsx", "case", "boom", rerun="cd apps/web-app && vitest run src/a.test.tsx"
+        )
         report = F.render_report([finding], title="Findings")
         self.assertIn("`re-run`: `cd apps/web-app && vitest run src/a.test.tsx`", report)
         self.assertIn("```text\nboom\n```", report)

@@ -413,7 +413,14 @@ class VerifyAndCache(unittest.TestCase):
                 if "--output-file" in line:
                     report = line.split("--output-file ", 1)[1].split()[0]
                     Path(report).write_text(
-                        json.dumps([{"filePath": f"{tmp}/apps/backend/src/a.ts", "messages": [{"line": 1, "column": 1, "severity": 2, "message": "boom", "ruleId": "r"}]}])
+                        json.dumps(
+                            [
+                                {
+                                    "filePath": f"{tmp}/apps/backend/src/a.ts",
+                                    "messages": [{"line": 1, "column": 1, "severity": 2, "message": "boom", "ruleId": "r"}],
+                                }
+                            ]
+                        )
                     )
                     return 1
                 if "typecheck" in line:

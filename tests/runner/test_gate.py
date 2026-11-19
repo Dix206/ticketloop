@@ -242,7 +242,10 @@ class Parallel(unittest.TestCase):
         checker = Blocking()
         checks_with(checker, change=self.CHANGE).verify()
         self.assertIn(("tests", "backend", "related", ("apps/backend/src/b.ts",), ("apps/backend/src/b.ts",)), checker.calls)
-        self.assertIn(("tests", "web-app", "related", ("apps/web-app/src/a.test.tsx", "apps/web-app/src/a.tsx"), ("apps/web-app/src/a.tsx",)), checker.calls)
+        self.assertIn(
+            ("tests", "web-app", "related", ("apps/web-app/src/a.test.tsx", "apps/web-app/src/a.tsx"), ("apps/web-app/src/a.tsx",)),
+            checker.calls,
+        )
 
 
 class Recheck(unittest.TestCase):
