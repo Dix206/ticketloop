@@ -937,7 +937,11 @@ def fix_comments(ctx: Context, number: int, *, box: sandbox.Box | None = None) -
 
 
 def _answer_threads(github: GitHub, threads: list[dict[str, Any]], answers: Any, sha: str | None) -> None:
-    """Reply on every thread the fixer answered; resolve those it fixed. Never fails the job: the push is done."""
+    """Reply on every thread the fixer answered and resolve it; the answer is the decision, not the change.
+
+    A comment can be left alone on purpose (wrong, out of scope, not this ticket): the fixer says so in
+    its note. That thread is settled as well, or it would keep the review loop open until the rounds are
+    spent. Never fails the job: the push is done."""
     by_id = {str(item.get("id")): item for item in answers if isinstance(item, dict)} if isinstance(answers, list) else {}
     for thread in threads:
         answer = by_id.get(thread["id"])
@@ -948,9 +952,9 @@ def _answer_threads(github: GitHub, threads: list[dict[str, Any]], answers: Any,
             if answer.get("fixed") is True:
                 where = f" in `{sha[:8]}`" if sha else ""
                 github.reply_to_thread(thread["id"], f"✅ Fixed{where}. {note}".strip())
-                github.resolve_thread(thread["id"])
             else:
                 github.reply_to_thread(thread["id"], f"⚠️ Not changed: {note or 'no reason given'}")
+            github.resolve_thread(thread["id"])
         except CommandError as error:
             log(f"thread {thread['id']} not answered: {error.output[-300:]}")
 

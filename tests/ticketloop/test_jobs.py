@@ -57,10 +57,10 @@ class AnswerThreads(unittest.TestCase):
         github.reply_to_thread.assert_called_once_with("T1", "✅ Fixed in `deadbeef`. renamed")
         github.resolve_thread.assert_called_once_with("T1")
 
-    def test_a_thread_the_fixer_left_alone_gets_its_reason_and_stays_open(self) -> None:
+    def test_a_thread_the_fixer_left_alone_gets_its_reason_and_is_resolved(self) -> None:
         github = self.answer([{"id": "T2", "fixed": False, "note": "the docs say so"}])
         github.reply_to_thread.assert_called_once_with("T2", "⚠️ Not changed: the docs say so")
-        github.resolve_thread.assert_not_called()
+        github.resolve_thread.assert_called_once_with("T2")
 
     def test_a_thread_nobody_answered_is_not_touched(self) -> None:
         github = self.answer([{"id": "T1", "fixed": True, "note": "x"}])
@@ -75,8 +75,9 @@ class AnswerThreads(unittest.TestCase):
     def test_a_thread_that_cannot_be_answered_does_not_fail_the_job(self) -> None:
         github = mock.Mock()
         github.reply_to_thread.side_effect = CommandError(["gh"], 1, "gone")
-        self.answer([{"id": "T1", "fixed": True, "note": "x"}, {"id": "T2", "fixed": True, "note": "y"}], github)
+        self.answer([{"id": "T1", "fixed": True, "note": "x"}, {"id": "T2", "fixed": False, "note": "y"}], github)
         self.assertEqual(github.reply_to_thread.call_count, 2)
+        github.resolve_thread.assert_not_called()
 
 
 class CommentFindings(unittest.TestCase):

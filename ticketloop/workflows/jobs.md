@@ -347,7 +347,7 @@ flowchart TB
 | `threads` | Reads the open (unresolved) review threads of the PR: file, line, text. |
 | `implementer` | The agent gets all open threads and decides per thread: fixed, or not fixed with a reason. It returns its answers as JSON. |
 | `human` | Sets `needs-human` (on the issue too) and comments that the gate is red. |
-| `reply` | The supervisor replies on every thread. It additionally marks fixed threads as resolved, the others stay open. |
+| `reply` | The supervisor replies on every thread. It also resolves every thread it answered, including one the fixer left alone on purpose; an unanswered thread stays open. |
 | `next` | The push produces a new head, so the review runs again in the next tick. |
 
 ## review

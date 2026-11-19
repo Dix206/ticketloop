@@ -125,7 +125,7 @@ The reason for `Set needs-human` (node `human`) hangs on the question the path c
 | `updateBranch` | Brings the branch up to the state of the integration branch: task branches via the GitHub API, the protected epic branch by a merge by the supervisor. A conflict shows up in the next tick as a merge conflict. |
 | `requestRebase` | Sets the bot's rebase label (`adopt.rebase_label`, Renovate: `rebase`) and one comment that says why; nothing happens while the label is already set. The bot rebases its branch. |
 | `pipelineErrorFix` | Starts `pipeline-error-fix`: increases `fix_attempts` for every fixable red check, collects their logs and reports, the fixer repairs, then the push. After that CI decides again. |
-| `fixComments` | Starts `fix-comments`: increases `comment_rounds`, the fixer works off the open threads, then the supervisor replies on every thread and resolves the fixed ones. |
+| `fixComments` | Starts `fix-comments`: increases `comment_rounds`, the fixer works off the open threads, then the supervisor replies on every thread and resolves every thread it answered, fixed or left alone on purpose. |
 | `review` | Starts `review`: sets the status `agent-review` (`pending`, then `success` or `failure`) and posts the verdict as a review. The findings appear as threads on file and line. |
 | `mergeSub` | Squash-merges the sub-PR into the epic branch, only if the head is still the one that was checked. A new head or a conflict: the next tick decides again. |
 | `prDescribe` | Starts `pr-describe`: the agent writes the PR text; the header line `Closes #n` or `Epic #n` and the provenance block stay. The marker then says `described`. |

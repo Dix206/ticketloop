@@ -29,4 +29,4 @@ End your answer with exactly one fenced JSON block, nothing after it, with one e
 {{"threads": [{{"id": "<thread id>", "fixed": true, "note": "one line: what you changed"}}]}}
 ```
 
-`fixed` is `true` when your commits address the comment, `false` when you left it alone (the note says why). The supervisor replies on every thread with your note and resolves the fixed ones. A comment that is not a thread (the text of a red review) needs no entry.
+`fixed` is `true` when your commits address the comment, `false` when you left it alone (the note says why). The supervisor replies on every thread with your note and resolves every thread you answered, whether your commits changed the code or the answer says why they do not. A comment that is not a thread (the text of a red review) needs no entry.
