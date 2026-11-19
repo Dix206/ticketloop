@@ -55,6 +55,11 @@ class Parse(unittest.TestCase):
         self.assertEqual(spec.hotfix_bases, ("main", "release/1.x"))
         self.assertEqual(project.loads(MINIMAL).hotfix_bases, ())
 
+    def test_contract_sources_name_where_the_deliverables_are_written_down(self):
+        spec = project.loads(MINIMAL + "contract: req-ids\ncontract_sources: ['specs/**/*.md', 'docs/scenarios/*']\n")
+        self.assertEqual(spec.contract_sources, ("specs/**/*.md", "docs/scenarios/*"))
+        self.assertEqual(project.loads(MINIMAL).contract_sources, ())
+
     def test_priority_labels_put_their_tickets_before_all_other_work(self):
         spec = project.loads(MINIMAL + "priority_labels: [security, urgent]\n")
         self.assertEqual(spec.priority_labels, ("security", "urgent"))

@@ -131,6 +131,52 @@ class Templates(unittest.TestCase):
         rendered = prompt("live-verify", **args)
         self.assertIn("`EVIDENCE/skill-proposals.md`", rendered)
 
+    def test_the_check_rule_forbids_whole_suites(self):
+        self.assertIn("Never a whole suite", tasks.CHECK_RULE)
+        self.assertIn("never an unfiltered test command", tasks.CHECK_RULE)
+
+
+class DeliverableDocs(unittest.TestCase):
+    """The prompts name the files that hold a ticket's deliverables (project `contract_sources`)."""
+
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp())
+        (self.tmp / "specs" / "units").mkdir(parents=True)
+        (self.tmp / "specs" / "units" / "pulse.md").write_text("# Pulse\nREQ-PULSE-003-S2 does things.\n")
+        (self.tmp / "specs" / "other.md").write_text("# Other\nREQ-OTHER-001-S1\n")
+        (self.tmp / "apps").mkdir()
+        (self.tmp / "apps" / "test.spec.ts").write_text("// Covers: REQ-PULSE-003-S2\n")
+
+    def job(self, **project_kwargs) -> Job:
+        arguments: dict = {"contract": "req-ids", "contract_sources": ("specs/**/*.md",)}
+        arguments.update(project_kwargs)
+        return Job(
+            kind="k",
+            run_id="r",
+            repo="o/r",
+            develop="develop",
+            settings={},
+            inputs={},
+            work=self.tmp,
+            job_dir=Path("/job"),
+            project=project.Project(**arguments),
+        )
+
+    def test_the_prompts_name_the_files_that_hold_the_deliverables(self):
+        text = tasks._deliverable_docs(self.job(), ["REQ-PULSE-003-S2"])
+        self.assertIn("`specs/units/pulse.md`", text)
+        self.assertNotIn("other.md", text)
+
+    def test_a_scenario_claim_finds_its_requirement_and_a_claims_string_works_too(self):
+        self.assertIn("pulse.md", tasks._deliverable_docs(self.job(), "REQ-PULSE-003-S2, REQ-OTHER-001-S1"))
+        (self.tmp / "specs" / "units" / "pulse.md").write_text("REQ-PULSE-003 is the requirement.\n")
+        self.assertIn("pulse.md", tasks._deliverable_docs(self.job(), ["REQ-PULSE-003-S2"]))
+
+    def test_only_the_projects_deliverable_docs_count_and_only_req_ids(self):
+        self.assertEqual(tasks._deliverable_docs(self.job(contract_sources=()), ["REQ-PULSE-003-S2"]), "")
+        self.assertEqual(tasks._deliverable_docs(self.job(contract="acceptance-criteria"), ["REQ-PULSE-003-S2"]), "")
+        self.assertEqual(tasks._deliverable_docs(self.job(), ["(none listed)"]), "")
+
 
 class ContractTexts(unittest.TestCase):
     def test_the_core_says_nothing_about_how_a_ticket_is_built_or_judged(self):
@@ -159,6 +205,14 @@ class Roles(unittest.TestCase):
         text = roles.render("reviewer", model="m", protected=())
         self.assertIn("edit: deny", text)
         self.assertIn('"*": deny', text)
+
+    def test_every_role_says_how_to_work_in_few_turns(self):
+        for role in roles.ROLES:
+            text = roles.render(role, model="", protected=())
+            self.assertIn("## Efficiency", text, role)
+            self.assertIn("One turn costs more than one command", text, role)
+        self.assertNotIn("whole suite", roles.render("reviewer", model="", protected=()))
+        self.assertIn("whole suite", roles.render("fixer", model="", protected=()))
 
     def test_the_model_of_a_role_claude_code_runs_stays_out_of_the_opencode_files(self):
         models = {"fixer": {"agent": "claude", "model": "opus"}, "resolver": {"agent": "opencode", "model": "p/r"}, "reviewer": "p/v"}
@@ -236,6 +290,10 @@ class Skills(unittest.TestCase):
     def test_a_skill_missing_on_the_branch_falls_back_to_the_checkout(self):
         text = self.instruction({"review": "tools/elsewhere"}, "review")
         self.assertIn("`tools/elsewhere/SKILL.md`", text)
+
+    def test_the_instruction_says_to_read_no_other_skill(self):
+        text = self.instruction({"review": "notes.md"}, "review")
+        self.assertIn("Read no other skill and no other document", text)
 
 
 if __name__ == "__main__":
