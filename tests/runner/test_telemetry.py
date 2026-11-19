@@ -29,8 +29,14 @@ class ClaudeStream(unittest.TestCase):
     def test_the_verdict_still_reads_from_the_agents_words(self) -> None:
         reader, shown = read("claude", "claude-stream.jsonl")
         self.assertEqual(last_json_block(reader.text), {"ok": True})
-        self.assertIn("→ Read /vol/work/notes.txt", shown)
+        arrow = next(line for line in shown if "→ Read /vol/work/notes.txt" in line)
+        self.assertRegex(arrow, r"^\[\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\] → Read /vol/work/notes\.txt$")
         self.assertEqual([entry["kind"] for entry in reader.transcript], ["tool", "result", "text"])
+
+    def test_every_transcript_entry_carries_the_time_it_arrived(self) -> None:
+        reader, _ = read("opencode", "opencode-stream.jsonl")
+        self.assertTrue(reader.transcript)
+        self.assertTrue(all(entry["ts"] > 0 for entry in reader.transcript))
 
     def test_without_the_final_event_the_per_message_usage_counts_once_per_message(self) -> None:
         reader = Reader("claude")

@@ -7,8 +7,9 @@ result leads to; a task only renders its prompt, starts the agent and reports wh
 from __future__ import annotations
 
 import re
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any
 
 from runner import ci, contracts, gate, skills, work
@@ -34,8 +35,15 @@ def _section(body: str, heading: str) -> str:
 
 # The step every agent that changes code ends its work with; the gate (or CI) runs every suite after it.
 CHECK_RULE = (
-    "Check your change with lint and typecheck of every app you touched and the tests related to your change, with the "
-    "commands `AGENTS.md` and the app guides name; the gate runs every suite after you."
+    "Check your change with lint and typecheck of every app you touched and the tests related to your change, filtered to "
+    "their files, with the commands `AGENTS.md` and the app guides name. Never a whole suite and never an unfiltered test "
+    "command; the gate runs the complete check after you."
+)
+
+# A fixer of red findings verifies exactly what they name: the report's `re-run` command, or its failing file.
+FIX_CHECK_RULE = (
+    "Verify with each finding's `re-run` command from the report — or with exactly its failing file when it has none — and "
+    "lint the files you changed. Nothing else: never a whole suite and never an unfiltered test command."
 )
 
 
@@ -51,6 +59,41 @@ def workflow_rule(job: Job) -> str:
 def _paragraph(text: str) -> str:
     """An optional paragraph of a template, placed right after a line: empty, or the text between blank lines."""
     return f"\n{text}\n" if text else ""
+
+
+def _deliverable_docs(job: Job, claims: Sequence[str] | str) -> str:
+    """Where the ticket's deliverables are written down, so no agent has to search for them (project `contract_sources`).
+
+    The project names the globs of its deliverable docs; the supervisor greps them once here and
+    names the files that hold the deliverables of this ticket. `claims` are the deliverable IDs,
+    as the supervisor has them (a list, or the comma-joined claims string of a review). Without
+    `contract_sources`, without IDs, or without a match, this is empty and nothing changes.
+    """
+    if job.project.contract != "req-ids" or not job.project.contract_sources or not job.work:
+        return ""
+    parts = str(claims).split(",") if isinstance(claims, str) else [str(item) for item in claims]
+    # An ID is the last word of a claim; a word without a digit is prose ("(see the issue)", "journey").
+    needles = {part.strip().split()[-1] for part in parts if part.strip()}
+    needles = {name for name in needles if any(char.isdigit() for char in name)}
+    # A doc may write the requirement (`REQ-…-003`) while the claim names its scenario (`REQ-…-003-S2`).
+    needles |= {name.rsplit("-", 1)[0] for name in needles}
+    if not needles:
+        return ""
+    found: list[Path] = []
+    for pattern in job.project.contract_sources:
+        for path in sorted(job.work.glob(pattern)):
+            if not path.is_file() or path in found:
+                continue
+            try:
+                text = path.read_text(encoding="utf-8", errors="replace")[:300_000]
+            except OSError:
+                continue
+            if any(needle in text for needle in needles):
+                found.append(path)
+    if not found:
+        return ""
+    listed = ", ".join(f"`{path.relative_to(job.work)}`" for path in found[:12])
+    return f"The deliverables are written down in: {listed}{' …' if len(found) > 12 else ''}."
 
 
 def _epic_prd(body: str) -> str:
@@ -73,6 +116,9 @@ def implement_prompt(job: Job) -> str:
         facts.append(f"- REQ-IDs: {', '.join(i.get('reqs') or []) or '(none listed)'}")
         if i.get("e2e_reqs"):
             facts.append(f"- e2e-reqs, proven by the epic's journey: {', '.join(i['e2e_reqs'])}")
+        written_down = _deliverable_docs(job, [*(i.get("reqs") or []), *(i.get("e2e_reqs") or [])])
+        if written_down:
+            facts.append(f"- {written_down}")
     epic = ""
     if i.get("epic_branch"):
         number = f" #{i['epic_number']}" if i.get("epic_number") else ""
@@ -154,12 +200,19 @@ def review(job: Job, payload: dict[str, Any]) -> Ran:
 def _review_claims(job: Job) -> str:
     if job.inputs.get("adopted"):
         return "Its review skill says what counts as a finding for an adopted PR."
-    return f"Its deliverables, the whole contract of this review:\n{job.inputs.get('claims') or '(see the issue)'}"
+    claims = job.inputs.get("claims") or "(see the issue)"
+    written_down = _deliverable_docs(job, claims)
+    return f"Its deliverables, the whole contract of this review:\n{claims}" + (f"\n{written_down}" if written_down else "")
 
 
 def review_fix(job: Job, payload: dict[str, Any]) -> Ran:
     """Work off the PR's open review comments; `answers` is what the fixer says became of each thread."""
     i = job.inputs
+    claims_line = ""
+    if job.project.contract == "req-ids":
+        claims_line = f" REQ-IDs: {i.get('claims') or '(see the issue)'}."
+        written_down = _deliverable_docs(job, i.get("claims") or "")
+        claims_line += f" {written_down}" if written_down else ""
     output = job.agents.run(
         role="implementer",
         prompt=prompt(
@@ -170,7 +223,7 @@ def review_fix(job: Job, payload: dict[str, Any]) -> Ran:
             commit_suffix=f" ending in `(#{i['issue']})`" if i.get("issue") else "",
             branch=i["head"],
             base=i["base"],
-            claims_line=f" REQ-IDs: {i.get('claims') or '(see the issue)'}." if job.project.contract == "req-ids" else "",
+            claims_line=claims_line,
             findings=i["findings"],
             skill=_paragraph(skills.instruction(job, "review-fix")),
             check_rule=CHECK_RULE,
@@ -264,7 +317,7 @@ def pr_fix(job: Job, payload: dict[str, Any]) -> Ran:
                 ),
                 previous=previous,
                 skill=_paragraph(skills.instruction(job, "pr-fix")),
-                check_rule=CHECK_RULE,
+                check_rule=FIX_CHECK_RULE,
                 workflow_rule=workflow_rule(job),
             ),
             workspace=job.work,
@@ -302,7 +355,7 @@ def fix(job: Job, payload: dict[str, Any]) -> Ran:
         report=block,
         previous=previous,
         skill=_paragraph(skills.instruction(job, "fix")),
-        check_rule=CHECK_RULE,
+        check_rule=FIX_CHECK_RULE,
         workflow_rule=workflow_rule(job),
     )
     return Ran(job.agents.run(role="fixer", prompt=text, workspace=job.work))

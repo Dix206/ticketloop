@@ -109,4 +109,5 @@ def no_container_setup(monkeypatch, tmp_path):
     from runner import work
 
     monkeypatch.setenv("RUNNER_OPENCODE_AGENTS_DIR", str(tmp_path / "agents"))
+    monkeypatch.setenv("RUNNER_CACHE_DIR", str(tmp_path / "cache"))
     monkeypatch.setattr(work, "setup", lambda **kwargs: None)

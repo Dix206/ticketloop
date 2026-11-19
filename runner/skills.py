@@ -42,16 +42,17 @@ def instruction(job: Job, task: str, ticket_type: str = "") -> str:
         return ""
     name = posixpath.basename(path).removesuffix(".md")
     copy = materialize(path, job.develop, job.work)
+    only = " Read no other skill and no other document unless this one or the task names it."
     if copy is None:
         entry = path if path.endswith(".md") else f"{path}/SKILL.md"
-        return f"Read the project's skill `{name}` completely before anything else, and work by it: `{entry}`."
+        return f"Read the project's skill `{name}` completely before anything else, and work by it: `{entry}`.{only}"
     if copy.is_file():
         return (
             f"Read the project's skill `{name}` completely before anything else, and work by it: `{copy}`. "
-            f"That copy is `{path}` as on `{job.develop}`, and it is the one that counts."
+            f"That copy is `{path}` as on `{job.develop}`, and it is the one that counts.{only}"
         )
     return (
         f"Read the project's skill `{name}` completely before anything else, and work by it: `{copy}/SKILL.md`, with the "
         f"reference files next to it. That copy is `{path}` as on `{job.develop}`, and it is the one that counts; the "
-        "commands it names run in this checkout."
+        f"commands it names run in this checkout.{only}"
     )

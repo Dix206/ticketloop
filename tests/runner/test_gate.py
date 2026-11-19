@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import dataclasses
+import threading
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -99,15 +100,23 @@ class Verify(unittest.TestCase):
         found = checks_with(checker, change=change).verify()
         self.assertEqual(found, [])
         self.assertEqual(
-            checker.calls,
-            [
-                ("static", "backend"),
-                ("static", "web-app"),
-                ("tests", "backend", "related", ("apps/backend/src/b.ts",), ("apps/backend/src/b.ts",)),
-                ("tests", "web-app", "related", ("apps/web-app/src/a.test.tsx", "apps/web-app/src/a.tsx"), ("apps/web-app/src/a.tsx",)),
-                ("diff-coverage", "backend"),
-                ("diff-coverage", "web-app"),
-            ],
+            sorted(checker.calls),
+            sorted(
+                [
+                    ("static", "backend"),
+                    ("static", "web-app"),
+                    ("tests", "backend", "related", ("apps/backend/src/b.ts",), ("apps/backend/src/b.ts",)),
+                    ("tests", "web-app", "related", ("apps/web-app/src/a.test.tsx", "apps/web-app/src/a.tsx"), ("apps/web-app/src/a.tsx",)),
+                    ("diff-coverage", "backend"),
+                    ("diff-coverage", "web-app"),
+                ]
+            ),
+        )
+        # The apps of one phase run side by side; every static check ends before the first test run.
+        kinds = [call[0] for call in checker.calls]
+        self.assertLess(
+            max(index for index, kind in enumerate(kinds) if kind == "static"),
+            min(index for index, kind in enumerate(kinds) if kind == "tests"),
         )
 
     def test_every_test_run_says_why_it_was_chosen(self):
@@ -157,8 +166,8 @@ class Verify(unittest.TestCase):
         change = ["apps/backend/src/a.ts", "apps/web-app/src/b.tsx"]
         checks_with(checker, change=change, scope=scope, tests_change=["apps/web-app/src/b.tsx"]).verify()
         self.assertEqual(
-            checker.calls,
-            [("static", "backend"), ("static", "web-app"), ("tests", "web-app", "related", ("apps/web-app/src/b.tsx",), ())],
+            sorted(checker.calls),
+            sorted([("static", "backend"), ("static", "web-app"), ("tests", "web-app", "related", ("apps/web-app/src/b.tsx",), ())]),
         )
 
     def test_a_budget_spent_in_the_tests_ends_the_pass_green_with_the_rest_left_to_ci(self):
@@ -196,6 +205,46 @@ class Verify(unittest.TestCase):
         self.assertEqual(
             checker.calls,
             [("static", "e2e"), ("tests", "e2e", "files", ("apps/e2e/tests/journeys/j.spec.ts",), ()), ("specs",)],
+        )
+
+
+class Parallel(unittest.TestCase):
+    """The apps of one phase run at the same time; each blocks on a barrier the other must reach."""
+
+    CHANGE = ["apps/backend/src/b.ts", "apps/web-app/src/a.tsx", "apps/web-app/src/a.test.tsx"]
+
+    def setUp(self):
+        patcher = mock.patch.object(gate, "log")
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def test_the_static_checks_of_both_apps_are_in_flight_at_the_same_time(self):
+        barrier = threading.Barrier(2, timeout=10)
+
+        class Blocking(FakeChecker):
+            def static(self, app, files=None):
+                barrier.wait()
+                return super().static(app, files)
+
+        checker = Blocking()
+        checks_with(checker, change=self.CHANGE).verify()
+        self.assertIn(("static", "backend"), checker.calls)
+        self.assertIn(("static", "web-app"), checker.calls)
+
+    def test_the_test_runs_of_both_apps_are_in_flight_at_the_same_time(self):
+        barrier = threading.Barrier(2, timeout=10)
+
+        class Blocking(FakeChecker):
+            def tests(self, app, mode, files=(), *, coverage=(), why=""):
+                barrier.wait()
+                return super().tests(app, mode, files, coverage=coverage, why=why)
+
+        checker = Blocking()
+        checks_with(checker, change=self.CHANGE).verify()
+        self.assertIn(("tests", "backend", "related", ("apps/backend/src/b.ts",), ("apps/backend/src/b.ts",)), checker.calls)
+        self.assertIn(
+            ("tests", "web-app", "related", ("apps/web-app/src/a.test.tsx", "apps/web-app/src/a.tsx"), ("apps/web-app/src/a.tsx",)),
+            checker.calls,
         )
 
 

@@ -34,6 +34,8 @@ class Finding:
     name: str = ""  # test case, REQ-ID or CI step inside the file or check
     message: str = ""
     flaky: bool = False
+    # The exact command that reproduces this finding, for the fixer's verification.
+    rerun: str = ""
 
     @property
     def key(self) -> str:
@@ -270,6 +272,8 @@ def render_report(findings: list[Finding], *, title: str, limit: int = 400_000) 
     for (check, app, file), items in groups.items():
         heading = f"## {check} · {app or 'repo'}" + (f" · `{file}`" if file else "")
         lines = [heading, ""]
+        if items[0].rerun:
+            lines += [f"`re-run`: `{items[0].rerun}`", ""]
         for finding in items:
             if finding.name:
                 lines.append(f"### {finding.name}" + (" — **flaky**" if finding.flaky else ""))
