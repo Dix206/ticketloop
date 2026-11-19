@@ -12,8 +12,11 @@ The loop itself (fixer rounds, budgets, the no-progress rule) is a flow on the s
    not run: ts-jest would only report the same errors;
 3. failing test files run once more without a change: what passes now is flaky;
 4. re-check after a fixer round: the static checks of the apps involved, the failed test files
-   plus the tests related to what the fixer changed, the coverage of the files that fell short.
+   plus the tests related to what the fixer touched, the coverage of the files that fell short.
    No complete run at the end: CI on the PR is the complete check.
+
+The apps of one phase run side by side: their checks are independent (own output directory, own
+report) and share the container's CPUs as the budget.
 
 Only flaky findings left at the end: green, with a note (`verdict`). What the checks are comes
 from the project's configuration and the integration branch, not from the branch under work
@@ -22,7 +25,10 @@ from the project's configuration and the integration branch, not from the branch
 
 from __future__ import annotations
 
+from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field, replace
+from functools import partial
 from pathlib import Path
 from typing import Any
 
@@ -40,6 +46,28 @@ REPORT_INLINE_MAX = 40_000
 
 # Ticket types that are maintenance work rather than spec work: specs coverage does not apply.
 SPEC_FREE_TYPES = ("security", "refactor")
+
+
+def _side_by_side(jobs: list[Callable[[], None]]) -> None:
+    """Run independent checks at the same time.
+
+    Every check is a subprocess, so the threads mostly wait; the apps of one pass are independent
+    (own output directory, own report) and share the container's CPUs as their budget. A failure
+    is raised only after every job ended, so a spent budget still leaves what the other apps found."""
+    if len(jobs) <= 1:
+        for job in jobs:
+            job()
+        return
+    with ThreadPoolExecutor(max_workers=len(jobs)) as pool:
+        futures = [pool.submit(job) for job in jobs]
+        failure: Exception | None = None
+        for future in futures:
+            try:
+                future.result()
+            except Exception as error:  # noqa: BLE001 - the first failure wins; the others already ran
+                failure = failure or error
+        if failure is not None:
+            raise failure
 
 
 @dataclass(frozen=True)
@@ -250,9 +278,11 @@ class Checks:
         project = P.active()
         found: list[Finding] = []
         change = self.change() if plan.static else []
-        for app in project.app_names:
-            if app in plan.static:
-                found += self.checker.static(app, change)
+
+        def static(app: str) -> None:
+            found.extend(self.checker.static(app, change))
+
+        _side_by_side([partial(static, app) for app in project.app_names if app in plan.static])
         types_red = {f.app for f in found if f.check == "typecheck"}
         planned = [f"{app} tests" for app in project.test_apps if app in plan.tests and app not in types_red]
         planned += ["journeys"] if plan.e2e else []
@@ -273,16 +303,17 @@ class Checks:
     def _run_the_rest(self, plan: Plan, previous: list[Finding], types_red: set[str], found: list[Finding], done: set[str]) -> None:
         """Everything after the static checks. Adds to `found` and `done` as it goes, so a spent budget loses nothing."""
         project = P.active()
-        for app in project.test_apps:
-            if app not in plan.tests:
-                continue
+
+        def tests(app: str) -> None:
             if app in types_red:
                 # The tests would only report the type errors again; what was red stays red.
-                found += [f for f in previous if f.app == app and f.check == "test"]
-                continue
+                found.extend([f for f in previous if f.app == app and f.check == "test"])
+                return
             mode, files, cover = plan.tests[app]
-            found += self._classify(app, self.checker.tests(app, mode, files, coverage=cover, why=plan.reasons.get(app, "")))
+            found.extend(self._classify(app, self.checker.tests(app, mode, files, coverage=cover, why=plan.reasons.get(app, ""))))
             done.add(f"{app} tests")
+
+        _side_by_side([partial(tests, app) for app in project.test_apps if app in plan.tests])
         if plan.e2e:
             journeys = project.journeys_app
             found += self._classify(journeys, self.checker.tests(journeys, "files", plan.e2e, why="journey specs of the change"))

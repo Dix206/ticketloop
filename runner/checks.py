@@ -18,6 +18,7 @@ import json
 import os
 import re
 import shlex
+import threading
 import time
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
@@ -359,6 +360,8 @@ class Checker:
     # Wall time of every check since the last take_steps(): the gate's time table per step, each with its check kind and app.
     steps: list[dict[str, Any]] = field(default_factory=list)
     _calls: int = 0
+    # The apps of one pass run side by side (gate._side_by_side): their output directories get their number here.
+    _calls_lock: threading.Lock = field(default_factory=threading.Lock, repr=False, compare=False)
 
     def take_steps(self) -> list[dict[str, Any]]:
         steps, self.steps = self.steps, []
@@ -371,8 +374,9 @@ class Checker:
         return left
 
     def _next(self, label: str) -> Path:
-        self._calls += 1
-        directory = self.out_dir / f"{self._calls:03d}-{label}"
+        with self._calls_lock:
+            self._calls += 1
+            directory = self.out_dir / f"{self._calls:03d}-{label}"
         directory.mkdir(parents=True, exist_ok=True)
         return directory
 

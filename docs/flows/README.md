@@ -582,7 +582,7 @@ flowchart TB
 | Node | Effect |
 |---|---|
 | `autofix` | prettier and eslint --fix run over the code, changes are committed. |
-| `verify` | Static checks, affected tests and coverage run. |
+| `verify` | Static checks, affected tests and coverage run; the apps of one phase run side by side. |
 | `fix` | The fixer gets all findings and fixes them, the changes are committed. If it changed nothing, it still costs a round. |
 | `recheck` | Autofix, then the red and the changed files are checked again. Red files run once more (flaky). If only flaky is red afterwards, the gate counts as green. |
 
