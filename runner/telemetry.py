@@ -11,8 +11,9 @@ and at the end:
 - `text`: the agent's own words and any errors, as the old plain output was, for the verdict
   parsing (a fenced JSON block) and the rate-limit check;
 - `usage`: the model, tokens, cost as the CLI reports it, turns, tool calls and refused tool calls;
-- `transcript`: the prompt, then one entry per text, tool call, tool result, refusal and error, for
-  the monitoring stack (ADR-0009). The supervisor redacts and exports it; it never goes back into a prompt.
+- `transcript`: the prompt, then one entry per text, tool call, tool result, refusal and error, each
+  with the time (`ts`) it arrived, for the monitoring stack (ADR-0009). The supervisor redacts and
+  exports it; it never goes back into a prompt.
 
 A line that is not JSON (a CLI's own warning) is kept as text. Nothing here may fail the agent call.
 """
@@ -21,6 +22,7 @@ from __future__ import annotations
 
 import json
 import re
+import time
 from collections import Counter
 from dataclasses import dataclass, field
 from typing import Any
@@ -66,6 +68,11 @@ def _tool_input(value: Any) -> str:
     return _short(value)
 
 
+def _arrow(text: str) -> str:
+    """A `→` tool line with the time it starts, so the job log says how long each call took."""
+    return f"[{time.strftime('%Y-%m-%dT%H:%M:%S')}] {text}"
+
+
 @dataclass
 class Reader:
     cli: str  # "claude" or "opencode"
@@ -106,10 +113,10 @@ class Reader:
         size = len(text.encode("utf-8"))
         if size > PROMPT_MAX:
             text = text.encode("utf-8")[:PROMPT_MAX].decode("utf-8", errors="ignore") + f"\n[… {size - PROMPT_MAX} more bytes]"
-        self.transcript.insert(0, {"kind": "prompt", "tool": "", "text": text})
+        self.transcript.insert(0, {"kind": "prompt", "tool": "", "text": text, "ts": round(time.time(), 3)})
 
     def _entry(self, kind: str, text: str = "", tool: str = "", **extra: Any) -> None:
-        self.transcript.append({"kind": kind, "tool": tool, "text": text[:TEXT_MAX], **extra})
+        self.transcript.append({"kind": kind, "tool": tool, "text": text[:TEXT_MAX], "ts": round(time.time(), 3), **extra})
 
     # ── Claude Code ──────────────────────────────────────────────────────────
 
@@ -136,7 +143,7 @@ class Reader:
                     lines.append(block["text"])
                 elif block.get("type") == "tool_use":
                     name = str(block.get("name") or "?")
-                    lines.append(f"→ {name} {self._tool(name, block.get('input'))}")
+                    lines.append(_arrow(f"→ {name} {self._tool(name, block.get('input'))}"))
             return "\n".join(lines) or None
         if kind == "user":
             for block in (event.get("message") or {}).get("content") or []:
@@ -181,11 +188,11 @@ class Reader:
                 error = str(state.get("error") or "")
                 if OPENCODE_DENIED in error:
                     self._deny(name, target)
-                    return f"→ {name} {target}\n  ✗ refused by a permission rule"
+                    return f"{_arrow(f'→ {name} {target}')}\n  ✗ refused by a permission rule"
                 self._entry("error", error, name)
-                return f"→ {name} {target}\n  ✗ {_short(error)}"
+                return f"{_arrow(f'→ {name} {target}')}\n  ✗ {_short(error)}"
             self._entry("result", str(state.get("output") or ""), name)
-            return f"→ {name} {target}"
+            return _arrow(f"→ {name} {target}")
         if kind == "step_finish":
             self.turns += 1
             tokens = part.get("tokens") or {}

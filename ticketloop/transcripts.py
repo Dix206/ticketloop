@@ -7,7 +7,8 @@ an agent call (`agent.ended`) is only noted, and its transcript written at the e
 of the job should the run not end cleanly.
 
 Each entry becomes one JSON line in `<logs>/transcripts/<key>.<run>.jsonl`, with the trace and
-span id of its agent call (tracing.last_agent_ids), the run, role and model. Before it is
+span id of its agent call (tracing.last_agent_ids), the run, role, model and the time the runner
+saw the entry (`ts`). Before it is
 written, every value from the model credentials file (run.env), and anything shaped like a
 token, a key or a password, is replaced by `[redacted]`. A project with `monitoring.transcripts:
 false` writes nothing. The transcript comes from the untrusted run: it is data, never read back
@@ -112,6 +113,7 @@ def _write(job: _Job) -> None:
                     "kind": job.kind,
                     "role": call.role,
                     "model": call.model,
+                    "ts": float(entry.get("ts") or 0),
                     "entry": str(entry.get("kind") or ""),
                     "tool": str(entry.get("tool") or ""),
                     "text": redact(str(entry.get("text") or ""), known),

@@ -10,6 +10,7 @@ Done when every finding below is fixed at its root cause and committed. The runn
 
 ## Rules
 
+- Start at the files the findings name: the report is complete. Understand the code around them as a fix needs it, but no unrelated clean-ups and no work the findings do not ask for.
 - A test stays as strict as it is; a flaky one gets a robust test or wait strategy, never a retry.
 - {workflow_rule}
 

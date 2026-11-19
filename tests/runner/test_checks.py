@@ -10,7 +10,7 @@ from unittest import mock
 
 from runner import checks
 from runner import project as P
-from tests.runner.conftest import JEST, TEST_PROJECT
+from tests.runner.conftest import JEST, TEST_PROJECT, VITEST
 
 
 class ChangeShape(unittest.TestCase):
@@ -367,6 +367,73 @@ class Steps(unittest.TestCase):
                 checker.static("backend")
         taken = checker.take_steps()
         self.assertEqual({(s["exit_code"], s["ok"]) for s in taken}, {(2, False)})
+
+
+class VerifyAndCache(unittest.TestCase):
+    def test_a_jest_run_warms_the_cache_volume(self):
+        command = checks.test_command(
+            JEST, mode="files", files=["a.ts"], report=Path("r.json"), coverage_dir=None, coverage_include=[], cache_dir="/c/jest/backend"
+        )[0]
+        self.assertIn("--cacheDirectory=/c/jest/backend", command)
+        alone = checks.test_command(JEST, mode="files", files=["a.ts"], report=Path("r.json"), coverage_dir=None, coverage_include=[])[0]
+        self.assertNotIn("--cacheDirectory", alone)
+
+    def test_the_re_run_of_a_finding_is_the_bare_command_that_reproduces_it(self):
+        jest = checks.verify_command(JEST, "a.spec.ts")
+        self.assertEqual(jest[-2:], ["--runTestsByPath", "a.spec.ts"])
+        self.assertNotIn("--json", jest)
+        covered = checks.verify_command(JEST, "src/a.ts", coverage=True)
+        self.assertIn("--collectCoverageFrom=src/a.ts", covered)
+        self.assertIn("--findRelatedTests", covered)
+        vitest = checks.verify_command(VITEST, "a.spec.ts")
+        self.assertEqual(vitest[-3:], ["run", "--passWithNoTests", "a.spec.ts"])
+
+    def test_the_re_run_line_says_where_to_run_it(self):
+        line = checks.shell_line("apps/backend", ["pnpm", "exec", "jest", "a.spec.ts"], {"NODE_OPTIONS": "--max-old=4096"})
+        self.assertEqual(line, "cd apps/backend && NODE_OPTIONS=--max-old=4096 pnpm exec jest a.spec.ts")
+
+    def test_the_vitest_cache_lives_on_the_cache_volume_for_agents_and_gate(self):
+        from runner import work
+
+        with tempfile.TemporaryDirectory() as tmp:
+            app_dir = Path(tmp) / "apps/backend"
+            (app_dir / "node_modules").mkdir(parents=True)
+            work.link_vitest_cache(app_dir, "backend")
+            link = app_dir / "node_modules" / ".vite"
+            self.assertTrue(link.is_symlink())
+            self.assertIn("vitest/backend", str(link.resolve()))
+
+    def test_a_static_finding_carries_the_command_that_reproduces_it(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            ScopedLint.workspace(tmp)
+            checker = checks.Checker(Path(tmp), Path(tmp) / "out", compare_ref="base", deadline=time.monotonic() + 600)
+
+            def run(cmd, *, cwd, out_path, env=None):
+                line = cmd[-1]
+                if "--output-file" in line:
+                    report = line.split("--output-file ", 1)[1].split()[0]
+                    Path(report).write_text(
+                        json.dumps(
+                            [
+                                {
+                                    "filePath": f"{tmp}/apps/backend/src/a.ts",
+                                    "messages": [{"line": 1, "column": 1, "severity": 2, "message": "boom", "ruleId": "r"}],
+                                }
+                            ]
+                        )
+                    )
+                    return 1
+                if "typecheck" in line:
+                    out_path.write_text(f"{tmp}/apps/backend/src/b.ts(1,1): error TS1: boom\n")
+                    return 1
+                return 0
+
+            with mock.patch.object(checker, "_run", side_effect=run):
+                found = checker.static("backend", ["apps/backend/src/a.ts", "apps/backend/src/b.ts"])
+            rerun = {finding.check: finding.rerun for finding in found}
+            self.assertEqual(rerun["typecheck"], "cd apps/backend && pnpm typecheck")
+            self.assertTrue(rerun["eslint"].startswith("cd apps/backend && pnpm exec eslint"), rerun["eslint"])
+            self.assertIn("src/a.ts", rerun["eslint"])
 
 
 if __name__ == "__main__":

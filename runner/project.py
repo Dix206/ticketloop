@@ -53,6 +53,8 @@ class App:
 class Project:
     apps: tuple[App, ...] = ()
     contract: str = "acceptance-criteria"
+    # Globs of the files that write the contract's deliverables down; prompts name the matching ones.
+    contract_sources: tuple[str, ...] = ()
     ticket_types: tuple[str, ...] = ("impl", "fix")
     gate_checks: tuple[str, ...] = ("static", "related-tests")
     services_compose: str = ""
@@ -161,6 +163,7 @@ def from_context(data: Mapping[str, Any] | None) -> Project:
     return Project(
         apps=apps,
         contract=str(data.get("contract") or "acceptance-criteria"),
+        contract_sources=tuple(data.get("contract_sources") or ()),
         ticket_types=tuple(data.get("ticket_types") or ("impl", "fix")),
         gate_checks=tuple(gate.get("checks") or ()),
         services_compose=str(gate.get("services_compose") or ""),

@@ -289,6 +289,9 @@ class ProjectSpec:
     hotfix_bases: tuple[str, ...] = ()
     contract: str = "acceptance-criteria"
     contract_doc: str = ""
+    # Globs of the files that write the contract's deliverables down (for `req-ids`, the scenarios).
+    # The prompts name the files that hold a ticket's deliverables, so no agent has to search.
+    contract_sources: tuple[str, ...] = ()
     ticket_types: tuple[str, ...] = ("impl", "fix")
     # Labels that put a ticket and its pull request before every other PR, epic and issue in the tick.
     priority_labels: tuple[str, ...] = ()
@@ -768,6 +771,7 @@ def parse(data: Any, source: str = "project.yaml") -> ProjectSpec:
     monitoring_reader.done()
 
     contract_doc = top.str_("contract_doc")
+    contract_sources = top.list_("contract_sources")
     top.done()
 
     names = [app.name for app in apps]
@@ -795,6 +799,7 @@ def parse(data: Any, source: str = "project.yaml") -> ProjectSpec:
         hotfix_bases=hotfix_bases,
         contract=contract,
         contract_doc=contract_doc,
+        contract_sources=contract_sources,
         ticket_types=ticket_types,
         priority_labels=priority_labels,
         sub_pr_merge=sub_pr_merge,
