@@ -168,5 +168,14 @@ class Report(unittest.TestCase):
         self.assertEqual(F.summary([Finding("web-app", "test", "a", "b", flaky=True)]), "- `web-app | test | a | b` (flaky)")
 
 
+class RerunReport(unittest.TestCase):
+    def test_the_report_gives_the_fixer_the_command_that_reproduces_a_finding(self):
+        finding = Finding("web-app", "test", "apps/web-app/src/a.test.tsx", "case", "boom", rerun="cd apps/web-app && vitest run src/a.test.tsx")
+        report = F.render_report([finding], title="Findings")
+        self.assertIn("`re-run`: `cd apps/web-app && vitest run src/a.test.tsx`", report)
+        self.assertIn("```text\nboom\n```", report)
+        self.assertNotIn("`re-run`:", F.render_report([Finding("web-app", "test", "a", "b")], title="Findings"))
+
+
 if __name__ == "__main__":
     unittest.main()

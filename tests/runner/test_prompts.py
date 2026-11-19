@@ -135,6 +135,13 @@ class Templates(unittest.TestCase):
         self.assertIn("Never a whole suite", tasks.CHECK_RULE)
         self.assertIn("never an unfiltered test command", tasks.CHECK_RULE)
 
+    def test_a_fixer_verifies_only_what_the_findings_name(self):
+        self.assertIn("`re-run` command", tasks.FIX_CHECK_RULE)
+        self.assertIn("never a whole suite", tasks.FIX_CHECK_RULE)
+        for name in ("fix", "pr-fix"):
+            text = (PROMPTS_DIR / f"{name}.md").read_text(encoding="utf-8")
+            self.assertIn("Start at the files the findings name", text, name)
+
 
 class DeliverableDocs(unittest.TestCase):
     """The prompts name the files that hold a ticket's deliverables (project `contract_sources`)."""

@@ -40,6 +40,12 @@ CHECK_RULE = (
     "command; the gate runs the complete check after you."
 )
 
+# A fixer of red findings verifies exactly what they name: the report's `re-run` command, or its failing file.
+FIX_CHECK_RULE = (
+    "Verify with each finding's `re-run` command from the report — or with exactly its failing file when it has none — and "
+    "lint the files you changed. Nothing else: never a whole suite and never an unfiltered test command."
+)
+
 
 def workflow_rule(job: Job) -> str:
     """The rule every agent that changes code gets: the workflow files are a human's (work.hold_workflows)."""
@@ -311,7 +317,7 @@ def pr_fix(job: Job, payload: dict[str, Any]) -> Ran:
                 ),
                 previous=previous,
                 skill=_paragraph(skills.instruction(job, "pr-fix")),
-                check_rule=CHECK_RULE,
+                check_rule=FIX_CHECK_RULE,
                 workflow_rule=workflow_rule(job),
             ),
             workspace=job.work,
@@ -349,7 +355,7 @@ def fix(job: Job, payload: dict[str, Any]) -> Ran:
         report=block,
         previous=previous,
         skill=_paragraph(skills.instruction(job, "fix")),
-        check_rule=CHECK_RULE,
+        check_rule=FIX_CHECK_RULE,
         workflow_rule=workflow_rule(job),
     )
     return Ran(job.agents.run(role="fixer", prompt=text, workspace=job.work))

@@ -21,7 +21,7 @@ from pathlib import Path
 
 from runner import project as P
 from runner import roles
-from runner.checks import TRUSTED_DIR
+from runner.checks import TRUSTED_DIR, tool_cache
 from runner.context import MIRROR, WORK
 from runner.shell import log, run
 
@@ -74,6 +74,15 @@ def install_dependencies(root: Path, apps: Iterable[str] | None = None) -> None:
             log(f"pnpm install in {app.dir}")
             # --prefer-offline: the image carries a pnpm store fetched from the lockfiles.
             run(["pnpm", "install", "--frozen-lockfile", "--prefer-offline"], cwd=app_dir)
+        link_vitest_cache(app_dir, app.name)
+
+
+def link_vitest_cache(app_dir: Path, app: str) -> None:
+    """vitest's cache (`node_modules/.vite`) on the cache volume: warm for the gate and for the agents' own runs."""
+    link = app_dir / "node_modules" / ".vite"
+    if not (app_dir / "node_modules").is_dir() or link.exists() or link.is_symlink():
+        return
+    link.symlink_to(tool_cache("vitest", app))
 
 
 def setup(*, models: Mapping[str, str], protected: Sequence[str], develop: str, git_name: str, git_email: str) -> None:

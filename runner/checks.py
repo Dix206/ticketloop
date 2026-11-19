@@ -20,7 +20,7 @@ import re
 import shlex
 import time
 from collections.abc import Iterable, Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
@@ -30,6 +30,15 @@ from runner.findings import Finding
 from runner.shell import log, run, run_streamed, tail
 
 TRUSTED_DIR = Path(os.environ.get("RUNNER_TRUSTED_DIR", "/vol/trusted"))
+
+
+def tool_cache(kind: str, app: str) -> Path:
+    """One tool's cache directory for one app on the container's cache volume (RUNNER_CACHE_DIR), created.
+
+    The caches survive the jobs of a warm container; the agents' own runs share them."""
+    path = Path(os.environ.get("RUNNER_CACHE_DIR", "/vol/cache")) / kind / app
+    path.mkdir(parents=True, exist_ok=True)
+    return path
 
 _CODE_DIRS = ("src/", "test/", "tests/")
 _CODE_SUFFIXES = (".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".json")
@@ -187,6 +196,7 @@ def test_command(
     coverage_dir: Path | None,
     coverage_include: Sequence[str],
     paths: Sequence[str] = (),
+    cache_dir: str = "",
 ) -> tuple[list[str], dict[str, str]]:
     """argv and extra environment of one test run; `files` and `coverage_include` are app-relative.
 
@@ -195,6 +205,8 @@ def test_command(
     env: dict[str, str] = dict(tests.env)
     if tests.runner == "jest":
         args = [*base, *tests.args, "--runInBand", "--forceExit", "--passWithNoTests", "--json", f"--outputFile={report}"]
+        if cache_dir:
+            args.append(f"--cacheDirectory={cache_dir}")
         if coverage_dir is not None:
             args += ["--coverage", f"--coverageDirectory={coverage_dir}", "--coverageReporters=lcov", "--coverageThreshold={}"]
             args += [f"--collectCoverageFrom={include}" for include in coverage_include]
@@ -255,6 +267,30 @@ def split_tests(paths: Sequence[str], tests: P.Tests) -> list[list[str]]:
     count = tests.shards or -(-len(paths) // tests.suites_per_process)
     count = max(1, min(count, len(paths)))
     return [list(paths[index::count]) for index in range(count)]
+
+
+def verify_command(tests: P.Tests, file: str = "", *, coverage: bool = False) -> list[str]:
+    """The minimal argv that reproduces one finding, without any report: a fixer verifies with it and nothing else.
+
+    `file` is the failing test file to run, or with `coverage` the changed source file whose lines to measure."""
+    base = [*shlex.split(tests.command), *tests.args]
+    if not file:
+        return [*base, "run", "--passWithNoTests"] if tests.runner == "vitest" else list(base)
+    if tests.runner == "jest":
+        if coverage:
+            return [*base, "--coverage", f"--collectCoverageFrom={file}", "--findRelatedTests", file]
+        return [*base, "--runTestsByPath", file]
+    if tests.runner == "vitest":
+        if coverage:
+            return [*base, "related", "--run", "--passWithNoTests", file, "--coverage.enabled=true", f"--coverage.include={file}"]
+        return [*base, "run", "--passWithNoTests", file]
+    return [*base, file]
+
+
+def shell_line(directory: str, args: Sequence[str], env: Mapping[str, str] | None = None) -> str:
+    """The command line a prompt shows: `cd` into the app, its environment, the argv."""
+    prefix = " ".join(f"{name}={shlex.quote(value)}" for name, value in (env or {}).items())
+    return f"cd {shlex.quote(directory)}" + (f" && {prefix} {shlex.join(args)}" if prefix else f" && {shlex.join(args)}")
 
 
 # eslint options that take the next word as their value (`--max-warnings 0`), so it is not mistaken for a file.
@@ -416,7 +452,8 @@ class Checker:
             scoped = None
             if check == "eslint":
                 report = str(directory / f"eslint-{app}.json")
-                extra = ["--format", "json", "--output-file", report]
+                cache = tool_cache("eslint", app) / "eslintcache"
+                extra = ["--cache", "--cache-location", str(cache), "--format", "json", "--output-file", report]
                 if lint_files is not None:
                     if not lint_files:
                         log(f"static {app}: eslint: no lintable file changed; nothing to lint")
@@ -441,7 +478,15 @@ class Checker:
             checks.append({"check": check, "ok": code == 0, "exit_code": code, "log": str(log_path), "report": report or None})
         manifest = {"app": app, "checks": checks}
         (directory / f"static-{app}.json").write_text(json.dumps(manifest, indent=2), encoding="utf-8")
-        return F.from_static_manifest(manifest, warnings_fail=P.active().lint_warnings_fail)
+        found = F.from_static_manifest(manifest, warnings_fail=P.active().lint_warnings_fail)
+        commands = dict(spec.static)
+        proven: list[Finding] = []
+        for finding in found:
+            command = commands.get(finding.check, "")
+            if finding.check == "eslint" and finding.file:
+                command = eslint_on_files(command, [app_inner(app, finding.file)]) or command
+            proven.append(replace(finding, rerun=f"cd {spec.dir} && {command}") if command else finding)
+        return proven
 
     def tests(self, app: str, mode: str, files: Sequence[str] = (), *, coverage: Sequence[str] = (), why: str = "") -> list[Finding]:
         """One test run; with `coverage`, the measured hits of exactly those files replace what was known. `why`: what chose this run."""
@@ -474,6 +519,7 @@ class Checker:
                     coverage_dir=coverage_dir,
                     coverage_include=include,
                     paths=group,
+                    cache_dir=str(tool_cache(spec.tests.runner, app)),
                 )
                 runs.append(_TestRun(cmd, env, report, coverage_dir, directory / f"output{suffix}.log"))
             code = 0
@@ -517,7 +563,13 @@ class Checker:
                 # Red without a failing test: an unhandled error, a crashed worker.
                 part_found = [Finding(app, "test", "", "(run)", F.clean(tail(run.out_path, 20_000), tail=True))]
             found += part_found
-        return found
+        return [
+            replace(
+                finding,
+                rerun=shell_line(spec.dir, verify_command(spec.tests, app_inner(app, finding.file) if finding.file else ""), spec.tests.env),
+            )
+            for finding in found
+        ]
 
     def _test_groups(
         self, tests: P.Tests, app_dir: Path, mode: str, existing: Sequence[str], directory: Path
@@ -548,19 +600,29 @@ class Checker:
         report = F.read_json(result)
         if report is None:
             return [] if code == 0 else [Finding(app, "diff-coverage", "", "", F.clean(tail(out_path, 20_000), tail=True))]
-        return F.from_diff_coverage(report)
+        spec = P.active().app(app)
+        proven: list[Finding] = []
+        for finding in F.from_diff_coverage(report):
+            inner = app_inner(app, finding.file)
+            rerun = ""
+            if finding.file and spec is not None and spec.tests is not None:
+                rerun = shell_line(spec.dir, verify_command(spec.tests, inner, coverage=True), spec.tests.env)
+            proven.append(replace(finding, rerun=rerun))
+        return proven
 
     def specs_coverage(self) -> list[Finding]:
         directory = self._next("specs-coverage")
-        code, out_path = self._script(directory, P.active().specs_coverage_script, "specs-coverage", args=["--json"])
+        script = P.active().specs_coverage_script
+        code, out_path = self._script(directory, script, "specs-coverage", args=["--json"])
+        rerun = f"bash {self.trusted_dir / script} --json"
         # stdout (the JSON line) and stderr (log lines) share the output file.
         for line in reversed(tail(out_path, 2_000_000).splitlines()):
             if line.startswith("{"):
                 try:
-                    return F.from_specs_coverage(json.loads(line))
+                    return [replace(finding, rerun=rerun) for finding in F.from_specs_coverage(json.loads(line))]
                 except json.JSONDecodeError:
                     break
-        return [Finding("", "specs-coverage", "", "", F.clean(tail(out_path, 20_000), tail=True) or f"exit {code}")]
+        return [Finding("", "specs-coverage", "", "", F.clean(tail(out_path, 20_000), tail=True) or f"exit {code}", rerun=rerun)]
 
     def script_check(self, check: str) -> list[Finding]:
         directory = self._next(check)
@@ -568,7 +630,8 @@ class Checker:
         if script is None:
             return []
         code, out_path = self._script(directory, script, check)
-        return [] if code == 0 else [Finding("", check, "", "", F.clean(tail(out_path, 20_000), tail=True))]
+        rerun = f"bash {self.trusted_dir / script}"
+        return [] if code == 0 else [Finding("", check, "", "", F.clean(tail(out_path, 20_000), tail=True), rerun=rerun)]
 
 
 class _Timer:
