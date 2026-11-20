@@ -1051,7 +1051,7 @@
       "id": 13,
       "type": "gauge",
       "title": "Disk /",
-      "description": "Used space on the root filesystem; an alert fires above 80 %.",
+      "description": "Used space on the root filesystem; an alert fires above 85 %.",
       "gridPos": {
         "x": 18,
         "y": 35,
@@ -1091,7 +1091,7 @@
               },
               {
                 "color": "red",
-                "value": 0.8
+                "value": 0.85
               }
             ]
           },
