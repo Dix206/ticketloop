@@ -1325,7 +1325,7 @@
       "id": 12,
       "type": "timeseries",
       "title": "Refused and flagged tool calls",
-      "description": "denied: a permission rule refused the call. flagged: the call went for an env file, the process environment or a credential, refused or not (an alert fires). The current bar appears once its interval has ended.",
+      "description": "denied: a permission rule refused the call. flagged: the call went for an env file, the process environment or a credential, refused or not (an alert fires only for the ones that were not refused). The current bar appears once its interval has ended.",
       "gridPos": {
         "x": 0,
         "y": 48,

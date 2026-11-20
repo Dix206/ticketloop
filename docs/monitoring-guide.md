@@ -181,7 +181,8 @@ on the model.
 **Refused and flagged tool calls** shows over time how often agents were refused (`denied`) or
 went for credentials (`flagged`), by project; the table next to it names the role and tool
 (`implementer`, `bash`). A few refused calls are normal. For a flagged one, find the job and read
-its transcript: what exactly the agent tried is only there. Flagged calls also raise an alert.
+its transcript: what exactly the agent tried is only there. Flagged calls that were not refused
+also raise an alert.
 
 **Usage at API prices** (a row)
 
@@ -268,12 +269,11 @@ e-mail to `ALERT_EMAIL`.
 | Alert | Means | First thing to do |
 | --- | --- | --- |
 | No tick for 15 minutes | The supervisor is not running. | `systemctl --user status ticketloop.timer ticketloop.service`, then the journal. |
-| Job near its run-time limit | A job used most of its time; systemd stops it at the limit. | Open the job in History › Recent jobs. |
 | Model paused for its quota | A model hit its limit; no job that needs it starts. | Wait for the reset; check History › Quota. |
 | Runs firewall inactive | Run containers may reach the host. | Stop the loop and check the unit. |
 | Isolation check failed | A probe of the daily isolation check failed. | Run `check-isolation.sh`; keep the loop stopped until all lines say ok. |
 | Isolation check has not run for two days | The timer is not running. | `systemctl --user status ticketloop-isolation.timer`. |
-| Agent went for credentials | A tool call touched an env file, the environment or a credential. | Read the job's transcript; see [ADR-0010](adr/0010-agent-credentials-withheld-tripwire-and-record.md). |
+| Agent went for credentials | A tool call touched an env file, the environment or a credential without being refused. | Read the job's transcript; see [ADR-0010](adr/0010-agent-credentials-withheld-tripwire-and-record.md). |
 | Disk above 80 % | The root filesystem is filling. | `docker system df`; run data in `/opt/ticketloop/projects/*/runs` and `logs`. |
 
 ## Following one slow job, start to finish

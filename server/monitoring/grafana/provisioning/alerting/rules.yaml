@@ -27,28 +27,6 @@ groups:
             datasourceUid: __expr__
             model: { refId: C, type: threshold, expression: A, conditions: [{ evaluator: { type: gt, params: [600] } }] }
 
-      - uid: ticketloop-job-near-limit
-        title: Job near its run-time limit
-        condition: C
-        for: 0m
-        noDataState: OK
-        execErrState: Error
-        annotations:
-          summary: "{{ $labels.project }}: {{ $labels.kind }} #{{ $labels.target }} has used {{ humanizePercentage $values.A.Value }} of its run time; systemd stops it at the limit."
-        labels:
-          severity: warning
-        data:
-          - refId: A
-            datasourceUid: prometheus
-            relativeTimeRange: { from: 600, to: 0 }
-            model:
-              refId: A
-              instant: true
-              expr: "(time() - ticketloop_job_started_timestamp_seconds) / on(project, kind, target, run_id) ticketloop_job_runtime_max_seconds"
-          - refId: C
-            datasourceUid: __expr__
-            model: { refId: C, type: threshold, expression: A, conditions: [{ evaluator: { type: gt, params: [0.9] } }] }
-
       - uid: ticketloop-model-paused
         title: Model paused for its quota
         condition: C
@@ -133,7 +111,7 @@ groups:
         noDataState: OK
         execErrState: Error
         annotations:
-          summary: "{{ $labels.ticketloop_project }}: the {{ $labels.ticketloop_role }} agent made {{ $values.A.Value }} tool call(s) with {{ $labels.ticketloop_tool }} that went for an env file, the process environment or a credential, refused or not. Read the job's transcript (History › Recent jobs › Job); the permission rules are a tripwire, not a boundary."
+          summary: "{{ $labels.ticketloop_project }}: the {{ $labels.ticketloop_role }} agent made {{ $values.A.Value }} tool call(s) with {{ $labels.ticketloop_tool }} that went for an env file, the process environment or a credential and was not refused. Read the job's transcript (History › Recent jobs › Job); the permission rules are a tripwire, not a boundary."
         labels:
           severity: warning
         data:
@@ -143,7 +121,7 @@ groups:
             model:
               refId: A
               instant: true
-              expr: 'sum by (ticketloop_project, ticketloop_role, ticketloop_tool) (increase(traces_span_metrics_calls_total{ticketloop_span="flagged"}[15m] anchored))'
+              expr: 'sum by (ticketloop_project, ticketloop_role, ticketloop_tool) (increase(traces_span_metrics_calls_total{ticketloop_span="flagged", ticketloop_refused="false"}[15m] anchored))'
           - refId: C
             datasourceUid: __expr__
             model: { refId: C, type: threshold, expression: A, conditions: [{ evaluator: { type: gt, params: [0] } }] }

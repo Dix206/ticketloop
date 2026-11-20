@@ -155,7 +155,10 @@ class TracingTest(unittest.TestCase):
             "turns": 3,
             "tool_calls": {"read": 4, "grep": 1},
             "denied": [{"tool": "read", "target": "apps/backend/.env"}, {"tool": "bash", "target": "echo API_TOKEN=abcdef123456"}],
-            "flagged": [{"tool": "read", "target": "apps/backend/.env"}],
+            "flagged": [
+                {"tool": "read", "target": "apps/backend/.env", "refused": True},
+                {"tool": "bash", "target": "cat .env.local", "refused": False},
+            ],
         }
         observe.emit("agent.ended", "shop", usage=usage, transcript=None, transcripts=True, log_dir=None)
         trace_id, span_id = tracing.last_agent_ids()
@@ -167,6 +170,8 @@ class TracingTest(unittest.TestCase):
         agent, step, denied = spans["agent reviewer"], spans["agent"], spans["denied read"]
         self.assertEqual(spans["denied bash"].attributes["ticketloop.denied_target"], "echo API_TOKEN=[redacted]")
         self.assertEqual(spans["flagged read"].attributes["ticketloop.span"], "flagged")
+        self.assertEqual(spans["flagged read"].attributes["ticketloop.refused"], "true")
+        self.assertEqual(spans["flagged bash"].attributes["ticketloop.refused"], "false")
         self.assertEqual(spans["flagged read"].parent.span_id, spans["agent reviewer"].context.span_id)
         self.assertEqual(agent.parent.span_id, step.context.span_id)
         self.assertEqual(denied.parent.span_id, agent.context.span_id)

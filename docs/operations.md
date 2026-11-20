@@ -113,11 +113,10 @@ kept. After a change on `main`, the deploy updates the checkout; apply it with
 | Alert | Fires when | First look |
 | --- | --- | --- |
 | No tick for 15 minutes | `tick.prom` older than 15 minutes, or missing | `systemctl --user status ticketloop.timer ticketloop.service` |
-| Job near its run-time limit | a job used more than 90 % of `RuntimeMaxSec` | its log; systemd stops it at the limit |
 | Model paused for its quota | a model hit its quota | nothing, unless it repeats: the plan's limits |
 | Runs firewall inactive | `ticketloop-runs-firewall.service` not active | stop the timer, `sudo systemctl status ticketloop-runs-firewall` |
 | Isolation check failed / not run for two days | a probe failed / the timer did not run | `bash server/check-isolation.sh`, stop the loop until every line says ok |
-| Agent went for credentials | a tool call went for an env file, the process environment or a credential ([ADR-0010](adr/0010-agent-credentials-withheld-tripwire-and-record.md)) | the job's transcript: History › Recent jobs › Job |
+| Agent went for credentials | a tool call went for an env file, the process environment or a credential and was not refused ([ADR-0010](adr/0010-agent-credentials-withheld-tripwire-and-record.md)) | the job's transcript: History › Recent jobs › Job |
 | Disk above 80 % | root filesystem, for 10 minutes | `docker system df`, `projects/*/runs` and `logs` |
 
 ### What feeds it

@@ -40,6 +40,7 @@ connectors:
       - name: ticketloop.gate_rounds
       - name: ticketloop.role
       - name: ticketloop.tool
+      - name: ticketloop.refused
       - name: ticketloop.check
       - name: ticketloop.app
       - name: gen_ai.request.model

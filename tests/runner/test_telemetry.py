@@ -77,13 +77,13 @@ class OpencodeStream(unittest.TestCase):
         self.assertEqual(shown, ["[opencode] APIError 429: Rate limit exceeded. Try again later."])
         self.assertTrue(hit_rate_limit(AgentResult(1, reader.text)))
 
-    def test_a_refused_env_read_is_also_flagged_and_a_quoted_one_that_got_through_too(self) -> None:
+    def test_a_refused_env_read_is_flagged_and_refused_and_a_quoted_one_gets_through(self) -> None:
         reader, _ = read("opencode", "opencode-stream.jsonl")
-        self.assertEqual(reader.usage(seconds=1, exit_code=0)["flagged"], [{"tool": "read", "target": "/vol/work/.env"}])
+        self.assertEqual(reader.usage(seconds=1, exit_code=0)["flagged"], [{"tool": "read", "target": "/vol/work/.env", "refused": True}])
         sneaky = Reader("opencode")
         tool = {"tool": "bash", "state": {"status": "completed", "input": {"command": "cat .e''nv"}, "output": "SECRET=abc"}}
         sneaky.line(json.dumps({"type": "tool_use", "part": tool}))
-        self.assertEqual(sneaky.usage(seconds=1, exit_code=0)["flagged"], [{"tool": "bash", "target": "cat .e''nv"}])
+        self.assertEqual(sneaky.usage(seconds=1, exit_code=0)["flagged"], [{"tool": "bash", "target": "cat .e''nv", "refused": False}])
         self.assertIn("flagged", [entry["kind"] for entry in sneaky.transcript])
 
     def test_a_line_that_is_not_json_is_kept(self) -> None:
