@@ -244,6 +244,16 @@ class Reader:
             for counts in self._messages.values():
                 totals.update(counts)
             tokens = dict(totals)
+        # A flagged call a permission rule refused is the harmless case; mark each so a reader (and
+        # the alert) can tell a refusal from a call that went through (ADR-0010).
+        refusals = Counter((item["tool"], item["target"]) for item in self.denied)
+        flagged = []
+        for item in self.flagged:
+            key = (item["tool"], item["target"])
+            refused = refusals[key] > 0
+            if refused:
+                refusals[key] -= 1
+            flagged.append({**item, "refused": refused})
         return {
             "cli": self.cli,
             "role": self.role,
@@ -255,6 +265,6 @@ class Reader:
             "turns": self.turns,
             "tool_calls": dict(self.tool_calls),
             "denied": self.denied,
-            "flagged": self.flagged,
+            "flagged": flagged,
             "errors": len(self.errors),
         }

@@ -226,6 +226,8 @@ def _agent(trace_: _Trace, attrs: dict[str, Any]) -> None:
                 continue
             tool = str(item.get("tool") or "?")
             target = {f"ticketloop.{kind}_target": transcripts.redact(str(item.get("target") or ""), known)[:200]} if show_targets else {}
+            # A refused credential call is the harmless case; the alert only wants the ones that went through.
+            refused = {"ticketloop.refused": "true" if item.get("refused") else "false"} if kind == "flagged" else {}
             marker = tracer.start_span(
                 f"{kind} {tool}",
                 context=trace.set_span_in_context(span),
@@ -236,6 +238,7 @@ def _agent(trace_: _Trace, attrs: dict[str, Any]) -> None:
                     "ticketloop.reported_by": "run",
                     "ticketloop.role": role,
                     "ticketloop.tool": tool,
+                    **refused,
                     **target,
                 },
             )
