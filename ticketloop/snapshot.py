@@ -289,6 +289,7 @@ def build(github: GitHub, config: Config, live_jobs: frozenset[str]) -> Snapshot
         },
         key=lambda merge: (merge.issue, merge.base),
     )
+    open_by_number = {issue.number: issue for issue in open_issues}
     merged_open = sorted(
         {
             number
@@ -296,6 +297,7 @@ def build(github: GitHub, config: Config, live_jobs: frozenset[str]) -> Snapshot
             if raw["base"]["ref"] not in hotfix_bases
             and (number := contract.issue_number_of_branch(raw["head"]["ref"])) in open_numbers
             and number not in pr_issue_numbers
+            and not _awaits_hotfix_base(github, config, open_by_number[number], raw)
         }
     )
     return Snapshot(
@@ -421,3 +423,19 @@ def from_json(data: dict[str, Any]) -> Snapshot:
         flows_outdated=bool(data.get("flows_outdated", False)),
         merged_hotfixes=tuple(HotfixMerge(**raw) for raw in data.get("merged_hotfixes", [])),
     )
+
+
+def _awaits_hotfix_base(github: GitHub, config: Config, issue: Issue, raw_pr: dict[str, Any]) -> bool:
+    """An urgent ticket (`- base: main`) is done only once its merged PR is in that base.
+
+    A PR that went into the integration branch (an earlier fix of the same finding) says nothing about
+    production: the ticket stays open until the base contains it. Tickets without a base are unaffected.
+    """
+    try:
+        parsed = contract.parse_ticket(issue.body, config.spec.contract, config.spec.ticket_types, config.hotfix_bases)
+    except contract.ContractError:
+        return False
+    if not parsed.base:
+        return False
+    sha = raw_pr.get("merge_commit_sha")
+    return not sha or github.behind_by(base=sha, head=parsed.base) > 0
