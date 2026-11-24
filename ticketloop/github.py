@@ -128,12 +128,6 @@ class GitHub:
     def issue(self, number: int) -> dict[str, Any]:
         return self.api(f"repos/{{repo}}/issues/{number}")
 
-    def reopened_at(self, number: int) -> str | None:
-        """When the issue was last reopened (ISO time), or None if it never was."""
-        events = self.api(f"repos/{{repo}}/issues/{number}/events?per_page=100", paginate=True) or []
-        times = [item["created_at"] for item in events if item.get("event") == "reopened" and item.get("created_at")]
-        return max(times) if times else None
-
     def parent(self, number: int) -> dict[str, Any] | None:
         return self.api_or_none(f"repos/{{repo}}/issues/{number}/parent")
 
