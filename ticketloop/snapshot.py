@@ -296,6 +296,7 @@ def build(github: GitHub, config: Config, live_jobs: frozenset[str]) -> Snapshot
             if raw["base"]["ref"] not in hotfix_bases
             and (number := contract.issue_number_of_branch(raw["head"]["ref"])) in open_numbers
             and number not in pr_issue_numbers
+            and not _reopened_after(github, number, raw["merged_at"])
         }
     )
     return Snapshot(
@@ -421,3 +422,13 @@ def from_json(data: dict[str, Any]) -> Snapshot:
         flows_outdated=bool(data.get("flows_outdated", False)),
         merged_hotfixes=tuple(HotfixMerge(**raw) for raw in data.get("merged_hotfixes", [])),
     )
+
+
+def _reopened_after(github: GitHub, number: int, merged_at: str) -> bool:
+    """The issue was reopened after its PR was merged: the merge is old news, the ticket is open for a new reason.
+
+    Without this, a finding that comes back (the scan reopens the issue) is closed again within a tick,
+    because the PR that fixed it the first time still sits among the recently merged ones.
+    """
+    reopened = github.reopened_at(number)
+    return reopened is not None and reopened > merged_at

@@ -40,6 +40,7 @@ def github() -> mock.Mock:
     gh.recently_closed.return_value = []
     gh.parent.return_value = None
     gh.blocked_by.return_value = []
+    gh.reopened_at.return_value = None
     return gh
 
 
@@ -212,6 +213,26 @@ class Hotfixes(unittest.TestCase):
         read = snapshot.build(gh, config, frozenset())
         self.assertEqual(read.merged_hotfixes, ())
         self.assertEqual(read.merged_open_issues, (7,))
+
+    def test_an_issue_reopened_after_its_pr_was_merged_is_not_closed_again(self):
+        gh = github()
+        gh.open_issues.return_value = [{**EPIC, "number": 7, "body": ""}]
+        gh.open_pull_requests.return_value = []
+        gh.recently_closed.return_value = [
+            {"number": 20, "head": {"ref": "fix/7-x"}, "base": {"ref": "develop"}, "merged_at": "2026-01-01T00:00:00Z"}
+        ]
+        gh.reopened_at.return_value = "2026-01-05T00:00:00Z"
+        self.assertEqual(snapshot.build(gh, CONFIG, frozenset()).merged_open_issues, ())
+
+    def test_an_issue_reopened_before_its_pr_was_merged_is_still_closed(self):
+        gh = github()
+        gh.open_issues.return_value = [{**EPIC, "number": 7, "body": ""}]
+        gh.open_pull_requests.return_value = []
+        gh.recently_closed.return_value = [
+            {"number": 20, "head": {"ref": "fix/7-x"}, "base": {"ref": "develop"}, "merged_at": "2026-01-05T00:00:00Z"}
+        ]
+        gh.reopened_at.return_value = "2026-01-01T00:00:00Z"
+        self.assertEqual(snapshot.build(gh, CONFIG, frozenset()).merged_open_issues, (7,))
 
     def test_a_back_merge_pr_is_a_pr_of_the_loop(self):
         gh = github()
