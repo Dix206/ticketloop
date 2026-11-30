@@ -213,6 +213,34 @@ class Hotfixes(unittest.TestCase):
         self.assertEqual(read.merged_hotfixes, ())
         self.assertEqual(read.merged_open_issues, (7,))
 
+    def _merged_into_develop(self, body: str, *, in_main: bool):
+        gh = github()
+        gh.open_issues.return_value = [{**EPIC, "number": 7, "body": body}]
+        gh.open_pull_requests.return_value = []
+        gh.recently_closed.return_value = [
+            {
+                "number": 20,
+                "head": {"ref": "fix/7-x"},
+                "base": {"ref": "develop"},
+                "merged_at": "2026-01-01T00:00:00Z",
+                "merge_commit_sha": "abc",
+            }
+        ]
+        gh.behind_by.side_effect = lambda base, head: 0 if in_main else 3
+        config = dataclasses.replace(CONFIG, hotfix_bases=("main",))
+        return snapshot.build(gh, config, frozenset()).merged_open_issues
+
+    URGENT = "## Acceptance criteria\n\n- [ ] x\n\n## Agent\n\n- type: security\n- base: main\n"
+
+    def test_an_urgent_ticket_whose_pr_is_not_in_its_base_stays_open(self):
+        self.assertEqual(self._merged_into_develop(self.URGENT, in_main=False), ())
+
+    def test_an_urgent_ticket_whose_pr_is_in_its_base_is_closed(self):
+        self.assertEqual(self._merged_into_develop(self.URGENT, in_main=True), (7,))
+
+    def test_a_ticket_without_a_base_is_closed_as_before(self):
+        self.assertEqual(self._merged_into_develop("", in_main=False), (7,))
+
     def test_a_back_merge_pr_is_a_pr_of_the_loop(self):
         gh = github()
         backmerge = {"number": 40, "head": {"ref": "backmerge/main-20", "sha": "c"}, "base": {"ref": "develop"}}
