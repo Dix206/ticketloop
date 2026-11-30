@@ -66,7 +66,7 @@ the core names no project or host; no inbound port on the agent server outside t
   gate rounds, tokens per project and role, denied tool calls, most expensive jobs), "Job detail"
   (trace waterfall, span attributes, transcript).
 - **Alerts by e-mail:** no tick for 15 minutes, a job near its run-time limit, a model paused for
-  its quota, the runs firewall inactive or the daily isolation check failing, disk above 80 %.
+  its quota, the runs firewall inactive or the daily isolation check failing, disk above 95 %.
 - **Retention:** traces and transcripts 90 days, metrics 13 months, raw run data on the server
   (`runs/`, `logs/`, agent output) 14 days. Screenshots stay in the evidence repo (ADR-0008).
 - **Provenance stays in GitHub.** Every commit a run brings back carries trailers, written by the

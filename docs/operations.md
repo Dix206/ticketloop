@@ -99,7 +99,7 @@ and [monitoring-guide.md](monitoring-guide.md) explains every dashboard tile.
 Loki stops accepting writes above 90 % disk usage (it answers 500 "Ingester is shutting down"), so
 the job logs and transcripts of that time are lost. Every deploy rebuilds the base image and the
 project images (about 17 GB); after a build the deploy unit removes untagged images and build cache
-older than 48 hours (`deploy._prune`). The disk alert fires above 85 %. If the disk is full anyway,
+older than 48 hours (`deploy._prune`). The disk alert fires above 95 %. If the disk is full anyway,
 run `docker builder prune -f` and `docker image prune -f`, then look for containers and images of an
 earlier setup (`docker ps -a`, `docker images`).
 
@@ -117,7 +117,7 @@ kept. After a change on `main`, the deploy updates the checkout; apply it with
 | Runs firewall inactive | `ticketloop-runs-firewall.service` not active | stop the timer, `sudo systemctl status ticketloop-runs-firewall` |
 | Isolation check failed / not run for two days | a probe failed / the timer did not run | `bash server/check-isolation.sh`, stop the loop until every line says ok |
 | Agent went for credentials | a tool call went for an env file, the process environment or a credential and was not refused ([ADR-0010](adr/0010-agent-credentials-withheld-tripwire-and-record.md)) | the job's transcript: History › Recent jobs › Job |
-| Disk above 85 % | root filesystem, for 10 minutes | `docker system df`, `projects/*/runs` and `logs` |
+| Disk above 95 % | root filesystem, for 10 minutes | `docker system df`, `projects/*/runs` and `logs` |
 
 ### What feeds it
 

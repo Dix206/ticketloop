@@ -127,7 +127,7 @@ groups:
             model: { refId: C, type: threshold, expression: A, conditions: [{ evaluator: { type: gt, params: [0] } }] }
 
       - uid: ticketloop-disk-full
-        title: Disk above 85 %
+        title: Disk above 95 %
         condition: C
         for: 10m
         noDataState: OK
@@ -146,4 +146,4 @@ groups:
               expr: "1 - node_filesystem_avail_bytes{mountpoint=\"/\"} / node_filesystem_size_bytes{mountpoint=\"/\"}"
           - refId: C
             datasourceUid: __expr__
-            model: { refId: C, type: threshold, expression: A, conditions: [{ evaluator: { type: gt, params: [0.85] } }] }
+            model: { refId: C, type: threshold, expression: A, conditions: [{ evaluator: { type: gt, params: [0.95] } }] }

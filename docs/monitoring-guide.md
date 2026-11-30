@@ -110,7 +110,7 @@ one job with its log key. For a live tail use Explore → Live.
 | **Runs firewall** | `ticketloop-runs-firewall.service`, checked by every tick. | Must be active: without it run containers reach the host and private networks. |
 | **Isolation check** | Failed probes of the daily `check-isolation.sh`. | 0. Anything else: stop the loop and run the script. |
 | **Isolation checked** | Time since the isolation check last ran. | Should be under a day; an alert fires after two. |
-| **Disk /** | Used space on the root filesystem. | An alert fires above 85 %. Above 90 % Loki stops accepting writes (see [No data](#when-a-tile-shows-no-data)). |
+| **Disk /** | Used space on the root filesystem. | An alert fires above 95 %. Above 90 % Loki stops accepting writes (see [No data](#when-a-tile-shows-no-data)). |
 | **Raw run data** | Size of run directories, job logs and transcripts on the server. | Deleted after `TICKETLOOP_RAW_RETENTION_DAYS` (14). |
 | **Last sweep** | Time since the tick last removed old raw data. | It sweeps at most once an hour. |
 
@@ -274,7 +274,7 @@ e-mail to `ALERT_EMAIL`.
 | Isolation check failed | A probe of the daily isolation check failed. | Run `check-isolation.sh`; keep the loop stopped until all lines say ok. |
 | Isolation check has not run for two days | The timer is not running. | `systemctl --user status ticketloop-isolation.timer`. |
 | Agent went for credentials | A tool call touched an env file, the environment or a credential without being refused. | Read the job's transcript; see [ADR-0010](adr/0010-agent-credentials-withheld-tripwire-and-record.md). |
-| Disk above 85 % | The root filesystem is filling. | `docker system df`; run data in `/opt/ticketloop/projects/*/runs` and `logs`. |
+| Disk above 95 % | The root filesystem is filling. | `docker system df`; run data in `/opt/ticketloop/projects/*/runs` and `logs`. |
 
 ## Following one slow job, start to finish
 
