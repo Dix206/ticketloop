@@ -56,6 +56,8 @@ class CoreConfig:
     flows_pr: bool = True
     # Days the raw run data stays on the server (housekeeping.py); 0: never deleted.
     raw_retention_days: int = 14
+    # Size of the images in a slot volume above which a job start clears them (sandbox.trim_slot); 0: never.
+    slot_images_max_gb: int = 10
 
     @property
     def registry_dir(self) -> Path:
@@ -91,6 +93,7 @@ def load_core() -> CoreConfig:
         image_build_args=tuple(_env("TICKETLOOP_IMAGE_BUILD_ARGS", "").split()),
         flows_pr=_env_flag("TICKETLOOP_FLOWS_PR"),
         raw_retention_days=_env_int("TICKETLOOP_RAW_RETENTION_DAYS", 14),
+        slot_images_max_gb=_env_int("TICKETLOOP_SLOT_IMAGES_MAX_GB", 10),
     )
 
 
@@ -142,6 +145,7 @@ class Config:
     grafana_url: str
     prewarm: bool = True
     auto_deploy: bool = True
+    slot_images_max_gb: int = 10
     # Private repo the live verification's screenshots go to, shown inline on the PR (ADR-0008);
     # empty: they stay on the server only.
     evidence_repo: str = ""
@@ -218,6 +222,7 @@ def for_project(
         grafana_url=core.grafana_url,
         prewarm=core.prewarm,
         auto_deploy=core.auto_deploy,
+        slot_images_max_gb=core.slot_images_max_gb,
         evidence_repo=evidence_repo,
         project=name,
         token=token,

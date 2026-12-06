@@ -27,6 +27,7 @@ systemd loads `/opt/ticketloop/config.env` into every unit of the loop. Every va
 | `TICKETLOOP_IMAGE_BUILD_ARGS` | empty | `--build-arg`s for the base image, separated by spaces, e.g. `OPENCODE_VERSION=1.2.3`; `runner/Dockerfile` takes `OPENCODE_VERSION` and `CLAUDE_CODE_VERSION`. |
 | `TICKETLOOP_FLOWS_PR` | `1` | Propose each project's flow picture (`.ticketloop/FLOWS.md`, `FLOWS.html`) through a bot pull request. |
 | `TICKETLOOP_RAW_RETENTION_DAYS` | `14` | Days that run directories, job logs and transcripts stay under `projects/*/`; `0` keeps them. |
+| `TICKETLOOP_SLOT_IMAGES_MAX_GB` | `10` | Size of the images in a slot's Docker volume above which the next job start clears them (and the build cache); `0` never. Stopped containers and untagged images always go at a job start. |
 | `TICKETLOOP_GRAFANA_URL` | empty | Grafana's address, e.g. `http://100.64.0.10:3000`; the provenance block on each pull request links every job's trace there. |
 | `OTEL_EXPORTER_OTLP_ENDPOINT` | empty | Send every job as an OpenTelemetry trace, e.g. `http://127.0.0.1:4318`; unset sends none. |
 

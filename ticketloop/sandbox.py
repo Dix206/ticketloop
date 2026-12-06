@@ -35,6 +35,7 @@ import fcntl
 import hashlib
 import io
 import json
+import re
 import subprocess
 import tarfile
 import time
@@ -339,9 +340,48 @@ def container(config: Config, job_id: str, step: str = "") -> Iterator[Box]:
         exec_(box, ["mkdir", "-p", CONTAINER_JOB_DIR, str(Path(OPENCODE_AUTH_IN_CONTAINER).parent)])
         if config.run_opencode_auth.is_file():
             put_file(box, config.run_opencode_auth, OPENCODE_AUTH_IN_CONTAINER)
+        trim_slot(config, box)
         yield box
     finally:
         remove(name)
+
+
+_SIZE = re.compile(r"^([\d.]+)\s*([kKMGT]?B)$")
+_UNIT = {"B": 1, "KB": 10**3, "MB": 10**6, "GB": 10**9, "TB": 10**12}
+
+
+def images_bytes(df: str) -> int | None:
+    """The size of the images in the output of `docker system df --format '{{.Type}}\\t{{.Size}}'`."""
+    for line in df.splitlines():
+        kind, _, size = line.partition("\t")
+        match = _SIZE.match(size.strip())
+        if kind.strip() == "Images" and match:
+            return int(float(match.group(1)) * _UNIT[match.group(2).upper()])
+    return None
+
+
+def trim_slot(config: Config, box: Box) -> None:
+    """Keep the slot volume (the inner /var/lib/docker, kept between jobs) from growing for good.
+
+    Nothing of this job runs yet, so every stopped container in it is a leftover of an earlier job
+    and every image not used by a container is a cache. Stopped containers and untagged images
+    always go. Above `slot_images_max_gb` the tagged images go too (the next job pulls what it
+    needs again) and the build cache. Volumes of earlier test stacks are not touched; their size
+    is in the job log. Never fails the job.
+    """
+    try:
+        exec_(box, ["docker", "container", "prune", "--force"], check=False)
+        exec_(box, ["docker", "image", "prune", "--force"], check=False)
+        df = exec_(box, ["docker", "system", "df", "--format", "{{.Type}}\t{{.Size}}"], check=False).stdout
+        size = images_bytes(df)
+        usage = ", ".join(" ".join(line.split("\t")) for line in df.splitlines())
+        log(f"{box.name}: slot {box.slot} holds {usage or 'unknown'}")
+        if config.slot_images_max_gb > 0 and size is not None and size > config.slot_images_max_gb * 10**9:
+            log(f"{box.name}: slot {box.slot} images are above {config.slot_images_max_gb} GB, clearing them")
+            exec_(box, ["docker", "image", "prune", "--all", "--force"], check=False)
+            exec_(box, ["docker", "builder", "prune", "--all", "--force"], check=False)
+    except (CommandError, OSError) as error:
+        log(f"{box.name}: trimming slot {box.slot} skipped: {error}")
 
 
 def _wait_ready(box: Box, timeout_sec: int = READY_TIMEOUT_SEC) -> None:
