@@ -12,6 +12,7 @@ services:
       - --config.file=/etc/prometheus/prometheus.yml
       - --storage.tsdb.path=/prometheus
       - --storage.tsdb.retention.time=395d # 13 months
+      - --storage.tsdb.retention.size=15GB # whichever limit comes first; the oldest blocks go
       - --web.enable-remote-write-receiver # Alloy pushes; nothing is scraped from outside
       - --web.enable-otlp-receiver # the collector pushes the span metrics
       # A new counter series starts at zero, so the first job of a kind counts in increase() too;

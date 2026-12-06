@@ -92,6 +92,7 @@ class Container(unittest.TestCase):
             mock.patch.object(sandbox, "run") as run,
             mock.patch.object(sandbox, "_wait_ready"),
             mock.patch.object(sandbox, "exec_"),
+            mock.patch.object(sandbox, "trim_slot"),
             mock.patch.object(sandbox.time, "monotonic", side_effect=[100.0, 290.0]),
             mock.patch.object(sandbox, "prewarm") as prewarm,
         ):
@@ -120,6 +121,48 @@ class Container(unittest.TestCase):
         ):
             sandbox._refill(CONFIG)
         self.assertIn("prewarm after adoption skipped", log.call_args.args[0])
+
+
+class TrimSlot(unittest.TestCase):
+    BOX = sandbox.Box(name="ticketloop-shop-run-implement.issue7", job_id="implement.issue7", slot=1)
+
+    def trim(self, df: str, limit: int = 10):
+        calls = []
+
+        def fake(box, cmd, *, check=True):
+            calls.append(cmd[1:4])
+            return mock.Mock(stdout=df if cmd[1] == "system" else "")
+
+        with mock.patch.object(sandbox, "exec_", side_effect=fake), mock.patch.object(sandbox, "log"):
+            sandbox.trim_slot(dataclasses.replace(CONFIG, slot_images_max_gb=limit), self.BOX)
+        return calls
+
+    def test_the_size_of_the_images_is_read_from_df(self):
+        df = "Images\t9.085GB\nContainers\t176.7MB\nLocal Volumes\t1.132GB\nBuild Cache\t0B"
+        self.assertEqual(sandbox.images_bytes(df), 9_085_000_000)
+        self.assertEqual(sandbox.images_bytes("Images\t512kB"), 512_000)
+        self.assertIsNone(sandbox.images_bytes("Containers\t1GB"))
+        self.assertIsNone(sandbox.images_bytes("Images\tn/a"))
+
+    def test_leftovers_always_go_the_tagged_images_stay_below_the_limit(self):
+        calls = self.trim("Images\t9.9GB")
+        self.assertEqual(calls, [["container", "prune", "--force"], ["image", "prune", "--force"], ["system", "df", "--format"]])
+
+    def test_above_the_limit_the_images_and_the_build_cache_go(self):
+        calls = self.trim("Images\t12.4GB")
+        self.assertIn(["image", "prune", "--all"], calls)
+        self.assertIn(["builder", "prune", "--all"], calls)
+
+    def test_a_limit_of_zero_never_clears_the_images(self):
+        self.assertNotIn(["image", "prune", "--all"], self.trim("Images\t80GB", limit=0))
+
+    def test_a_failing_docker_never_fails_the_job(self):
+        with (
+            mock.patch.object(sandbox, "exec_", side_effect=sandbox.CommandError(["docker"], 1, "boom")),
+            mock.patch.object(sandbox, "log") as log,
+        ):
+            sandbox.trim_slot(CONFIG, self.BOX)
+        self.assertIn("skipped", log.call_args.args[0])
 
 
 class Fingerprint(unittest.TestCase):

@@ -103,6 +103,18 @@ older than 48 hours (`deploy._prune`). The disk alert fires above 95 %. If the d
 run `docker builder prune -f` and `docker image prune -f`, then look for containers and images of an
 earlier setup (`docker ps -a`, `docker images`).
 
+Each project's slot keeps a Docker volume (`ticketloop-<project>-run-docker-<n>`) as the run container's
+inner `/var/lib/docker`, so test stacks pull their images once. It outlives its containers, so it
+grows with every new image version. At every job start the supervisor therefore removes the stopped
+containers and untagged images in it, and, above `TICKETLOOP_SLOT_IMAGES_MAX_GB` (10), all unused
+images and the build cache too (`sandbox.trim_slot`); the next job pulls what it needs again. The job
+log's first lines say what the slot holds (images, containers, volumes, build cache). Volumes of
+earlier test stacks are not removed: if their size is the one that grows, delete the slot's volume
+while no job runs (`docker volume rm ticketloop-<project>-run-docker-<n>`).
+
+Prometheus keeps 13 months but at most 15 GB (`--storage.tsdb.retention.size`); after changing it,
+run `docker compose up -d` in `server/monitoring/`.
+
 ### Dashboards and alerts are files
 
 The dashboards and alerts live under `server/monitoring/grafana/`; edits in the Grafana UI are not
