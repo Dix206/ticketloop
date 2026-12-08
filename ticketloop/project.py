@@ -40,8 +40,6 @@ LEGACY_SKILLS = {
     "pr-describe": ".claude/skills/pr",
     "live-verify": ".claude/skills/verify",
 }
-# Static checks whose output the core parses: eslint as JSON, typecheck as `tsc --pretty false`.
-PARSED_STATIC = ("eslint", "typecheck")
 _NAME = re.compile(r"^[a-z0-9][a-z0-9-]*$")
 _BRANCH = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._/-]*$")
 

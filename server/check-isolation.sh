@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Probe what a run container can reach. Run as the loop user after provision.sh; every line must say ok.
 #   bash server/check-isolation.sh
-set -uo pipefail
+set -uo pipefail  # no -e: a failed probe is counted, not fatal
 
 NETWORK="${TICKETLOOP_RUN_NETWORK:-ticketloop-runs}"
 IMAGE="curlimages/curl:8.10.1"

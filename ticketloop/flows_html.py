@@ -9,7 +9,6 @@ from __future__ import annotations
 import json
 import re
 from importlib import resources
-from pathlib import Path
 from urllib.parse import unquote
 
 from ticketloop import graph
@@ -388,7 +387,7 @@ def assemble_html(data: dict) -> str:
     js = ASSETS.joinpath("app.js").read_text(encoding="utf-8")
     brand = data["title"]
     return f"""<!DOCTYPE html>
-<html lang="de">
+<html lang="en">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -429,15 +428,3 @@ def files(config: Config) -> dict[str, bytes]:
         FLOWS_HTML: render(config, markdown=markdown).encode("utf-8"),
         FLOWS_MERMAID: mermaid_bytes(),
     }
-
-
-def write_local(directory: Path, config: Config) -> list[Path]:
-    """Write the picture files under `directory` (usually `.ticketloop`)."""
-    directory.mkdir(parents=True, exist_ok=True)
-    written = []
-    for path, content in files(config).items():
-        name = Path(path).name
-        target = directory / name
-        target.write_bytes(content)
-        written.append(target)
-    return written

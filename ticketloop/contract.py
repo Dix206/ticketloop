@@ -154,12 +154,6 @@ def epic_plan(body: str, contract: str) -> str:
     return section(body, "Journeys" if contract == REQ_IDS else "Live verification")
 
 
-def epic_prd(body: str) -> str:
-    """The epic body without the `## Agent` section the supervisor reads (acceptance-criteria context)."""
-    text = re.sub(r"^##\s+Agent\s*$.*?(?=^##\s|\Z)", "", body or "", flags=re.MULTILINE | re.DOTALL).strip()
-    return text[-30_000:]
-
-
 def slugify(title: str, max_len: int = 40) -> str:
     ascii_title = unicodedata.normalize("NFKD", title.replace("ß", "ss")).encode("ascii", "ignore").decode()
     slug = re.sub(r"[^a-z0-9]+", "-", ascii_title.lower()).strip("-")

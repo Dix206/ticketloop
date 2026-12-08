@@ -1,73 +1,69 @@
 # ticketloop
 
-ticketloop turns GitHub issues into reviewed and verified pull requests. A supervisor on your own
-Linux server picks up issues labelled `agent:ready` and has coding agents implement them in
-isolated containers. Lint, type checks and tests run on the result, a second agent reviews the
-pull request, and a third starts the app and uses it through a browser. Every pull request into
-the integration branch ends with a human, who decides about the merge. GitHub is the queue and the
-only state: ticketloop has no database, no web UI and no inbound port.
+[![CI](https://github.com/Dix206/ticketloop/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/Dix206/ticketloop/actions/workflows/ci.yml)
+![Python 3.12](https://img.shields.io/badge/python-3.12-blue)
+![Checked with mypy](https://img.shields.io/badge/types-mypy-blue)
+![Ruff](https://img.shields.io/badge/lint-ruff-blue)
 
-One supervisor serves several projects on one server. Each project describes in a `.ticketloop/`
-directory of its own repository how its code is installed, checked and tested; the core in this
-repository contains no project names.
+ticketloop turns GitHub issues into reviewed and verified pull requests. A supervisor on a
+self-hosted Linux server picks up issues labelled `agent:ready`, lets coding agents implement them
+in isolated containers, checks and reviews the result, and hands a pull request to a human, who
+merges it.
+
+- **GitHub is the only state.** Labels, one marker comment per item and commit statuses hold
+  everything. No database, no web UI, no inbound port; a restart loses nothing.
+- **Agents run untrusted.** Each job runs in its own Sysbox container without a GitHub token and
+  without a route to the host or private networks. Only the supervisor pushes.
+- **Nothing is pushed red.** A hard gate runs lint, type checks and the tests related to the change,
+  and hands every finding to a fixer agent until the checks pass or a limit is spent.
+- **Independent checks.** A read-only reviewer agent judges every new commit, and a verifier agent
+  starts the app and uses it in a browser. Both report as commit statuses, the verifier with
+  screenshots.
+- **The workflows are drawings that run.** The tick executes Mermaid flowcharts, so the pictures
+  in the docs show the behaviour exactly as it is.
+- **One supervisor, many projects.** Each project describes its toolchain in a `.ticketloop/`
+  directory of its own repository; the core contains no project names.
+
+## See the loop
+
+The interactive flow picture shows every workflow the tick runs and the steps inside every job.
+Click a job to open its flow; zoom with the mouse wheel.
+
+**[Open the interactive flow picture](https://dix206.github.io/ticketloop/)** (the `spec-driven`
+example) · [Markdown version](docs/flows/README.md) (rendered by GitHub)
 
 ## How an issue becomes a pull request
 
 1. A human writes an issue in the project's [ticket format](docs/project-config.md#ticket-format)
    and labels it `agent:ready`.
-2. Every 5 minutes, and right after every job, the supervisor runs a tick: it reads each project
-   from GitHub, decides what happens next and starts jobs as far as the server's slots allow.
-3. A job starts a run container from the project's image, checks out a new branch and lets the
+2. Every 5 minutes, and after every job, the supervisor runs a **tick**: it reads each project from
+   GitHub, decides what happens next and starts jobs as far as the server's slots allow.
+3. A **job** starts a run container from the project's image, creates a branch and lets the
    implementer agent work on the issue.
-4. The hard gate runs the static checks and the tests related to the change. A fixer agent gets
-   every finding at once, the gate checks again, and this repeats until the checks are green or a
-   limit is spent.
-5. The supervisor pushes the branch and opens the pull request. For an issue without an epic,
-   Claude Code first reviews and refactors the whole branch, and the gate runs once more.
-6. On the pull request, further jobs resolve merge conflicts, fix red CI checks and work off
-   review threads. A read-only reviewer agent judges every new head commit and sets the commit
-   status `agent-review`.
-7. For a pull request into the integration branch or a hotfix base, an agent writes the description with the
-   project's `pr` skill. A verifier agent then starts the app, uses it through a browser and sets
-   the status `live-verification`, with screenshots on the pull request.
-8. Once CI, review and live verification are green on the head, the pull request gets the label
+4. The **hard gate** runs the static checks and the related tests. A fixer agent gets every
+   finding at once; this repeats until the checks are green or a limit is spent.
+5. The supervisor pushes the branch and opens the pull request. A standalone ticket first gets a
+   review and refactoring of the whole branch, followed by another gate run.
+6. On the pull request, further jobs resolve merge conflicts, fix failing CI and work off review
+   threads. The reviewer agent sets the status `agent-review` on every new head commit.
+7. For a pull request into the integration branch or a hotfix base, an agent writes the
+   description, and the verifier agent drives the running app and sets the status
+   `live-verification`.
+8. Once CI, review and live verification are green, the pull request gets the label
    `ready-for-merge`, and a human merges it.
 
-A project can also let the loop adopt pull requests from bots such as Renovate
-(`adopt.authors` in `project.yaml`). They take the same path from step 6 without a ticket: before the
-loop's first push it asks the bot to rebase instead of resolving conflicts, the review and live
-verification follow the project's adopted skills, the description is posted as a comment (the bot
-owns the body), and an adopted pull request older than `adopt.max_age_days` is closed so the bot
-recreates it.
+When a limit is spent or a job cannot go on, the item gets the label `needs-human` and a comment
+with the reason.
 
-Larger work runs as an epic: an issue whose native GitHub sub-issues are the tickets. Each
-sub-issue's pull request goes into the epic branch `epic/<slug>`, and the loop merges it there
-after a green review. When every sub-issue is closed, the loop opens the epic's pull request into
-the integration branch, which then goes through steps 6 to 8.
+**Other paths**
 
-An urgent fix can name another base in its ticket (`- base: main`, a branch the project lists under
-`branches.hotfix_bases`). Its pull request goes into that base and takes the standalone path; after
-a human merges it, the loop opens a back-merge pull request from that base into the integration
-branch, so the fix is not lost in the next release.
-
-When a limit is spent or a job cannot go on, the issue or pull request gets the label
-`needs-human` and a comment with the reason.
-
-## Flow pictures
-
-The steps above summarize drawings that the tick executes: the workflows in
-`ticketloop/workflows/` are Mermaid flowcharts, and the code binds a function to every node
-([ADR-0011](docs/adr/0011-workflows-as-drawings-the-tick-runs.md)). `ticketloop graph` renders
-the same files as pictures, so the pictures show the loop's behaviour exactly as it runs.
-
-- [docs/flows/README.md](docs/flows/README.md) is the core's picture, rendered by GitHub: a
-  legend, the tick, cleanup and pull request workflows with a table of what each question checks,
-  and the flow inside every job, including the hard gate.
-- Each project gets the same picture with its own settings (contract, merge strategy, gate checks,
-  limits) in the header, as `.ticketloop/FLOWS.md` and as the interactive page
-  `.ticketloop/FLOWS.html`, which zooms and opens a job's or a workflow's drawing on a click.
-  [docs/flows/example/](docs/flows/example/FLOWS.md) holds both for the `spec-driven` example;
-  GitHub does not render HTML, so open `FLOWS.html` from a local checkout.
+- **Epics:** an issue with native sub-issues. Each sub-issue's pull request goes into the epic
+  branch, where the loop merges it after a green review. Once all are closed, the loop opens the
+  epic's pull request into the integration branch (steps 6–8).
+- **Hotfixes:** a ticket can name a hotfix base such as `main`. After a human merges the fix, the
+  loop opens a back-merge pull request into the integration branch.
+- **Bot pull requests:** pull requests from bots such as Renovate can be adopted and go through
+  steps 6–8 without a ticket.
 
 ## Architecture
 
@@ -100,54 +96,58 @@ flowchart LR
 ```
 
 The supervisor on the host is the trusted part: it alone holds the GitHub tokens, talks to GitHub
-and pushes. Everything that executes repository code, the agents included, runs in one Sysbox
-container per job. That container has no GitHub token and sits on a network that reaches the
-internet but neither the host nor private networks. Commits leave it as a git bundle, which the
-supervisor imports into its own clone and pushes. [docs/architecture.md](docs/architecture.md)
-describes each part and where it lives in the code.
+and pushes. Everything that executes repository code, the agents included, runs in the run
+container. Commits leave it as a git bundle, which the supervisor imports into its own clone and
+pushes. [docs/architecture.md](docs/architecture.md) describes each part and where it lives in the
+code; the [ADRs](docs/adr/README.md) record why it is built this way.
+
+## How this repository is developed
+
+ticketloop is built the way it works: with coding agents (Claude Code, opencode) under human
+control.
+
+- Since the initial import, every change has landed through a pull request that a human reviews
+  and merges.
+- CI runs Ruff (lint and format), mypy, the pytest suite, and checks that the generated flow
+  pictures match the workflow files.
+- Decisions with consequences are written down as [architecture decision records](docs/adr/README.md);
+  the [glossary](docs/glossary.md) fixes one term per concept for code, docs and pictures.
 
 ## Requirements
 
-The server and the accounts:
+**Server and accounts**
 
-- A server with Ubuntu 24.04 on x86_64. `server/provision.sh` installs Docker, Sysbox, the
-  isolated run network and its firewall. Plan 4-5 GB of memory per slot plus the host; disk I/O
-  bounds a run, so an NVMe disk helps.
-- Git and the GitHub CLI (`gh`) for the loop's user: the supervisor calls GitHub through `gh`.
+- Ubuntu 24.04 on x86_64. `server/provision.sh` installs Docker, Sysbox, the isolated run network
+  and its firewall. Plan 4–5 GB of memory per slot plus the host; an NVMe disk helps.
+- Git and the GitHub CLI (`gh`) for the loop's user.
 - One GitHub bot account per project, with a fine-grained token for the project's repository.
-- Model access for the agents: an opencode login for the four opencode roles (implementer,
-  reviewer, resolver, fixer) and a Claude Code token for the three Claude Code roles (branch
-  review, live verification, PR description).
-- For the optional monitoring stack, a private network to the server such as Tailscale: Grafana
-  listens on that address only.
+- Model access: an opencode login (implementer, reviewer, resolver, fixer) and a Claude Code token
+  (branch review, live verification, PR description).
+- Optional monitoring (Grafana, Prometheus, Loki, Tempo) behind a private network such as Tailscale.
 
-The project. The core's checks fit a specific kind of repository today:
+**Project**
 
-- JavaScript or TypeScript apps, each installed with `pnpm install --frozen-lockfile`.
-- Tests with Jest, Vitest or Playwright. The gate reads ESLint and `tsc` output as findings and
-  judges every other static check by its exit code.
-- CI on GitHub Actions: the CI fix job reads the failed logs and the `*-test-report` artifacts of a
-  run through `gh run`.
-- Skills in the repository, at paths the project names in `project.yaml` (`skills`): how a ticket
-  is implemented and reviewed (per ticket type), a PR skill, a branch review skill and a verify
-  skill, plus an `AGENTS.md` the agents follow. Every other agent task can get a skill too. [docs/project-config.md](docs/project-config.md#what-a-project-provides)
-  lists what each must do.
+- JavaScript or TypeScript apps installed with `pnpm install --frozen-lockfile`.
+- Tests with Jest, Vitest or Playwright. ESLint and `tsc` output become findings; every other
+  static check is judged by its exit code.
+- CI on GitHub Actions.
+- Skills in the repository for implementing, reviewing, describing and verifying, plus an
+  `AGENTS.md`; [docs/project-config.md](docs/project-config.md#what-a-project-provides) lists what
+  each must do.
 
 ## Documentation
 
-- [docs/setup.md](docs/setup.md): set up a server and connect the first project.
-- [docs/project-config.md](docs/project-config.md): every setting (`project.yaml`, the registry
-  entry, `config.env`), the ticket format, and what a project provides.
-- [docs/operations.md](docs/operations.md): run the loop day to day, read the labels, remove a
-  project, keep the monitoring stack healthy.
-- [docs/monitoring-guide.md](docs/monitoring-guide.md): read the Grafana dashboards.
-- [docs/architecture.md](docs/architecture.md): how ticketloop works inside, and where each part
-  lives in the code.
-- [docs/flows/README.md](docs/flows/README.md): the workflows the tick runs and the flows inside
-  each job, generated from the code ([flow pictures](#flow-pictures)).
-- [docs/adr/](docs/adr/README.md): the architecture decisions and their reasons.
-- [docs/glossary.md](docs/glossary.md): the terms as code and docs use them.
-- [examples/](examples): two complete project configurations.
+| Document | Content |
+| --- | --- |
+| [Setup](docs/setup.md) | Set up a server and connect the first project |
+| [Project configuration](docs/project-config.md) | Every setting, the ticket format, what a project provides |
+| [Operations](docs/operations.md) | Day-to-day operation, labels, disk, monitoring stack |
+| [Monitoring guide](docs/monitoring-guide.md) | Reading the Grafana dashboards |
+| [Architecture](docs/architecture.md) | How ticketloop works inside, and where each part lives in the code |
+| [Flows](docs/flows/README.md) | The workflows the tick runs and the flows inside each job, generated from the code |
+| [ADRs](docs/adr/README.md) | Architecture decisions and their reasons |
+| [Glossary](docs/glossary.md) | Terms as code and docs use them |
+| [Examples](examples) | Two complete project configurations |
 
 ## Development
 
