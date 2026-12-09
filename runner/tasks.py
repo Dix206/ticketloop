@@ -110,7 +110,7 @@ DIAGNOSIS_FILE = "diagnosis.md"
 
 
 def implement(job: Job, payload: dict[str, Any]) -> Ran:
-    # A defect is reproduced in the running app where it can be: under Claude Code that is the Playwright MCP browser.
+    # A defect is reproduced in the running app where it can be: the implementer gets the Playwright MCP browser.
     evidence_dir = job.job_dir / "evidence" if job.inputs.get("type") == "fix" else None
     if evidence_dir is not None:
         evidence_dir.mkdir(parents=True, exist_ok=True)

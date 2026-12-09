@@ -37,8 +37,9 @@ defect returns as "fixed" twice.
   names the evidence, `reproduced`, `test` or `suspected`, followed by the attempts, the cause,
   the fix, the criteria it derived, the failing test output from before the fix, and the steps a
   verifier drives (or `Live: not verifiable: <reason>`). The core prompt fixes only this hand-over;
-  how a defect is reproduced and proven is the project's `skills.implement.fix` (ADR-0012). Under
-  Claude Code the implementer of a `fix` gets the Playwright MCP browser.
+  how a defect is reproduced and proven is the project's `skills.implement.fix` (ADR-0012). The
+  implementer of a `fix` gets the Playwright MCP browser the verifier uses, under Claude Code and
+  under opencode (there for this one call, through `OPENCODE_CONFIG_CONTENT`).
 - **`reproduced` and `test` open the pull request** as before. Its body names the evidence, the
   diagnosis goes on the issue as a tagged comment, and the reviewer and the verifier get it with
   the ticket.
