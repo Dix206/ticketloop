@@ -258,6 +258,26 @@ class Agents(unittest.TestCase):
         ((cmd, _),) = self._commands({"verifier": "opus"}, [{"role": "verifier", "evidence_dir": Path("/tmp/e")}])
         self.assertIn("--mcp-config", cmd)
 
+    def test_opencode_gets_the_same_browser_for_one_call_only(self):
+        seen = []
+
+        def fake_run(cmd, **kw):
+            seen.append(kw.get("env") or {})
+            return 0
+
+        agents_ = agents_module.Agents(job_dir=Path(tempfile.mkdtemp()), timeout_sec=60, models={"implementer": "p/m"})
+        with mock.patch.object(agents_module, "run_streamed", side_effect=fake_run):
+            agents_.run(role="implementer", prompt="p", workspace=Path("/tmp"), evidence_dir=Path("/job/evidence"))
+            agents_.run(role="implementer", prompt="p", workspace=Path("/tmp"))
+        with_browser, without = seen
+        config = json.loads(with_browser["OPENCODE_CONFIG_CONTENT"])
+        server = config["mcp"]["playwright"]
+        self.assertEqual((server["type"], server["enabled"]), ("local", True))
+        self.assertIn("@playwright/mcp@0.0.83", server["command"])
+        self.assertEqual(server["command"][server["command"].index("--output-dir") + 1], "/job/evidence")
+        self.assertEqual(with_browser["VERIFY_EVIDENCE_DIR"], "/job/evidence")
+        self.assertNotIn("OPENCODE_CONFIG_CONTENT", without)
+
     def test_a_bare_model_name_is_claude_codes_and_a_provider_prefix_is_opencodes(self):
         self.assertTrue(agents_module.is_claude_model("opus"))
         self.assertFalse(agents_module.is_claude_model("anthropic/claude-opus-5"))
