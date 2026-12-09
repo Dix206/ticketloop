@@ -1344,6 +1344,9 @@ def _describe(
     else:
         lines = (pr.get("body") or "").splitlines()
         head = lines[0] if lines and re.match(r"(Closes|Epic) #\d+", lines[0]) else ""
+        # A fix's evidence (_pr_body) stays next to the issue link: it is the supervisor's, not the describer's.
+        proof = next((line for line in lines if line.startswith("Evidence: `")), "")
+        head = f"{head}\n\n{proof}" if head and proof else head
         # The provenance block survives the new description (provenance.py).
         block = provenance.block_for(github, owner, grafana_url=config.grafana_url, epic=epic)
         github.set_pull_request_body(pr_number, provenance.with_block(f"{head}\n\n{text}\n".lstrip(), block))

@@ -113,6 +113,36 @@ if __name__ == "__main__":
 
 
 class Describe(unittest.TestCase):
+    def describe(self, old_body: str) -> str:
+        import dataclasses
+        import tempfile
+        from pathlib import Path
+        from unittest import mock
+
+        from tests.ticketloop.fixtures import CONFIG
+        from ticketloop import flows
+
+        github = FakeGitHub()
+        github.bodies[77] = old_body
+        github.pull_request = lambda number: {
+            "number": number,
+            "body": github.bodies[number],
+            "head": {"ref": "fix/482-x", "sha": "f" * 40},
+        }  # type: ignore[method-assign]
+        github.pr_checks = lambda number: {}  # type: ignore[attr-defined]
+        with tempfile.TemporaryDirectory() as tmp:
+            (Path(tmp) / "pr-body.md").write_text("## Summary\n\nNew text.\n")
+            outcome = flows.Outcome(ok=True, kind="ok", detail="", commits=0, gate_ok=True, verdict={}, sha=None, job_dir=Path(tmp))
+            config = dataclasses.replace(CONFIG, runs_dir=Path(tmp), logs_dir=Path(tmp))
+            ctx = flows.Context(config=config, github=github, run_id="r9")  # type: ignore[arg-type]
+            with mock.patch.object(flows, "run_step", return_value=outcome), mock.patch.object(flows.workspace, "fetch"):
+                flows._describe(ctx, None, marker_number=77, pr_number=77, subject="ticket #482", key="pr77", deliverables=[], owner=482)  # type: ignore[arg-type]
+        return github.bodies[77]
+
+    def test_a_fixs_evidence_survives_the_new_description(self):
+        body = self.describe("Closes #482\n\nType: `fix`\n\nEvidence: `test`, reproduced by a test.\n\nOld text.")
+        self.assertTrue(body.startswith("Closes #482\n\nEvidence: `test`, reproduced by a test.\n\n## Summary"))
+
     def test_a_new_description_keeps_the_issue_line_and_carries_the_block_over(self):
         import dataclasses
         import tempfile
