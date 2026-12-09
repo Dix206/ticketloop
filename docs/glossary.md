@@ -74,4 +74,6 @@ Terms as ticketloop uses them in code, docs and pictures. One term per concept; 
 | **Reviewer**            | The read-only agent role that judges a PR; its verdict becomes the `agent-review` status.             | judge (in code) |
 | **Live verification**   | An independent agent driving the running app; verdict `PASS`, `PASS+NOTES` or `FAIL` per head SHA, status `live-verification`. | e2e test |
 | **Evidence repo**       | A project's private repo for live verification screenshots (ADR-0008).                               |              |
+| **Diagnosis**           | What the implementer of a `fix` ticket found: its evidence, how it tried to reproduce the defect, the cause, the fix; a comment on the issue (diagnosis.py). | root cause analysis |
+| **Evidence**            | How far a fix is proven: `reproduced` (running app and a red test), `test` (a red test), `suspected` (neither). | proof level |
 | **needs-human**         | The label that hands an item to a human: a negative verdict, a spent limit, or "done, please merge". |              |

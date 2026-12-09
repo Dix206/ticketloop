@@ -14,11 +14,14 @@ BLOCKED = "agent:blocked"
 NEEDS_HUMAN = "needs-human"
 # A main PR (into the integration branch) the loop is done with: a human decides about the merge.
 READY_FOR_MERGE = "ready-for-merge"
+# The PR of a `fix` ticket whose defect was never reproduced: a human released the suspected fix (diagnosis.py).
+UNVERIFIED = "bug:unverified"
 LABELS = {
     READY: ("0e8a16", "May be pulled by the agent loop"),
     RUNNING: ("fbca04", "A run works on it (a comment names the run id)"),
     NEEDS_HUMAN: ("b60205", "A human has to step in; see the comment that says why"),
     READY_FOR_MERGE: ("0e8a16", "Pipeline, review and live review are done on this head; merging is a human's call"),
+    UNVERIFIED: ("d93f0b", "A fix whose defect was never reproduced: a human released the suspected fix"),
 }
 
 REVIEW_CONTEXT = "agent-review"

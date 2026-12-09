@@ -118,6 +118,27 @@ class TicketContract(unittest.TestCase):
                 contract.parse_ticket(f"## Agent\n\n- type: {ticket_type}\n")
             self.assertIn("Acceptance criteria", str(raised.exception))
 
+    def test_a_fix_ticket_may_describe_its_defect_instead_of_criteria(self):
+        body = "## Observed\n\nThe list is empty.\n\n## Expected\n\nThe list shows the classes.\n\n## Agent\n\n- type: fix\n"
+        for contract_ in (contract.REQ_IDS, contract.ACCEPTANCE_CRITERIA):
+            with self.subTest(contract=contract_):
+                parsed = contract.parse_ticket(body, contract_)
+                self.assertEqual((parsed.type, parsed.criteria), ("fix", contract.DEFECT_CRITERIA))
+                self.assertEqual(parsed.deliverables, contract.DEFECT_CRITERIA)
+
+    def test_a_fix_tickets_own_criteria_come_before_its_defect(self):
+        body = "## Observed\n\nx\n\n## Expected\n\ny\n\n## Acceptance criteria\n\n- [ ] z holds\n\n## Agent\n\n- type: fix\n"
+        self.assertEqual(contract.parse_ticket(body).criteria, ("z holds",))
+
+    def test_a_defect_needs_both_what_happens_and_what_should(self):
+        with self.assertRaises(contract.ContractError) as raised:
+            contract.parse_ticket("## Observed\n\nThe list is empty.\n\n## Agent\n\n- type: fix\n")
+        self.assertIn("## Expected", str(raised.exception))
+
+    def test_only_a_fix_ticket_may_describe_a_defect(self):
+        with self.assertRaises(contract.ContractError):
+            contract.parse_ticket("## Observed\n\nx\n\n## Expected\n\ny\n\n## Agent\n\n- type: security\n")
+
     def test_security_takes_no_e2e_reqs(self):
         with self.assertRaises(contract.ContractError):
             contract.parse_ticket("## Agent\n\n- type: security\n- e2e-reqs: REQ-A-002-S1\n")

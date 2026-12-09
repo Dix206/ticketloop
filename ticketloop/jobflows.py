@@ -430,7 +430,8 @@ GATE_ENDS = {"green": end("ok"), "red": end("red"), "infra": end("infra"), "time
 
 
 def _implement_prepare(j: Job) -> str:
-    return _prepare(j, branch=j.inputs["branch"], start=f"origin/{j.inputs['base']}")
+    # A released suspected fix (`start`) continues on its pushed branch; every other ticket starts at its base.
+    return _prepare(j, branch=j.inputs["branch"], start=j.inputs.get("start") or f"origin/{j.inputs['base']}")
 
 
 def _implement_agent(j: Job) -> str:
@@ -464,7 +465,7 @@ IMPLEMENT = flow(
     "implement",
     "Implementation",
     [
-        step("prepare", _implement_prepare, {"done": "implementer"}, label="clone at the base, install"),
+        step("prepare", _implement_prepare, {"done": "implementer"}, label="clone at the base (a released fix: its branch), install"),
         step("implementer", _implement_agent, {"done": "commit"}, does=AGENT, label="implementer agent"),
         step(
             "commit",

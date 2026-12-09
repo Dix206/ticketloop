@@ -140,6 +140,9 @@ class GitHub:
     def comment(self, number: int, body: str) -> dict[str, Any] | None:
         return self.api(f"repos/{{repo}}/issues/{number}/comments", method="POST", body={"body": body})
 
+    def issue_comments(self, number: int) -> list[dict[str, Any]]:
+        return self.api(f"repos/{{repo}}/issues/{number}/comments?per_page=100", paginate=True) or []
+
     def add_labels(self, number: int, *labels: str) -> None:
         self.api(f"repos/{{repo}}/issues/{number}/labels", method="POST", body={"labels": list(labels)})
 

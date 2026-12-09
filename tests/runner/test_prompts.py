@@ -26,6 +26,7 @@ FLOW_ARGUMENTS = {
         "title",
         "body",
         "journeys",
+        "defect",
         "skill",
         "check_rule",
         "workflow_rule",
@@ -90,8 +91,22 @@ FLOW_ARGUMENTS = {
         "step_example",
         "ui_coverage",
         "evidence_dir",
+        "defect_rule",
     },
-    "pr-describe": {"repo", "subject", "branch", "sha", "pr", "base", "deliverables_note", "deliverables", "checks", "body_file", "skill"},
+    "pr-describe": {
+        "repo",
+        "subject",
+        "branch",
+        "sha",
+        "pr",
+        "base",
+        "deliverables_note",
+        "deliverables",
+        "diagnosis",
+        "checks",
+        "body_file",
+        "skill",
+    },
 }
 
 
@@ -141,6 +156,31 @@ class Templates(unittest.TestCase):
         for name in ("fix", "pr-fix"):
             text = (PROMPTS_DIR / f"{name}.md").read_text(encoding="utf-8")
             self.assertIn("Start at the files the findings name", text, name)
+
+
+class Defect(unittest.TestCase):
+    def job(self, **inputs):
+        base = {"type": "fix", "branch": "fix/7-x", "issue": 7, "title": "T", "base": "develop"}
+        return Job(
+            kind="implement", run_id="r", repo="o/r", develop="develop", settings={}, inputs={**base, **inputs}, job_dir=Path("/job")
+        )
+
+    def test_a_fix_ticket_is_told_where_its_diagnosis_goes_and_what_its_evidence_means(self):
+        text = tasks._defect(self.job())
+        self.assertIn("`/job/diagnosis.md`", text)
+        for level in ("Evidence: reproduced", "Evidence: test", "Evidence: suspected"):
+            self.assertIn(level, text)
+        self.assertIn("Live: not verifiable", text)
+        self.assertNotIn("Released suspected fix", text)
+
+    def test_other_types_get_no_defect_section(self):
+        self.assertEqual(tasks._defect(self.job(type="impl")), "")
+
+    def test_a_released_fix_gets_its_diagnosis_and_the_answers(self):
+        text = tasks._defect(self.job(resume="Cause: X.\n\n**Answer by @dev:** try Safari"))
+        self.assertIn("## Released suspected fix", text)
+        self.assertIn("`fix/7-x`", text)
+        self.assertIn("try Safari", text)
 
 
 class DeliverableDocs(unittest.TestCase):

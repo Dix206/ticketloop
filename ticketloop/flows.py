@@ -23,7 +23,21 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
-from ticketloop import contract, engine, evidence, jobflows, jobs, observe, pool, provenance, sandbox, segment, snapshot, workspace
+from ticketloop import (
+    contract,
+    diagnosis,
+    engine,
+    evidence,
+    jobflows,
+    jobs,
+    observe,
+    pool,
+    provenance,
+    sandbox,
+    segment,
+    snapshot,
+    workspace,
+)
 from ticketloop.config import Config
 from ticketloop.github import GitHub
 from ticketloop.model import (
@@ -32,6 +46,7 @@ from ticketloop.model import (
     READY,
     REVIEW_CONTEXT,
     RUNNING,
+    UNVERIFIED,
     epic_key,
     issue_key,
     pr_key,
@@ -442,6 +457,9 @@ def _implement(ctx: Context, number: int, *, subissue: bool) -> None:
     job_id = f"{kind}.{key}"
     log_path = ctx.log_path(key)
     _, issue_state = github.read_marker(number)
+    # A released suspected fix (diagnosis.py): the run continues on its branch, with the diagnosis and the answers to it.
+    held = issue_state.get("diagnosis") if parsed.type == "fix" else None
+    resume = isinstance(held, dict) and held.get("branch") == branch
 
     github.remove_label(number, READY)
     github.add_labels(number, RUNNING)
@@ -471,6 +489,11 @@ def _implement(ctx: Context, number: int, *, subissue: bool) -> None:
             "epic_number": epic["number"] if epic else None,
             "epic_body": (epic.get("body") or "") if epic else "",
         }
+        if resume and workspace.remote_branch_exists(config, branch):
+            me = github.me()
+            inputs["start"] = f"origin/{branch}"
+            inputs["resume"] = diagnosis.resume_text(github.issue_comments(number), lambda login: login != me and github.trusts(login))
+        found: list[diagnosis.Diagnosis] = []
 
         def attempt_in_container() -> Outcome:
             # A chain: sync (a git merge, no agent), implement and, for a standalone task, the refactoring
@@ -480,7 +503,11 @@ def _implement(ctx: Context, number: int, *, subissue: bool) -> None:
                 if epic_branch:
                     _sync_with_develop(ctx, box, epic_branch)
                 first = run_step(ctx, box, kind="implement", key=key, inputs=inputs, log_path=log_path)
-                if subissue or not first.ok or first.sha is None:
+                if parsed.type == "fix":
+                    found[:] = [d for d in (diagnosis.read(first.job_dir),) if d is not None]
+                # A suspected fix opens no PR yet: it is refactored once a human released it.
+                held_back = bool(found) and found[0].suspected and not resume
+                if subissue or not first.ok or first.sha is None or held_back:
                     return first
                 # No epic reviews it later: refactor before the PR exists. The step starts from the pushed
                 # branch, which the trusted clone shares with the container as /mirror.
@@ -541,12 +568,23 @@ def _implement(ctx: Context, number: int, *, subissue: bool) -> None:
             return
 
         workspace.push(config, outcome.sha, branch, force=True)
+        found_diagnosis = found[0] if found else None
+        if found_diagnosis is not None and found_diagnosis.suspected and not resume:
+            _hold_suspected_fix(ctx, number, found_diagnosis, branch=branch, base=base, sha=outcome.sha)
+            hand_over_workflows(ctx, [number], workflow_change(outcome))
+            return
         pr = github.find_pull_request(head=branch, base=base) or github.create_pull_request(
             head=branch,
             base=base,
             title=f"{raw['title']} (#{number})",
-            body=_pr_body(number, parsed, ctx.run_id),
+            body=_pr_body(number, parsed, ctx.run_id, evidence=found_diagnosis.evidence if found_diagnosis else ""),
         )
+        if found_diagnosis is not None:
+            github.comment(number, diagnosis.proven_comment(found_diagnosis, run_id=ctx.run_id, pr=pr))
+        if resume:
+            github.update_marker(number, diagnosis=None)
+            if found_diagnosis is None or found_diagnosis.suspected:
+                github.add_labels(pr, UNVERIFIED)
         github.write_marker(pr, {"run_id": ctx.run_id, "restarts": issue_state.get("restarts", 0)})
         if epic_branch and config.spec.sub_pr_merge == "auto-merge":
             # Strategy `merge.sub_pr: supervisor` merges in the tick instead (workflows/pull-request.md: mergeSub).
@@ -570,6 +608,20 @@ def _implement(ctx: Context, number: int, *, subissue: bool) -> None:
             branch=branch,
         )
         raise
+
+
+def _hold_suspected_fix(ctx: Context, number: int, found: diagnosis.Diagnosis, *, branch: str, base: str, sha: str) -> None:
+    """A fix whose defect was not reproduced: its branch is pushed, the diagnosis and the diff go to a human."""
+    config, github = ctx.config, ctx.github
+    try:
+        diff = workspace.git("diff", f"origin/{base}...{sha}", config=config)
+    except CommandError as error:
+        diff = f"(no diff: {error})"
+    github.comment(number, diagnosis.held_comment(found, branch=branch, diff=diff, run_id=ctx.run_id, ready=READY, needs_human=NEEDS_HUMAN))
+    github.update_marker(number, diagnosis={"branch": branch, "sha": sha})
+    github.remove_label(number, RUNNING)
+    github.add_labels(number, NEEDS_HUMAN)
+    ctx.result = f"🩺 diagnosis without proof, suspected fix on `{branch}`"
 
 
 def _note_flaky(github: GitHub, pr: int, outcome: Outcome) -> None:
@@ -603,14 +655,15 @@ def _note_flaky(github: GitHub, pr: int, outcome: Outcome) -> None:
         )
 
 
-def _pr_body(number: int, parsed: contract.TicketContract, run_id: str) -> str:
+def _pr_body(number: int, parsed: contract.TicketContract, run_id: str, *, evidence: str = "") -> str:
     if parsed.criteria:
         listing = "Acceptance criteria:\n" + "\n".join(f"- {criterion}" for criterion in parsed.criteria)
     else:
         reqs = "\n".join(f"- `{req}`" for req in parsed.reqs) or "- (none)"
         e2e = "".join(f"\n- `{req}` (proven by the epic's journey)" for req in parsed.e2e_reqs)
         listing = f"REQ-IDs:\n{reqs}{e2e}"
-    return f"Closes #{number}\n\nType: `{parsed.type}`\n\n{listing}\n\nRun: `{run_id}` (ticketloop)"
+    proof = f"\n\nEvidence: `{evidence}`, {diagnosis.MEANING[evidence]}." if evidence in diagnosis.MEANING else ""
+    return f"Closes #{number}\n\nType: `{parsed.type}`{proof}\n\n{listing}\n\nRun: `{run_id}` (ticketloop)"
 
 
 def _sync_with_develop(ctx: Context, box: sandbox.Box, epic_branch: str) -> None:
@@ -722,6 +775,10 @@ def _review_subject(
         parent = github.parent(issue)
         journeys = contract.section(github.issue(parent["number"]).get("body") or "", "Journeys") if parent else ""
         issue_text += f"\n\n## The epic's journey list\n\n{journeys or '(none found)'}"
+    if parsed.type == "fix":
+        # The reviewer cannot run the test: the implementer's diagnosis carries its failing output from before the fix.
+        found = diagnosis.latest(github.issue_comments(issue))
+        issue_text += f"\n\n## The implementer's diagnosis\n\n{found or '(none written)'}"
     criteria = "\n".join(f"{number}. {criterion}" for number, criterion in enumerate(parsed.criteria, 1))
     return parsed.type, reqs or criteria or "(see the issue)", issue_text
 
@@ -1254,8 +1311,11 @@ def _describe(
     deliverables: list[str],
     owner: int,
     epic: bool = False,
+    found: str = "",
 ) -> None:
-    """Have the `pr` skill write the PR text once CI is green; the issue link line stays on top."""
+    """Have the `pr` skill write the PR text once CI is green; the issue link line stays on top.
+
+    `found`: a fix's diagnosis, which the describer cannot read on GitHub itself."""
     config, github = ctx.config, ctx.github
     pr = github.pull_request(pr_number)
     sha = pr["head"]["sha"]
@@ -1273,6 +1333,7 @@ def _describe(
             "pr": pr_number,
             "deliverables": _deliverable_lines(config, deliverables),
             "checks": _checks_lines(github.pr_checks(pr_number)),
+            "diagnosis": found,
         },
         log_path=log_path,
         take_commits=False,
@@ -1287,6 +1348,9 @@ def _describe(
     else:
         lines = (pr.get("body") or "").splitlines()
         head = lines[0] if lines and re.match(r"(Closes|Epic) #\d+", lines[0]) else ""
+        # A fix's evidence (_pr_body) stays next to the issue link: it is the supervisor's, not the describer's.
+        proof = next((line for line in lines if line.startswith("Evidence: `")), "")
+        head = f"{head}\n\n{proof}" if head and proof else head
         # The provenance block survives the new description (provenance.py).
         block = provenance.block_for(github, owner, grafana_url=config.grafana_url, epic=epic)
         github.set_pull_request_body(pr_number, provenance.with_block(f"{head}\n\n{text}\n".lstrip(), block))
@@ -1319,6 +1383,9 @@ class _Subject:
     plan: str
     # An adopted PR has no ticket: its description is a comment and its live review follows the smoke flow.
     adopted: bool = False
+    # The ticket's type, when there is one ticket: a `fix` is described and verified with its diagnosis.
+    ticket_type: str = ""
+    diagnosis: str = ""
 
 
 def _subject_of(ctx: Context, number: int) -> _Subject:
@@ -1347,13 +1414,20 @@ def _subject_of(ctx: Context, number: int) -> _Subject:
         )
     issue = contract.issue_number_of_branch(head)
     deliverables, body = _ticket_deliverables(config, github, issue)
+    # A standalone ticket has no plan of its own; its whole text says what must hold.
+    plan = contract.epic_plan(body, config.spec.contract) or body
+    ticket_type = _type_of(config, github, issue) if issue is not None else ""
+    found = diagnosis.latest(github.issue_comments(issue)) if ticket_type == "fix" and issue is not None else ""
+    if ticket_type == "fix":
+        plan += f"\n\n## The implementer's diagnosis\n\n{found or '(none written)'}"
     return _Subject(
         text=f"ticket #{issue}" if issue is not None else f"PR #{number}",
         deliverables=deliverables,
         owner=issue if issue is not None else number,
         epic=False,
-        # A standalone ticket has no plan of its own; its whole text says what must hold.
-        plan=contract.epic_plan(body, config.spec.contract) or body,
+        plan=plan,
+        ticket_type=ticket_type,
+        diagnosis=found,
     )
 
 
@@ -1384,6 +1458,7 @@ def _pr_describe(ctx: Context, box: sandbox.Box, number: int) -> None:
         deliverables=subject.deliverables,
         owner=subject.owner,
         epic=subject.epic,
+        found=subject.diagnosis,
     )
 
 
@@ -1453,6 +1528,7 @@ def _live(
     plan: str,
     box: sandbox.Box | None,
     adopted: bool = False,
+    ticket_type: str = "",
 ) -> None:
     """The independent live verification of one head; the verdict is a PR comment and a status.
 
@@ -1487,6 +1563,7 @@ def _live(
             "deliverables": "\n".join(f"- {item}" for item in deliverables) if adopted else _deliverable_lines(config, deliverables),
             "plan": plan or "(none)",
             "adopted": adopted,
+            "type": ticket_type,
         },
         log_path=log_path,
         take_commits=False,
@@ -1557,4 +1634,5 @@ def live_review(ctx: Context, number: int, *, box: sandbox.Box | None = None) ->
         plan=subject.plan,
         box=box,
         adopted=subject.adopted,
+        ticket_type=subject.ticket_type,
     )
