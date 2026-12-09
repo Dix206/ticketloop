@@ -1,4 +1,4 @@
-"""Entry point: python3 -m ticketloop {bootstrap,build-image,tick,job,status,validate}."""
+"""Entry point: python3 -m ticketloop {tick,job,status,snapshot,validate,graph,bootstrap,build-image,prices}."""
 
 from __future__ import annotations
 

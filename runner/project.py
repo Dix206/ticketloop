@@ -115,10 +115,6 @@ class Project:
     def script(self, name: str) -> str | None:
         return dict(self.script_checks).get(name)
 
-    @property
-    def script_check_names(self) -> tuple[str, ...]:
-        return tuple(name for name, _ in self.script_checks) if "script-checks" in self.gate_checks else ()
-
 
 def from_context(data: Mapping[str, Any] | None) -> Project:
     """Project from context.json's `project` (ticketloop.project.ProjectSpec.runner_view)."""

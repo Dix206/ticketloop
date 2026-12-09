@@ -121,10 +121,6 @@ def decide(snapshot: Snapshot, config: Config, *, free: int = 1) -> list[Action]
     return actions + take_in_flight + take_new
 
 
-def in_flight_jobs(snapshot: Snapshot, config: Config) -> list[Action]:
-    return candidates(snapshot, config)[1]
-
-
 def next_step(after: str, target: Any, config: Config, *, now: float) -> Action | None:
     """The step a job of kind `after` may run next in its own container, or None.
 

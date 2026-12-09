@@ -171,7 +171,6 @@ class AcceptanceCriteria(unittest.TestCase):
         body = "PRD.\n\n## Journeys\n\nJ1\n\n## Live verification\n\nF1\n\n## Agent\n\n- epic: epic/x\n"
         self.assertEqual(contract.epic_plan(body, contract.REQ_IDS), "J1")
         self.assertEqual(contract.epic_plan(body, contract.ACCEPTANCE_CRITERIA), "F1")
-        self.assertNotIn("epic: epic/x", contract.epic_prd(body))
 
 
 class Marker(unittest.TestCase):

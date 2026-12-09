@@ -4,11 +4,22 @@ version = "0.1.0"
 description = "Turns GitHub issues into reviewed, verified pull requests with coding agents in isolated containers."
 readme = "README.md"
 requires-python = ">=3.12"
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Operating System :: POSIX :: Linux",
+    "Programming Language :: Python :: 3.12",
+    "Topic :: Software Development :: Quality Assurance",
+]
 dependencies = [
     "opentelemetry-exporter-otlp-proto-http>=1.30",
     "opentelemetry-sdk>=1.30",
     "pyyaml>=6.0.3",
 ]
+
+[project.urls]
+Repository = "https://github.com/Dix206/ticketloop"
+Documentation = "https://github.com/Dix206/ticketloop/tree/main/docs"
+"Flow picture" = "https://dix206.github.io/ticketloop/"
 
 [project.scripts]
 ticketloop = "ticketloop.cli:main"

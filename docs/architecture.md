@@ -281,7 +281,8 @@ when it is not current. Each project gets the same picture with its own settings
 through a bot pull request from the branch `ticketloop/flows` whenever the drawing differs from the
 files on the integration branch (`ticketloop/picture.py`), and a human merges it.
 [flows/example/](flows/example/FLOWS.md) is that picture for the `spec-driven` example, checked by
-`tests/ticketloop/test_graph.py`.
+`tests/ticketloop/test_graph.py`; the Pages workflow publishes its HTML at
+<https://dix206.github.io/ticketloop/>.
 
 ## Repository layout
 
