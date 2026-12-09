@@ -486,6 +486,7 @@ def pr_describe(job: Job, payload: dict[str, Any]) -> Ran:
             deliverables_note=contracts.texts(job.project.contract).deliverables_note,
             deliverables=i["deliverables"],
             checks=i["checks"],
+            diagnosis=f"\n## The implementer's diagnosis\n\n{i['diagnosis']}\n" if i.get("diagnosis") else "",
             body_file=body_file,
             skill=skills.instruction(job, "pr-describe"),
         ),

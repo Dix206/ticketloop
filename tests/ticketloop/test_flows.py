@@ -741,6 +741,7 @@ class FixSubject(unittest.TestCase):
         self.assertEqual(subject.deliverables, list(flows.contract.DEFECT_CRITERIA))
         self.assertIn("Empty list.", subject.plan)
         self.assertIn("Live: open /classes", subject.plan)
+        self.assertEqual(subject.diagnosis, "Evidence: reproduced\n\nLive: open /classes")
 
 
 class NoteGate(unittest.TestCase):

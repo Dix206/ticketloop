@@ -18,7 +18,7 @@ Done when `{body_file}` holds every section of the template and your answer bloc
 ## What this work had to deliver{deliverables_note}
 
 {deliverables}
-
+{diagnosis}
 ## CI result on this head (check → conclusion)
 
 {checks}

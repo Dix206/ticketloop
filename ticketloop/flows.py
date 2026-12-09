@@ -1311,8 +1311,11 @@ def _describe(
     deliverables: list[str],
     owner: int,
     epic: bool = False,
+    found: str = "",
 ) -> None:
-    """Have the `pr` skill write the PR text once CI is green; the issue link line stays on top."""
+    """Have the `pr` skill write the PR text once CI is green; the issue link line stays on top.
+
+    `found`: a fix's diagnosis, which the describer cannot read on GitHub itself."""
     config, github = ctx.config, ctx.github
     pr = github.pull_request(pr_number)
     sha = pr["head"]["sha"]
@@ -1330,6 +1333,7 @@ def _describe(
             "pr": pr_number,
             "deliverables": _deliverable_lines(config, deliverables),
             "checks": _checks_lines(github.pr_checks(pr_number)),
+            "diagnosis": found,
         },
         log_path=log_path,
         take_commits=False,
@@ -1379,8 +1383,9 @@ class _Subject:
     plan: str
     # An adopted PR has no ticket: its description is a comment and its live review follows the smoke flow.
     adopted: bool = False
-    # The ticket's type, when there is one ticket: a `fix` is verified against its diagnosis.
+    # The ticket's type, when there is one ticket: a `fix` is described and verified with its diagnosis.
     ticket_type: str = ""
+    diagnosis: str = ""
 
 
 def _subject_of(ctx: Context, number: int) -> _Subject:
@@ -1412,8 +1417,8 @@ def _subject_of(ctx: Context, number: int) -> _Subject:
     # A standalone ticket has no plan of its own; its whole text says what must hold.
     plan = contract.epic_plan(body, config.spec.contract) or body
     ticket_type = _type_of(config, github, issue) if issue is not None else ""
-    if ticket_type == "fix" and issue is not None:
-        found = diagnosis.latest(github.issue_comments(issue))
+    found = diagnosis.latest(github.issue_comments(issue)) if ticket_type == "fix" and issue is not None else ""
+    if ticket_type == "fix":
         plan += f"\n\n## The implementer's diagnosis\n\n{found or '(none written)'}"
     return _Subject(
         text=f"ticket #{issue}" if issue is not None else f"PR #{number}",
@@ -1422,6 +1427,7 @@ def _subject_of(ctx: Context, number: int) -> _Subject:
         epic=False,
         plan=plan,
         ticket_type=ticket_type,
+        diagnosis=found,
     )
 
 
@@ -1452,6 +1458,7 @@ def _pr_describe(ctx: Context, box: sandbox.Box, number: int) -> None:
         deliverables=subject.deliverables,
         owner=subject.owner,
         epic=subject.epic,
+        found=subject.diagnosis,
     )
 
 

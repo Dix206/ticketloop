@@ -93,7 +93,20 @@ FLOW_ARGUMENTS = {
         "evidence_dir",
         "defect_rule",
     },
-    "pr-describe": {"repo", "subject", "branch", "sha", "pr", "base", "deliverables_note", "deliverables", "checks", "body_file", "skill"},
+    "pr-describe": {
+        "repo",
+        "subject",
+        "branch",
+        "sha",
+        "pr",
+        "base",
+        "deliverables_note",
+        "deliverables",
+        "diagnosis",
+        "checks",
+        "body_file",
+        "skill",
+    },
 }
 
 
