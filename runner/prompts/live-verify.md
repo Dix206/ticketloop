@@ -17,7 +17,7 @@ Done when every {unit} has a step in your verdict with `ok` set, every file it n
 - Evidence (screenshots, ARIA snapshots, console and network excerpts) goes under `{evidence_dir}`, where it outlives the cleanup.
 - A {unit} whose precondition you cannot establish is `FAIL`, with the unmet precondition in `unreachable_reason`. A path you could not drive stays unverified, whatever another path showed.
 - A {unit} the plan marks as not verifiable live (e.g. "live not verifiable: <reason>", in whatever language the plan is written) was cut on purpose: report it as it stands, without driving it, with `"ok": null` and the reason in `observed`. It never makes the verdict `FAIL`; with all others holding, the verdict is `PASS+NOTES`.
-- What the skill lacked (a recipe, a recipe that disagreed with the app, a starting state it cannot reach) goes into `{evidence_dir}/skill-proposals.md`, in the form the skill asks for; the supervisor posts that file on the pull request.
+{defect_rule}- What the skill lacked (a recipe, a recipe that disagreed with the app, a starting state it cannot reach) goes into `{evidence_dir}/skill-proposals.md`, in the form the skill asks for; the supervisor posts that file on the pull request.
 
 ## UI coverage
 

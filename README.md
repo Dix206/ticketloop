@@ -62,6 +62,9 @@ with the reason.
   epic's pull request into the integration branch (steps 6–8).
 - **Hotfixes:** a ticket can name a hotfix base such as `main`. After a human merges the fix, the
   loop opens a back-merge pull request into the integration branch.
+- **Defects:** a `fix` ticket may describe its defect (`## Observed`, `## Expected`). The
+  implementer reproduces it and names its evidence; a fix it could not reproduce waits for a human
+  on a pushed branch, without a pull request.
 - **Bot pull requests:** pull requests from bots such as Renovate can be adopted and go through
   steps 6–8 without a ticket.
 

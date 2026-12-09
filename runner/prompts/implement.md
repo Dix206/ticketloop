@@ -13,7 +13,7 @@ Done when every deliverable of the ticket is built and proven as the skill says,
 
 - {workflow_rule}
 - The ticket and its epic are below; that is all you get from GitHub. Once the gate is green, the supervisor pushes `{branch}` and opens the pull request.{journeys}
-
+{defect}
 ## Ticket
 
 {facts}

@@ -14,6 +14,7 @@ strategy (project.yaml). Both formats share the `## Agent` section with the tick
 
     A `fix`, `security` or `refactor` ticket needs no REQ-IDs: maintenance work implements no requirement.
     Its `## Acceptance criteria` (at least one `- [ ]`) are the contract the reviewer judges against.
+    A `fix` ticket may describe its defect instead (see the defect report below).
     An `impl` ticket without REQ-IDs is technical work the spec does not describe (an import
     endpoint, a seed); its `## Acceptance criteria` are then the contract, as in the
     `acceptance-criteria` format. A `journey` ticket always needs REQ-IDs.
@@ -34,6 +35,21 @@ strategy (project.yaml). Both formats share the `## Agent` section with the tick
 
     Epic body: the PRD, `## Live verification` (the flows to drive at the epic's end), and
     `## Agent` with `- epic: epic/<slug>`.
+
+Defect report, in both formats: a `fix` ticket without acceptance criteria describes its defect::
+
+    ## Observed
+
+    <what happens>
+
+    ## Expected
+
+    <what should happen>
+
+    ## Steps to reproduce        # optional
+
+    Its contract is then the defect itself (DEFECT_CRITERIA): the implementer reproduces it, proves
+    the fix with a test that was red before, and names the criteria it derived in its diagnosis.
 """
 
 from __future__ import annotations
@@ -49,6 +65,11 @@ TICKET_TYPES = ("impl", "journey", "fix", "security", "refactor")
 SPEC_FREE_TYPES = ("security", "refactor")
 # Types without scenarios: their acceptance criteria are the contract, so they must have some.
 CRITERIA_TYPES = ("fix", "security", "refactor")
+# The contract of a `fix` ticket that describes its defect (`## Observed`, `## Expected`) instead of listing criteria.
+DEFECT_CRITERIA = (
+    "The behaviour described under `## Observed` no longer occurs.",
+    "The behaviour described under `## Expected` holds.",
+)
 _FIELD = re.compile(r"^\s*[-*]\s*([a-z0-9-]+)\s*:\s*(.+?)\s*$", re.MULTILINE)
 _REQ = re.compile(r"REQ-[A-Z0-9-]+")
 _CHECKBOX = re.compile(r"^\s*[-*]\s*\[[ xX]\]\s*(.+?)\s*$", re.MULTILINE)
@@ -99,6 +120,23 @@ def _fields(body: str) -> dict[str, str]:
     return fields
 
 
+def _criteria(body: str, ticket_type: str) -> tuple[str, ...]:
+    """The ticket's acceptance criteria; a `fix` ticket without any that describes its defect gets DEFECT_CRITERIA."""
+    criteria = tuple(_CHECKBOX.findall(section(body, "Acceptance criteria")))
+    if criteria or ticket_type != "fix":
+        return criteria
+    return DEFECT_CRITERIA if section(body, "Observed") and section(body, "Expected") else ()
+
+
+def _missing_criteria(ticket_type: str) -> str:
+    if ticket_type == "fix":
+        return (
+            "type 'fix' needs a section '## Acceptance criteria' with at least one `- [ ]` criterion, "
+            "or the sections '## Observed' and '## Expected' that describe the defect"
+        )
+    return f"type '{ticket_type}' needs a section '## Acceptance criteria' with at least one `- [ ]` criterion"
+
+
 def parse_ticket(
     body: str, contract: str = REQ_IDS, ticket_types: tuple[str, ...] = TICKET_TYPES, hotfix_bases: tuple[str, ...] = ()
 ) -> TicketContract:
@@ -114,8 +152,10 @@ def parse_ticket(
             allowed = ", ".join(hotfix_bases) or "none"
             raise ContractError(f"base '{base}' is not one of the project's hotfix bases ({allowed})")
     if contract == ACCEPTANCE_CRITERIA:
-        criteria = tuple(_CHECKBOX.findall(section(body, "Acceptance criteria")))
+        criteria = _criteria(body, ticket_type)
         if not criteria:
+            if ticket_type == "fix":
+                raise ContractError(_missing_criteria(ticket_type))
             raise ContractError("section '## Acceptance criteria' with at least one `- [ ]` criterion is missing")
         return TicketContract(type=ticket_type, criteria=criteria, base=base)
     reqs = tuple(_REQ.findall(fields.get("reqs", "")))
@@ -135,9 +175,9 @@ def parse_ticket(
             )
         return TicketContract(type=ticket_type, criteria=criteria, base=base)
     if ticket_type in CRITERIA_TYPES:
-        criteria = tuple(_CHECKBOX.findall(section(body, "Acceptance criteria")))
+        criteria = _criteria(body, ticket_type)
         if not criteria:
-            raise ContractError(f"type '{ticket_type}' needs a section '## Acceptance criteria' with at least one `- [ ]` criterion")
+            raise ContractError(_missing_criteria(ticket_type))
         return TicketContract(type=ticket_type, criteria=criteria, base=base)
     return TicketContract(type=ticket_type, reqs=reqs, e2e_reqs=e2e_reqs, base=base)
 

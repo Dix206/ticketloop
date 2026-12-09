@@ -611,7 +611,9 @@ flowchart TB
         commit --> committed{"Did the agent commit<br/>anything?"}
         committed -. yes .-> gate[["Hard gate"]]
         gate --> gateOk{"Gate green?"}
-        gateOk -. yes .-> merge
+        gateOk -. yes .-> suspected
+        suspected{"A fix whose defect was<br/>not reproduced, and<br/>not released yet?"}
+        suspected -. no .-> merge
         merge{"Can the ticket's base<br/>be merged?"}
         merge -. yes .-> refactor
         refactor{{"Refactoring agent"}}
@@ -625,11 +627,12 @@ flowchart TB
     gate2Ok -. no .-> failed
     merge -. no .-> conflict
     conflict("Set needs-human")
+    suspected -. yes .-> hold("Push branch, comment diagnosis, set needs-human")
 
     failed("Set needs-human")
     gate2Ok -. yes .-> openPr("Open PR")
     openPr --> done("Remove agent:running")
-    class committed,gateOk,merge,gate2Ok ask
+    class committed,gateOk,suspected,merge,gate2Ok ask
     class implementer,refactor agent
     class gate,gate2 foreign
     class start ended
@@ -643,7 +646,10 @@ flowchart TB
 | `refactor` | Branch review: the agent revises the diff of the branch, the changes are committed. |
 | `conflict` | Sets `needs-human` and comments that the ticket's base cannot be merged. |
 | `failed` | Sets `needs-human`, removes `agent:running` and comments the reason. |
-| `openPr` | Pushes the branch and opens the PR into the ticket's base (the integration branch, or the hotfix base it names): title with issue number, body with `Closes #n`. |
+| `hold` | A `fix` ticket whose diagnosis says `Evidence: suspected`: pushes the branch without a PR, comments the diagnosis with the diff, notes the branch in the marker (`diagnosis`) and sets `needs-human`. |
+| `openPr` | Pushes the branch and opens the PR into the ticket's base (the integration branch, or the hotfix base it names): title with issue number, body with `Closes #n` and, for a `fix`, its evidence. A `fix` also gets its diagnosis as a comment; a released suspected fix gets the label `bug:unverified`. |
+
+A `fix` ticket's implementer writes a diagnosis (`diagnosis.md` in the job directory) that names its evidence: `reproduced` (in the running app, and a test red before the fix), `test` (a test red before the fix) or `suspected` (neither). When a human sets `agent:ready` on a held fix, the next run starts from its pushed branch instead of the base and gets the diagnosis and the answers of people with write access below it ([diagnosis.py](../diagnosis.py)).
 
 After the refactoring the hard gate runs once more: the refactoring changes code, and a red pipeline costs more fix rounds than a gate run.
 
@@ -692,9 +698,12 @@ flowchart TB
     gateOk -. no .-> failed
     failed("Set needs-human")
 
-    gateOk -. yes .-> openPr("Open PR")
+    gateOk -. yes .-> suspected
+    suspected{"A fix whose defect was<br/>not reproduced, and<br/>not released yet?"}
+    suspected -. yes .-> hold("Push branch, comment diagnosis, set needs-human")
+    suspected -. no .-> openPr("Open PR")
     openPr --> done("Remove agent:running")
-    class exists,syncOk,committed,gateOk ask
+    class exists,syncOk,committed,gateOk,suspected ask
     class implementer agent
     class gate foreign
     class start ended
@@ -708,6 +717,7 @@ flowchart TB
 | `skip` | The merge failed. The conflicts are left for the epic PR, the job continues without the sync. |
 | `implementer` | The agent gets the issue text and the epic text and implements the task. The skill is the project's `skills.implement.<type>`, else `skills.implement`. |
 | `failed` | Sets `needs-human`, removes `agent:running` and comments the reason. |
+| `hold` | As in `implement-issue`: a suspected fix goes to a human without a PR. |
 | `openPr` | Pushes the branch and opens the PR into the epic branch. |
 
 Notes:

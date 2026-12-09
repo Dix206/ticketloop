@@ -105,8 +105,47 @@ def _epic_prd(body: str) -> str:
 # ── implement ────────────────────────────────────────────────────────────────
 
 
+# What the implementer of a `fix` ticket leaves for the supervisor (ticketloop/diagnosis.py reads it).
+DIAGNOSIS_FILE = "diagnosis.md"
+
+
 def implement(job: Job, payload: dict[str, Any]) -> Ran:
-    return Ran(job.agents.run(role="implementer", prompt=implement_prompt(job), workspace=job.work))
+    # A defect is reproduced in the running app where it can be: under Claude Code that is the Playwright MCP browser.
+    evidence_dir = job.job_dir / "evidence" if job.inputs.get("type") == "fix" else None
+    if evidence_dir is not None:
+        evidence_dir.mkdir(parents=True, exist_ok=True)
+    return Ran(job.agents.run(role="implementer", prompt=implement_prompt(job), workspace=job.work, evidence_dir=evidence_dir))
+
+
+def _defect(job: Job) -> str:
+    """The rules of a `fix` ticket: reproduce first, then write the diagnosis the supervisor reads; a released fix resumes."""
+    i = job.inputs
+    if i.get("type") != "fix":
+        return ""
+    path = job.job_dir / DIAGNOSIS_FILE
+    text = (
+        "\n## Defect\n\n"
+        "The skill says how a defect is reproduced and proven here; with the Playwright MCP browser tools, if you have them, "
+        "you can drive the running app. What you found goes to the supervisor as a diagnosis.\n\n"
+        f"Write `{path}`. Its first line is exactly one of:\n\n"
+        "- `Evidence: reproduced`: you saw the defect in the running app, and a test was red before your fix and is green after it.\n"
+        "- `Evidence: test`: a test was red before your fix and is green after it; the running app did not show the defect.\n"
+        "- `Evidence: suspected`: you could reproduce it neither way. Build the fix you suspect all the same and commit it: "
+        "the supervisor pushes it without a pull request and hands your diagnosis to a human.\n\n"
+        "Then, in this order: how you tried to reproduce it (steps, commands, what you saw); the cause; your fix and why it "
+        "removes the cause; the acceptance criteria you derived from the ticket; the failing output of the test before your "
+        "fix, or why there is none; the steps a verifier drives in the running app to see that the defect is gone, or "
+        "`Live: not verifiable: <reason>` when the defect has no surface in the running app at all.\n"
+    )
+    if i.get("resume"):
+        text += (
+            "\n## Released suspected fix\n\n"
+            f"An earlier run could not reproduce this defect and left its suspected fix on `{i['branch']}`, where you are now. "
+            "A human released it: finish it. Take the answers below into account, try once more to reproduce the defect, and "
+            "write the diagnosis again with the evidence you have now.\n\n"
+            f"---\n\n{i['resume']}\n\n---\n"
+        )
+    return text
 
 
 def implement_prompt(job: Job) -> str:
@@ -148,6 +187,7 @@ def implement_prompt(job: Job) -> str:
         title=i["title"],
         body=i.get("body") or "",
         journeys=journeys,
+        defect=_defect(job),
         skill=skills.instruction(job, "implement", i["type"]),
         check_rule=CHECK_RULE,
         workflow_rule=workflow_rule(job),
@@ -364,6 +404,16 @@ def fix(job: Job, payload: dict[str, Any]) -> Ran:
 # ── after CI: description and live verification ──────────────────────────────
 
 
+# The live verification of a `fix` ticket: the defect is gone, proven as high up as it reaches (a line of the template's rules).
+DEFECT_LIVE_RULE = (
+    "- This is a fix: show that its defect is gone. The implementer's diagnosis in the plan names the steps that showed it; "
+    "drive them. Prove it on the highest level the defect reaches: the UI where it shows there, else the app's API, its logs "
+    "or its mails. A defect with no surface in the running app at all (the diagnosis says `Live: not verifiable: <reason>`, "
+    'or you find none) is reported with `"ok": null` and the reason in `observed`: the test in the change is its proof, '
+    "and it never makes the verdict `FAIL`.\n"
+)
+
+
 def live_verify(job: Job, payload: dict[str, Any]) -> Ran:
     i = job.inputs
     evidence_dir = job.job_dir / "evidence"
@@ -392,6 +442,7 @@ def live_verify(job: Job, payload: dict[str, Any]) -> Ran:
             step_example=texts.step_example,
             ui_coverage=_ui_coverage(job),
             evidence_dir=evidence_dir,
+            defect_rule=DEFECT_LIVE_RULE if i.get("type") == "fix" else "",
         ),
         workspace=job.work,
         evidence_dir=evidence_dir,

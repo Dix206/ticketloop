@@ -373,6 +373,37 @@ in the gate, like `fix` it gets a `fix/<number>-<slug>` branch when it has no ep
 a restructuring that keeps the behaviour (a design-system cleanup); it skips `specs-coverage` too
 and gets a `feature/<number>-<slug>` branch when it has no epic.
 
+A `fix` ticket may describe its defect instead of listing criteria, in both contracts. Its
+contract is then the defect itself: the behaviour under `## Observed` no longer occurs, the one under
+`## Expected` holds.
+
+```markdown
+## Observed
+
+<what happens>
+
+## Expected
+
+<what should happen>
+
+## Steps to reproduce
+
+<optional: what leads there>
+
+## Agent
+
+- type: fix
+```
+
+The implementer of a `fix` ticket writes a diagnosis that names its evidence: `reproduced` (in the
+running app, and a test red before the fix), `test` (a test red before the fix) or `suspected`
+(neither). The diagnosis goes on the issue as a comment, the reviewer and the verifier read it, and
+the pull request names the evidence. A `suspected` fix opens no pull request: its branch is pushed,
+the diagnosis and the diff go to a human (`needs-human`). Setting `agent:ready` again releases it:
+the next run continues on that branch with the diagnosis and the answers below it, and the pull
+request gets the label `bug:unverified`. How a defect is reproduced and proven is the project's
+`skills.implement.fix`; [ADR-0013](adr/0013-fix-tickets-name-their-evidence.md) records why.
+
 `- base:` names a branch from `branches.hotfix_bases`; any other base is a contract violation and
 the ticket gets `needs-human` with the reason.
 
@@ -408,5 +439,5 @@ Besides `.ticketloop/`, the core relies on these parts of the project's reposito
 | Status checks | `agent-review`, `live-verification` | Commit statuses the loop sets; rulesets may require them. |
 | Test env files | `<app dir>/.env*` in the trusted clone, except `.env.example` | Copied into every run's workspace. Test values only: every agent can read them, and `bootstrap` fails on a value shaped like a real credential. |
 
-`ticketloop bootstrap` creates the labels `agent:ready`, `agent:running`, `needs-human` and
-`ready-for-merge` in the repository.
+`ticketloop bootstrap` creates the labels `agent:ready`, `agent:running`, `needs-human`,
+`ready-for-merge` and `bug:unverified` in the repository.
