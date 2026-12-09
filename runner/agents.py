@@ -41,6 +41,27 @@ def scratch_dir(workspace: Path) -> Path:
     return directory
 
 
+def opencode_browser(evidence_dir: Path) -> dict[str, Any]:
+    """The Playwright MCP server of PLAYWRIGHT_MCP_CONFIG (Claude Code's format) as opencode config, for one call.
+
+    opencode merges OPENCODE_CONFIG_CONTENT over its global config, so only this call gets the browser. Claude Code
+    expands `${VERIFY_EVIDENCE_DIR:-…}` itself; opencode gets the directory written in."""
+    servers = json.loads(PLAYWRIGHT_MCP_CONFIG.read_text(encoding="utf-8"))["mcpServers"]
+    return {
+        "mcp": {
+            name: {
+                "type": "local",
+                "command": [
+                    server["command"],
+                    *(re.sub(r"\$\{VERIFY_EVIDENCE_DIR(:-[^}]*)?\}", str(evidence_dir), arg) for arg in server["args"]),
+                ],
+                "enabled": True,
+            }
+            for name, server in servers.items()
+        }
+    }
+
+
 @dataclass(frozen=True)
 class AgentResult:
     exit_code: int
@@ -100,9 +121,12 @@ class Agents:
         spec = self.spec(key)
         if spec["agent"] == "claude":
             return self._claude(role, spec, prompt, workspace, read_only=read_only, evidence_dir=evidence_dir)
-        return self._opencode(role, spec, prompt, workspace, read_only=read_only)
+        return self._opencode(role, spec, prompt, workspace, read_only=read_only, evidence_dir=evidence_dir)
 
-    def _opencode(self, role: str, spec: dict[str, str], prompt: str, workspace: Path, *, read_only: bool) -> AgentResult:
+    def _opencode(
+        self, role: str, spec: dict[str, str], prompt: str, workspace: Path, *, read_only: bool, evidence_dir: Path | None = None
+    ) -> AgentResult:
+        """opencode headless; with evidence_dir, also the Playwright MCP browser writing there (opencode_browser)."""
         cmd = ["opencode", "run", "--format", "json", "--dir", str(workspace)]
         if role in roles.ROLES:
             # The core's role with its permissions; the other roles run as opencode's default agent.
@@ -118,7 +142,10 @@ class Agents:
         reader = Reader("opencode", model=spec["model"], role=role)
         reader.prompt(prompt)
         unset = [name for name in os.environ if name.startswith(FOREIGN_CREDENTIALS)]
-        return self._headless(cmd, workspace, name=role, reader=reader, unset=unset)
+        env = {}
+        if evidence_dir is not None:
+            env = {"OPENCODE_CONFIG_CONTENT": json.dumps(opencode_browser(evidence_dir)), "VERIFY_EVIDENCE_DIR": str(evidence_dir)}
+        return self._headless(cmd, workspace, name=role, env=env, reader=reader, unset=unset)
 
     def _claude(
         self, role: str, spec: dict[str, str], prompt: str, workspace: Path, *, read_only: bool, evidence_dir: Path | None
