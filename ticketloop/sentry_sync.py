@@ -40,6 +40,9 @@ class Report:
     synced: list[int] = field(default_factory=list)
     created: list[int] = field(default_factory=list)
     digest: int | None = None
+    # Unresolved Sentry issues seen, and those left for a later day by the backlog's share.
+    unresolved: int = 0
+    deferred: int = 0
 
 
 def _when(stamp: str | None) -> float:
@@ -69,8 +72,11 @@ def run(core: CoreConfig, configs: Sequence[Config], *, now: float | None = None
             stamp.touch()
             client = sentry.Sentry(config.spec.sentry.url, config.spec.sentry.org, config.sentry_token)
             report = sync(config, GitHub(config.repo, config.token), client, now=now)
-            if report.synced or report.created or report.digest:
-                log(f"{config.project}: sentry synced {report.synced}, new tickets {report.created}, digest {report.digest}")
+            # Every pass logs, so a quiet pass and one that never ran can be told apart.
+            log(
+                f"{config.project}: sentry pass: {report.unresolved} unresolved, new tickets {report.created}, "
+                f"{report.deferred} left to the backlog, synced {report.synced}, digest {report.digest}"
+            )
         except Exception as error:  # noqa: BLE001 - the intake never stops the loop; the next pass tries again
             log(f"{config.project}: sentry intake failed: {error!r}")
 
@@ -89,13 +95,16 @@ def sync(config: Config, github: GitHub, client: sentry.Sentry, *, now: float) -
     backlog_left = spec.backlog_per_day - sum(
         1 for ticket in tickets if sentry.is_backlog(ticket.get("body")) and now - _when(ticket.get("created_at")) < 24 * 3600
     )
-    for issue in client.unresolved(project_ids):
+    unresolved = client.unresolved(project_ids)
+    report.unresolved = len(unresolved)
+    for issue in unresolved:
         decision = _intake(issue, tickets, now=now)
         if decision is None:
             continue
         backlog, previous = decision
         if backlog and previous is None:
             if backlog_left <= 0:
+                report.deferred += 1
                 continue
             backlog_left -= 1
         report.created.append(_open_ticket(github, client, issue, backlog=backlog and previous is None, previous=previous))

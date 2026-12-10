@@ -152,3 +152,17 @@ class Client(unittest.TestCase):
         self.assertEqual(
             bodies, [{"status": "resolved", "statusDetails": {"inNextRelease": True}}, {"status": "resolved", "statusDetails": {}}]
         )
+
+
+class Refused(unittest.TestCase):
+    def test_a_refused_call_names_itself(self):
+        import urllib.error
+        from unittest import mock
+
+        error = urllib.error.HTTPError("https://x", 403, "Forbidden", {}, None)  # type: ignore[arg-type]
+        error.read = lambda: b'{"detail":"You do not have permission"}'  # type: ignore[method-assign]
+        with mock.patch("urllib.request.urlopen", side_effect=error):
+            with self.assertRaises(sentry.SentryError) as caught:
+                sentry.Sentry("https://de.sentry.io", "o", "t").project_id("web")
+        self.assertIn("GET projects/o/web/: HTTP 403", str(caught.exception))
+        self.assertEqual(caught.exception.status, 403)

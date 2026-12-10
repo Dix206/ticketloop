@@ -51,8 +51,9 @@ EVENT_CHARS = 60_000
 
 
 class SentryError(RuntimeError):
-    def __init__(self, status: int, message: str) -> None:
-        super().__init__(f"sentry: HTTP {status}: {message[:500]}")
+    def __init__(self, status: int, message: str, call: str = "") -> None:
+        # The call names which permission is missing when a token is refused (403).
+        super().__init__(f"sentry: {call + ': ' if call else ''}HTTP {status}: {message[:500]}")
         self.status = status
 
 
@@ -201,10 +202,10 @@ class Sentry:
             except urllib.error.HTTPError as error:
                 text = error.read().decode(errors="replace")
                 if error.code < 500 or delay is None:
-                    raise SentryError(error.code, text) from error
+                    raise SentryError(error.code, text, f"{method} {path}") from error
             except (urllib.error.URLError, TimeoutError) as error:
                 if delay is None:
-                    raise SentryError(0, str(error)) from error
+                    raise SentryError(0, str(error), f"{method} {path}") from error
             log(f"sentry unavailable, retry {attempt + 1} in {delay}s: {method} {path}")
             time.sleep(delay)
         raise AssertionError("unreachable")
