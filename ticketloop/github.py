@@ -179,10 +179,26 @@ class GitHub:
         self.comment(number, comment)
         self.api(f"repos/{{repo}}/issues/{number}", method="PATCH", body={"state": "closed", "state_reason": "completed"})
 
-    def ensure_labels(self) -> list[str]:
+    def labelled_issues(self, label: str) -> list[dict[str, Any]]:
+        """Every issue with `label`, open and closed, pull requests left out."""
+        path = f"repos/{{repo}}/issues?labels={quote(label, safe='')}&state=all&per_page=100"
+        return [item for item in self.api(path, paginate=True) or [] if "pull_request" not in item]
+
+    def create_issue(self, *, title: str, body: str, labels: Sequence[str]) -> int:
+        created = self.api("repos/{repo}/issues", method="POST", body={"title": title, "body": body, "labels": list(labels)})
+        return int(created["number"])
+
+    def edit_issue(self, number: int, *, title: str | None = None, body: str | None = None) -> None:
+        changes = {key: value for key, value in (("title", title), ("body", body)) if value is not None}
+        self.api(f"repos/{{repo}}/issues/{number}", method="PATCH", body=changes)
+
+    def close_not_planned(self, number: int) -> None:
+        self.api(f"repos/{{repo}}/issues/{number}", method="PATCH", body={"state": "closed", "state_reason": "not_planned"})
+
+    def ensure_labels(self, labels: dict[str, tuple[str, str]] | None = None) -> list[str]:
         existing = {label["name"] for label in self.api("repos/{repo}/labels?per_page=100", paginate=True) or []}
         created = []
-        for name, (color, description) in LABELS.items():
+        for name, (color, description) in (labels or LABELS).items():
             if name not in existing:
                 self.api("repos/{repo}/labels", method="POST", body={"name": name, "color": color, "description": description})
                 created.append(name)

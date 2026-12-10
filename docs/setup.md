@@ -133,6 +133,15 @@ project's tests or stacks need untracked env files (`<app dir>/.env*`, not `.env
 them into that clone now, as on a developer machine. Every run copies them into its workspace and
 every agent can read them: test values only.
 
+For the Sentry intake (optional, [`sentry`](project-config.md#sentry)), create an internal
+integration in the Sentry organisation with the permissions Issue & Event *Read & Write*, Project
+*Read* and Organization *Read*, store its token next to the bot token and name it in the entry:
+
+```bash
+install -m 600 /dev/stdin /opt/ticketloop/secrets/shop-sentry.token <<< "<sentry token>"
+echo "sentry_token_file: /opt/ticketloop/secrets/shop-sentry.token" >> /opt/ticketloop/projects.d/shop.yaml
+```
+
 Then check the setup and look at what the first tick would do:
 
 ```bash

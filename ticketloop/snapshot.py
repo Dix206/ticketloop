@@ -7,7 +7,7 @@ import time
 from datetime import datetime
 from typing import Any
 
-from ticketloop import contract
+from ticketloop import contract, sentry
 from ticketloop.config import Config
 from ticketloop.github import GitHub
 from ticketloop.model import (
@@ -244,7 +244,8 @@ def build(github: GitHub, config: Config, live_jobs: frozenset[str]) -> Snapshot
 
     tickets: list[Ticket] = []
     for issue in open_issues:
-        if not issue.labels & {READY, RUNNING} or issue.number in epic_branches:
+        # A ticket the Sentry intake opened is in the snapshot for its triage (rules.sentry_triage_tickets).
+        if not issue.labels & {READY, RUNNING, sentry.TRIAGE} or issue.number in epic_branches:
             continue
         parsed, error = None, None
         try:

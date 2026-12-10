@@ -58,6 +58,7 @@ a repository. The file name must match `name`.
 | `enabled` | `true` | `false` pauses the project; its running jobs finish. |
 | `evidence_repo` | empty | `owner/name` of a private repository for the live verification's screenshots ([ADR-0008](adr/0008-live-verification-evidence-in-a-private-repo.md)); empty keeps them on the server only. |
 | `run_env_file` | `TICKETLOOP_RUN_ENV_FILE` | Model credentials for this project's run containers. |
+| `sentry_token_file` | empty | File with the Sentry auth token for the project's [`sentry`](#sentry) section, mode `0600`. Without it the Sentry intake is off. The token stays on the host; no run container sees it. |
 | `config_dir` | empty | Read `.ticketloop/` from this directory instead of the integration branch, to try a configuration with `tick --dry-run` before it is merged. Turns off the flow picture pull request. Never for a project that runs for real. |
 
 ```yaml
@@ -222,6 +223,7 @@ checkout. A change to a skill therefore takes effect once it is merged.
 | `skills.pr-describe` | `.claude/skills/pr` | Writes the pull request description (Claude Code, `describer`). |
 | `skills.live-verify` | `.claude/skills/verify` | Starts the app and drives it (Claude Code, `verifier`). |
 | `skills.review_adopted` | falls back to `skills.review` | The read-only review of an adopted bot PR (`reviewer`): what to check in a dependency update and in the fixer's commits, e.g. weakened checks, changelogs and install scripts. One path for all adopted authors, or a mapping from `adopt.authors` login to path. |
+| `skills.sentry-triage` | required by `sentry` | Sorts a Sentry issue into a defect or noise (Claude Code, `triager`, read only): what counts as noise in this project, and the ticket language. |
 | `skills.live-verify_adopted` | falls back to `skills.live-verify` | The smoke flow for the live review of an adopted PR (Claude Code, `verifier`), since there is no ticket to prove. |
 
 `implement` and `review` take either one path for every ticket type or a mapping from ticket type
@@ -251,7 +253,7 @@ skills:
 
 ### `models`
 
-Each of the eight agent roles runs under a CLI (`claude` or `opencode`), a model and an effort. An
+Each of the nine agent roles runs under a CLI (`claude` or `opencode`), a model and an effort. An
 entry is either a plain string, the model under the role's usual CLI, or a mapping:
 
 ```yaml
@@ -280,6 +282,7 @@ models:
 | `models.branch_reviewer` | `opus`, claude | Reviews and refactors a whole branch before its pull request. |
 | `models.verifier` | `opus`, claude | The live verification in the running app; claude only, because its browser is a Claude Code MCP server. |
 | `models.describer` | `opus`, claude | Writes the pull request description. |
+| `models.triager` | `opus`, claude | Sorts a Sentry issue into a defect or noise, read only. |
 | `models.claude` | `opus` | Deprecated: the default model of the three Claude Code roles when they are not set. |
 
 `models.by_label.<label>.<role>` gives a role another agent for every job of a ticket that carries
@@ -302,6 +305,53 @@ The core's roles keep their rules whichever CLI runs them. Under opencode they a
 in `runner/roles/`. Under Claude Code the same text is the system prompt, the reviewer may only
 read, search and use skills, and the resolver may not `git push` or `gh pr merge`.
 A model that hits its quota is paused by its name, whichever role and CLI use it.
+
+### `sentry`
+
+The Sentry intake ([ADR-0014](adr/0014-sentry-issues-become-tickets.md)): every unresolved issue of
+the named Sentry projects, in every environment, becomes a ticket, and the ticket's outcome goes
+back to Sentry. It needs the registry's `sentry_token_file`, `skills.sentry-triage` and the ticket
+type `fix`.
+
+| Key | Default | Usage |
+| --- | --- | --- |
+| `sentry.url` | `https://sentry.io` | The organisation's API host, by its data region, e.g. `https://de.sentry.io`. |
+| `sentry.org` | empty | The organisation slug; empty turns the intake off. |
+| `sentry.projects` | empty | The Sentry project slugs whose issues come in. |
+| `sentry.backlog_per_day` | `10` | Issues first seen more than a day ago (the backlog) that become a ticket per day, most recently seen first. Issues first seen within the last day, regressions and escalations always come in. |
+| `sentry.labels` | empty | Labels a ticket the triager finds to be a defect gets besides `agent:ready`, e.g. `bug` for `priority_labels` and `models.by_label`. |
+
+```yaml
+sentry:
+  url: https://de.sentry.io
+  org: example-org
+  projects: [shop-web, shop-api]
+  labels: [bug]
+skills:
+  sentry-triage: .agents/skills/sentry-triage
+```
+
+The token needs the scopes `event:read`, `event:write` (to resolve and archive), `project:read` and
+`org:read`: a Sentry internal integration with these permissions is the usual way.
+
+What happens, at most every ten minutes per project (`ticketloop/sentry_sync.py`):
+
+1. A closed ticket from Sentry carries its outcome over and gets `sentry:synced`: closed as completed
+   (its fix merged), the Sentry issue is resolved in the next release; closed as not planned, it is
+   archived until it escalates.
+2. An unresolved Sentry issue without an open ticket gets one, labelled `sentry` and `sentry:triage`.
+   The ticket holds technical data only: the error, the in-app stack frames, counts, release,
+   environment, the link; mail addresses, IP addresses and tokens are masked. An unresolved issue
+   whose last ticket is synced is a regression (or escalated noise) and gets a new ticket naming the
+   old one.
+3. The job `sentry-triage` lets the triager read the latest event, without the user, cookies and
+   credentials, and the code. A defect becomes a [fix ticket](#ticket-format) with `sentry.labels`
+   and `agent:ready`; when in doubt, it is a defect. Noise is archived in Sentry until it escalates
+   and its ticket is closed as not planned with `sentry:noise`.
+4. In a new week, one `sentry:digest` issue lists the tickets archived as noise the week before.
+
+A noise ticket a human sees differently is reopened with a comment and `sentry:triage`: the
+triager reads the comments of people with write access.
 
 ### `limits`, `run`, `image` and `monitoring`
 
@@ -432,6 +482,7 @@ Besides `.ticketloop/`, the core relies on these parts of the project's reposito
 | Branch review skill | `skills.branch-review` | A refactoring review of a branch's diff against its base; the branch reviewer fixes its in-scope findings without changing behaviour. |
 | Verify skill | `skills.live-verify` | How to start the app's stack from the checkout, reach a scenario's starting state, which screenshots to take, and in what form to propose changes to the skill itself. The verifier drives the app with it through the Playwright MCP. |
 | Adopted review skill | `skills.review_adopted` | What to judge in an adopted bot PR: the update itself, the fixer's commits and the dependency's metadata. Optional; without it the ticket review skill runs. |
+| Triage skill | `skills.sentry-triage` | With `sentry`: what counts as noise in this project (extensions, bots, network drops it already handles) and in which language the ticket is written. |
 | Adopted smoke flow | `skills.live-verify_adopted` | The smoke path the verifier drives on an adopted PR, since there is no ticket to prove. Optional; without it `skills.live-verify` runs. |
 | Ticket skill | the project's choice | Writes issues in the [ticket format](#ticket-format); `contract_doc` names its format document. |
 | CI test reports | artifacts named `*-test-report` | JSON results of Jest, Vitest or Playwright, which the CI fix job reads. A run without them works, with less precise findings. |

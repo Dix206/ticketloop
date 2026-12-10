@@ -22,6 +22,7 @@ from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from typing import Any
 
+from ticketloop import sentry
 from ticketloop.config import Config
 from ticketloop.model import (
     BLOCKED,
@@ -199,6 +200,26 @@ def workflow_changes(env: Env) -> bool:
 @do("tick", "updateWorkflowChart")
 def update_workflow_chart(env: Env, item: Any, trail: list[str]) -> Action:
     return Action("update-workflow-chart", 0)
+
+
+@each("tick", "sentryTriage")
+def sentry_triage_tickets(env: Env) -> list[Ticket]:
+    """Tickets the Sentry intake opened that wait for the triager (sentry_sync.py)."""
+    if not (env.config.spec.sentry.enabled and env.config.sentry_token):
+        return []
+    return [
+        ticket
+        for ticket in sorted(env.snapshot.tickets, key=lambda ticket: ticket.number)
+        if sentry.TRIAGE in ticket.issue.labels
+        and not ticket.issue.labels & {RUNNING, NEEDS_HUMAN}
+        and not env.busy(issue_key(ticket.number))
+        and float(ticket.marker.get("retry_after", 0) or 0) <= env.snapshot.now
+    ]
+
+
+@do("tick", "triageSentry")
+def triage_sentry(env: Env, ticket: Ticket, trail: list[str]) -> Action:
+    return Action("sentry-triage", ticket.number)
 
 
 @each("tick", "priorityPR")

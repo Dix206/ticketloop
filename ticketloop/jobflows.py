@@ -1,7 +1,7 @@
 """The flows inside a job's container run, declared (docs/architecture.md, "Flows inside a job").
 
 One flow per kind of container run: `implement`, `review`, `review-fix`, `resolve`, `sync`,
-`branch-review`, `pr-fix`, `live-verify`, `pr-describe`, plus two that others run as a step:
+`branch-review`, `pr-fix`, `live-verify`, `pr-describe`, `sentry-triage`, plus two that others run as a step:
 `gate` (the hard gate's fix loop) and `pr-fix-recheck` (its local rounds after a CI fix).
 A job (model.JOB_KINDS) runs one or two of them (JOB_FLOWS); what it writes to GitHub
 afterwards is flows.py's.
@@ -930,11 +930,46 @@ PR_DESCRIBE = flow(
 )
 
 
+def _triage_prepare(j: Job) -> str:
+    return _prepare(j, branch=None, start=f"origin/{j.config.develop}", install=False)
+
+
+def _triage_agent(j: Job) -> str:
+    raw = _agent(j, "sentry-triage")
+    if raw.get("rate_limited"):
+        j.fail("rate-limit", j.output[-2000:])
+        return "rate-limit"
+    verdict = raw.get("verdict")
+    if not isinstance(verdict, dict) or verdict.get("verdict") not in ("defect", "noise"):
+        j.fail("empty", "the triage agent gave no verdict")
+        return "empty"
+    j.succeed(verdict=verdict)
+    return "done"
+
+
+SENTRY_TRIAGE = flow(
+    "sentry-triage",
+    "Sentry triage",
+    [
+        step("prepare", _triage_prepare, {"done": "triager"}, label="checkout of the integration branch, no install"),
+        step(
+            "triager",
+            _triage_agent,
+            {"done": end("ok"), "rate-limit": end("rate-limit"), "empty": end("empty")},
+            does=AGENT,
+            label="the triager reads the scrubbed event and the code: defect or noise",
+        ),
+    ],
+    note="the supervisor turns a defect into a fix ticket and archives noise in Sentry",
+)
+
+
 # ── registry ─────────────────────────────────────────────────────────────────
 
 # By the kind of container run flows.py starts.
 FLOWS: dict[str, Flow] = {
-    flow_.name: flow_ for flow_ in (IMPLEMENT, REVIEW, REVIEW_FIX, RESOLVE, SYNC, BRANCH_REVIEW, PR_FIX, LIVE_VERIFY, PR_DESCRIBE)
+    flow_.name: flow_
+    for flow_ in (IMPLEMENT, REVIEW, REVIEW_FIX, RESOLVE, SYNC, BRANCH_REVIEW, PR_FIX, LIVE_VERIFY, PR_DESCRIBE, SENTRY_TRIAGE)
 }
 # Flows that run as a step of another.
 SUB_FLOWS: tuple[Flow, ...] = (GATE, LOCAL_RECHECK)
@@ -951,6 +986,7 @@ JOB_FLOWS: dict[str, tuple[str, ...]] = {
     "review": ("review",),
     "pr-describe": ("pr-describe",),
     "live-review": ("live-verify",),
+    "sentry-triage": ("sentry-triage",),
 }
 
 

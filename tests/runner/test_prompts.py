@@ -15,6 +15,7 @@ from ticketloop import project as spec
 # The keyword arguments each job passes to prompt(); a template
 # using any other field would raise KeyError in production, mid-run.
 FLOW_ARGUMENTS = {
+    "sentry-triage": {"repo", "base", "title", "technical", "event", "comments", "skill"},
     "implement": {
         "repo",
         "issue",

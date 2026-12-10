@@ -153,6 +153,8 @@ class Config:
     project: str = "default"
     # The project's bot token, handed to every `gh` and `git push` of this project.
     token: str = ""
+    # The project's Sentry auth token (registry `sentry_token_file`); empty: no Sentry intake (sentry.py).
+    sentry_token: str = ""
     spec: ProjectSpec = field(default=DEFAULT_SPEC)
     # The core's state directory (model pauses for every project, pool.py); None: no pauses kept.
     core_state_dir: Path | None = None
@@ -187,6 +189,7 @@ def for_project(
     run_env_file: Path | None,
     spec: ProjectSpec,
     local_config: bool = False,
+    sentry_token: str = "",
 ) -> Config:
     """A project's Config from the server's settings, its registry entry and its project.yaml."""
     home = core.project_dir(name)
@@ -226,6 +229,7 @@ def for_project(
         evidence_repo=evidence_repo,
         project=name,
         token=token,
+        sentry_token=sentry_token,
         spec=spec,
         core_state_dir=core.state_dir,
         # A picture drawn from a local configuration must not land in the project.

@@ -19,6 +19,7 @@ Terms as ticketloop uses them in code, docs and pictures. One term per concept; 
 | **Integration branch** | The branch humans merge into and the loop never merges into (often `develop`).                        | main branch    |
 | **Contract**       | What a ticket must contain to be pulled, and how it states what it must deliver; chosen by the `contract` strategy. | spec      |
 | **Blocker**        | A native "blocked by" dependency between issues; a ticket with an open blocker waits.                     |                |
+| **Sentry ticket**  | A ticket the Sentry intake opened for a Sentry issue (`sentry`, linked by `<!-- sentry:<id> -->`); `sentry:triage` until the triager calls it a defect (a `fix` ticket) or noise (closed, archived in Sentry). | Sentry issue (the issue in Sentry itself) |
 
 ## Model
 

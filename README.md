@@ -65,6 +65,9 @@ with the reason.
 - **Defects:** a `fix` ticket may describe its defect (`## Observed`, `## Expected`). The
   implementer reproduces it and names its evidence; a fix it could not reproduce waits for a human
   on a pushed branch, without a pull request.
+- **Sentry:** with a `sentry` section, every unresolved Sentry issue becomes a ticket that a
+  read-only triage agent sorts into a defect (a fix ticket for the loop) or noise (archived in
+  Sentry). Merged fixes resolve their Sentry issue, and a regression comes back as a new ticket.
 - **Bot pull requests:** pull requests from bots such as Renovate can be adopted and go through
   steps 6–8 without a ticket.
 

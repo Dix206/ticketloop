@@ -10,7 +10,21 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 
-from ticketloop import deploy, housekeeping, jobs, metrics, observe, picture, pool, prices, projects, sandbox, snapshot, workspace
+from ticketloop import (
+    deploy,
+    housekeeping,
+    jobs,
+    metrics,
+    observe,
+    picture,
+    pool,
+    prices,
+    projects,
+    sandbox,
+    sentry_sync,
+    snapshot,
+    workspace,
+)
 from ticketloop.config import Config, CoreConfig
 from ticketloop.engine import candidates
 from ticketloop.github import GitHub
@@ -137,6 +151,7 @@ def run_tick(
                 log(f"{plan.config.project}: prewarm skipped: {error}")
         _write_metrics(core, configs, plans, paused_projects)
         housekeeping.run(core, configs)
+        sentry_sync.run(core, configs)
     return done
 
 

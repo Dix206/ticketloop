@@ -382,6 +382,21 @@ class EpicAndIssueRulesTest(unittest.TestCase):
         done = epic(issue=Issue(2, "B", "", frozenset()))
         self.assertEqual(self.jobs(epics=[running, done]), [("epic-finish", 2)])
 
+    def test_a_sentry_ticket_is_triaged_when_the_project_has_sentry(self) -> None:
+        from ticketloop import project, sentry
+
+        waiting = [
+            ticket(20, sentry.LABEL, sentry.TRIAGE, epic=None, contract=None, contract_error="no type"),
+            ticket(21, sentry.TRIAGE, NEEDS_HUMAN, epic=None),
+            ticket(22, sentry.TRIAGE, epic=None, marker={"retry_after": 5000}),
+        ]
+        spec = project.SentrySpec(org="o", projects=("web",))
+        with_sentry = dataclasses.replace(CONFIG, sentry_token="t", spec=dataclasses.replace(CONFIG.spec, sentry=spec))
+        self.assertEqual(kinds(engine.decide(snap(tickets=waiting, now=1000.0), with_sentry, free=9)), [("sentry-triage", 20)])
+        self.assertEqual(kinds(engine.decide(snap(tickets=waiting, now=1000.0), CONFIG, free=9)), [])
+        no_token = dataclasses.replace(with_sentry, sentry_token="")
+        self.assertEqual(kinds(engine.decide(snap(tickets=waiting, now=1000.0), no_token, free=9)), [])
+
     def test_a_ready_ticket_is_implemented(self) -> None:
         self.assertEqual(self.jobs(tickets=[ticket(10, READY, epic=None)]), [("implement-issue", 10)])
         self.assertEqual(self.jobs(tickets=[ticket(10, READY)]), [("implement-subissue", 10)])

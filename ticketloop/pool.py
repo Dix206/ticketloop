@@ -110,6 +110,7 @@ ROLES: dict[str, tuple[str, ...]] = {
     "epic-finish": ("branch_reviewer", "fixer"),
     "pr-describe": ("describer",),
     "live-review": ("verifier",),
+    "sentry-triage": ("triager",),
 }
 
 # A role that serves several tasks, whose task may name its own model: the review job may call either.

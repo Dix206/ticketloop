@@ -227,6 +227,7 @@ class Action:
             "review": pr_key,
             "pr-describe": pr_key,
             "live-review": pr_key,
+            "sentry-triage": issue_key,
         }[self.kind](self.target)
         return f"{self.kind}.{key}"
 
@@ -243,6 +244,7 @@ JOB_KINDS = frozenset(
         "review",
         "pr-describe",
         "live-review",
+        "sentry-triage",
     }
 )
 
