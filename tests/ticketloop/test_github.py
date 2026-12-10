@@ -1,9 +1,12 @@
 from __future__ import annotations
 
+import subprocess
 import unittest
 from typing import Any
+from unittest import mock
 
 from ticketloop.github import GitHub
+from ticketloop.shell import CommandError
 
 SHA = "a" * 40
 
@@ -225,3 +228,57 @@ class FailedLog(unittest.TestCase):
 
     def test_log_failed_output_is_kept_when_present(self):
         self.assertEqual(self._github("job\tstep\tboom\n").failed_log("1", "2"), "job\tstep\tboom\n")
+
+
+class Outage(unittest.TestCase):
+    """GitHub's own 5xx is retried, so one hiccup does not crash a job into needs-human."""
+
+    def _github(self, *outputs: str) -> tuple[GitHub, list[list[str]]]:
+        calls: list[list[str]] = []
+        replies = list(outputs)
+
+        def fake_run(cmd: list[str], **_: Any) -> subprocess.CompletedProcess[str]:
+            calls.append(cmd)
+            reply = replies.pop(0)
+            if reply.startswith("ERR "):
+                raise CommandError(cmd, 1, reply[4:])
+            return subprocess.CompletedProcess(cmd, 0, reply, "")
+
+        patcher = mock.patch("ticketloop.github.run", side_effect=fake_run)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        sleeper = mock.patch("ticketloop.github.time.sleep")
+        sleeper.start()
+        self.addCleanup(sleeper.stop)
+        return GitHub("o/r"), calls
+
+    def test_a_503_is_retried_until_github_answers(self):
+        github, calls = self._github("ERR gh: No server is currently available (HTTP 503)", '{"number": 1}')
+        self.assertEqual(github.issue(1), {"number": 1})
+        self.assertEqual(len(calls), 2)
+
+    def test_a_write_is_retried_on_503_but_not_on_a_gateway_error(self):
+        github, calls = self._github("ERR (HTTP 503)", "{}")
+        github.api("repos/{repo}/issues/1/comments", method="POST", body={"body": "x"})
+        self.assertEqual(len(calls), 2)
+        github, calls = self._github("ERR (HTTP 502)")
+        with self.assertRaises(CommandError):
+            github.api("repos/{repo}/issues/1/comments", method="POST", body={"body": "x"})
+        self.assertEqual(len(calls), 1)
+
+    def test_a_read_is_retried_on_a_gateway_error(self):
+        github, calls = self._github("ERR (HTTP 504)", "ERR (HTTP 502)", "[]")
+        self.assertEqual(github.api("repos/{repo}/issues"), [])
+        self.assertEqual(len(calls), 3)
+
+    def test_it_gives_up_after_the_last_attempt(self):
+        github, calls = self._github(*["ERR (HTTP 503)"] * 3)
+        with self.assertRaises(CommandError):
+            github.issue(1)
+        self.assertEqual(len(calls), 3)
+
+    def test_a_client_error_is_not_retried(self):
+        github, calls = self._github("ERR gh: Not Found (HTTP 404)")
+        with self.assertRaises(CommandError):
+            github.issue(1)
+        self.assertEqual(len(calls), 1)
