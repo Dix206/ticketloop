@@ -15,6 +15,7 @@ The diagrams show the **functional** flow. Technical errors and bookkeeping (cou
 | `review` | Handle PR: Agent review | no (read only) |
 | `pr-describe` | Handle PR: PR description missing | no (only writes the PR text) |
 | `live-review` | Handle PR: Live review | no (read only) |
+| `sentry-triage` | Tick: Sentry triage | no (read only; edits the ticket and Sentry) |
 
 Also: the **Frame** that every job shares, the **Hard gate** that all jobs that change code use, and at the end the **actions** without a slot.
 
@@ -61,6 +62,7 @@ Applies to **all** jobs: in the container, the respective state is cloned and th
 | `review` | Status `agent-review: pending` ("Reviewer running"). Checkout of the head. | nothing; the status on the head is the result |
 | `pr-describe` | Checkout of the head, without installation. | Marker: `described` = `true`. The header line `Closes #n` or `Epic #n` and the provenance block stay in the new text. |
 | `live-review` | Marker: `live[Head]` = `running`, `live_attempts[Head]` + 1. Checkout of the head. | Marker: `live[Head]` = `pass` or `fail`. |
+| `sentry-triage` | Read the Sentry issue and its latest event, scrubbed of personal data. Checkout of the integration branch, without installation. | Remove `sentry:noise` and `sentry:synced` (a ticket triaged again). |
 
 ## Hard gate
 
@@ -470,6 +472,33 @@ flowchart TB
 Notes:
 - A live review without a result or without PASS only sets the red check (`live-verification: failure`). `pipeline-error-fix` takes over the rest up to `needs-human`.
 - `pr-describe` and `live-review` are two jobs. The description comes before the live review, so that the human sees both when deciding on the merge. Because of the chaining (`CHAINS`), they run one after the other in the same container.
+
+## sentry-triage
+
+The triager sorts a Sentry issue that the intake turned into a ticket (`sentry:triage`) into a defect or noise. The project's triage skill (`skills.sentry-triage`) says how.
+
+```mermaid
+flowchart TB
+    start(("Job starts"))
+
+    subgraph container["In container"]
+        triager{{"Triager agent"}}
+    end
+    start --> triager
+
+    triager --> verdictGiven{"Defect or noise?"}
+    verdictGiven -. no .-> failed("Error: no verdict")
+    verdictGiven -. yes .-> isDefect{"Defect?"}
+    isDefect -. yes .-> fixTicket("Make it a fix ticket")
+    isDefect -. no .-> archive("Archive in Sentry, close the ticket")
+```
+
+| Node | Effect |
+|---|---|
+| `triager` | Claude Code, read only, reads the scrubbed event, the Sentry data and the code of the integration branch. When in doubt, it is a defect. |
+| `failed` | The job fails: `needs-human` with the output. |
+| `fixTicket` | Rewrites the ticket as a fix ticket (`## Observed`, `## Expected`, optional `## Steps to reproduce`, the Sentry data, `type: fix`), redacted once more. Comments the reason, removes `sentry:triage`, sets `sentry.labels` and `agent:ready`. |
+| `archive` | Archives the Sentry issue until it escalates, comments the reason, sets `sentry:noise` and `sentry:synced`, closes the ticket as not planned. The weekly digest lists it. |
 
 ## Actions
 

@@ -28,7 +28,7 @@ AGENTS = ("claude", "opencode")
 # The levels `claude --effort` takes. opencode's `--variant` is provider-specific (high, max, minimal, …), so it is not checked here.
 CLAUDE_EFFORTS = ("low", "medium", "high", "xhigh", "max")
 # The agent tasks (runner/tasks.py), each with its own core prompt; the keys of `skills`.
-TASKS = ("implement", "review", "review-fix", "resolve", "branch-review", "pr-fix", "fix", "live-verify", "pr-describe")
+TASKS = ("implement", "review", "review-fix", "resolve", "branch-review", "pr-fix", "fix", "live-verify", "pr-describe", "sentry-triage")
 # Skills only adopted PRs use: `review_adopted` (one path, or per bot author) and `live-verify_adopted` (the smoke flow).
 ADOPT_SKILLS = ("review_adopted", "live-verify_adopted")
 # Tasks whose skill may differ per ticket type (`skills.<task>.<type>`). The core has no instructions of its own
@@ -183,6 +183,8 @@ ROLE_AGENTS = {
     "branch_reviewer": "claude",
     "verifier": "claude",
     "describer": "claude",
+    # Sorts a Sentry issue into a defect or noise (sentry.py); it reads the code, it changes nothing.
+    "triager": "claude",
 }
 
 
@@ -212,6 +214,7 @@ class Models:
     branch_reviewer: AgentSpec | str = field(default_factory=lambda: AgentSpec("opus", "claude"))
     verifier: AgentSpec | str = field(default_factory=lambda: AgentSpec("opus", "claude"))
     describer: AgentSpec | str = field(default_factory=lambda: AgentSpec("opus", "claude"))
+    triager: AgentSpec | str = field(default_factory=lambda: AgentSpec("opus", "claude"))
     # Per ticket label, the roles that run another agent for that ticket and its PR (`models.by_label`).
     # The first label of the ticket found here wins, in the order of project.yaml.
     by_label: tuple[tuple[str, tuple[tuple[str, AgentSpec], ...]], ...] = ()
@@ -276,6 +279,25 @@ class ImageSpec:
 
 
 @dataclass(frozen=True)
+class SentrySpec:
+    """Where the project's errors are collected (`sentry` in project.yaml); empty `org`: no Sentry intake."""
+
+    # The organisation's API host: the region it lives in (https://de.sentry.io for the EU).
+    url: str = "https://sentry.io"
+    org: str = ""
+    # Sentry project slugs whose unresolved issues become tickets.
+    projects: tuple[str, ...] = ()
+    # Issues first seen before the last day (the backlog) that become a ticket per day; new ones always do.
+    backlog_per_day: int = 10
+    # Labels a ticket the triage agent found to be a defect gets besides `agent:ready` (e.g. the project's `bug`).
+    labels: tuple[str, ...] = ()
+
+    @property
+    def enabled(self) -> bool:
+        return bool(self.org and self.projects)
+
+
+@dataclass(frozen=True)
 class ProjectSpec:
     apps: tuple[AppSpec, ...]
     models: Models
@@ -301,6 +323,7 @@ class ProjectSpec:
     journeys: JourneySpec = field(default_factory=JourneySpec)
     live: LiveSpec = field(default_factory=LiveSpec)
     adopt: AdoptSpec = field(default_factory=AdoptSpec)
+    sentry: SentrySpec = field(default_factory=SentrySpec)
     # The project's skill per task (`<task>`) or per task and ticket type (`<task>.<type>`): a repo-relative
     # directory with a SKILL.md, or one Markdown file. The supervisor resolves symlinks on the path (projects.py).
     skills: Mapping[str, str] = field(default_factory=dict)
@@ -723,10 +746,28 @@ def parse(data: Any, source: str = "project.yaml") -> ProjectSpec:
             if f"{task}.{ticket_type}" not in skills and task not in skills:
                 problems.append(f"skills.{task}: no skill for ticket type `{ticket_type}`; the core has no {task} instructions of its own")
 
+    sentry_reader = top.sub("sentry")
+    sentry = SentrySpec(
+        url=sentry_reader.str_("url", SentrySpec.url).rstrip("/"),
+        org=sentry_reader.str_("org"),
+        projects=sentry_reader.list_("projects"),
+        backlog_per_day=sentry_reader.int_("backlog_per_day", SentrySpec.backlog_per_day),
+        labels=sentry_reader.list_("labels"),
+    )
+    sentry_reader.done()
+    if bool(sentry.org) != bool(sentry.projects):
+        problems.append("sentry: `org` and `projects` go together")
+    if not sentry.url.startswith("https://"):
+        problems.append(f"sentry.url: must be an https URL, is {sentry.url!r}")
+    if sentry.enabled and "sentry-triage" not in skills:
+        problems.append("skills.sentry-triage: required by `sentry`; the core has no triage instructions of its own")
+    if sentry.enabled and "fix" not in ticket_types:
+        problems.append("sentry: needs ticket type `fix`, which a triaged defect becomes")
+
     models_reader = top.sub("models")
     # Deprecated: the one model all three Claude Code roles shared. It is still the default of each until the project names them.
     claude = models_reader.str_("claude", "opus")
-    fallback: dict[str, AgentSpec | str] = {"branch_reviewer": claude, "verifier": claude, "describer": claude}
+    fallback: dict[str, AgentSpec | str] = {"branch_reviewer": claude, "verifier": claude, "describer": claude, "triager": claude}
     specs: dict[str, AgentSpec] = {}
     for role in ROLE_AGENTS:
         if role == "reviewer_adopted":
@@ -808,6 +849,7 @@ def parse(data: Any, source: str = "project.yaml") -> ProjectSpec:
         journeys=journeys,
         live=live,
         adopt=adopt,
+        sentry=sentry,
         skills=skills,
         limits=limits,
         run=run,

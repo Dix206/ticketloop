@@ -18,7 +18,12 @@ flowchart LR
     updateWorkflowChart --> cleanup
 
     cleanup[["Cleanup"]]
-    cleanup --> priorityPR
+    cleanup --> sentryTriage
+
+    sentryTriage{"Open issue from Sentry waiting for triage?"}
+    triageSentry("Triage Sentry issue: Job sentry-triage")
+    sentryTriage -. yes .-> triageSentry
+    sentryTriage -. no .-> priorityPR
 
     priorityPR{"Open PR of a ticket with a priority label?"}
     workPriorityPR[["Handle PR"]]
@@ -72,6 +77,7 @@ The jobs take care of everything else themselves:
 | Node | Conditions |
 |---|---|
 | `workflowChanges` | The workflow picture that the core draws with the project's configuration differs from the one on the integration branch, or an outdated proposal (branch and PR) is still open. |
+| `sentryTriage` | The project has a `sentry` section and a Sentry token. The issue is open, carries `sentry:triage` (the Sentry intake opened it, `ticketloop/sentry_sync.py`), is not `agent:running` or `needs-human`, no job is running on it, and its `retry_after` is reached. Several matches: smallest number first. |
 | `priorityPR` | The PR is open, belongs to a ticket whose labels include one of `priority_labels`, has no label `needs-human`, and no job is running for it. Several matches: in turn, smallest PR number first. |
 | `prioritySubissue` | Ready for the agent, has a parent issue (an epic) with a valid branch name and not `needs-human`, and the ticket carries one of `priority_labels`. Several matches: smallest number first. |
 | `priorityMainIssue` | Ready for the agent, has neither parent nor sub-issues, and carries one of `priority_labels`. Several matches: smallest number first. |
@@ -85,6 +91,7 @@ The jobs take care of everything else themselves:
 | Node | Effect |
 |---|---|
 | `updateWorkflowChart` | Proposes the drawn workflow picture on the branch `ticketloop/flows` (`FLOWS.md`, `FLOWS.html`, `mermaid.min.js`) and keeps exactly one PR open for it, which a human merges. If the picture on the integration branch is already current, PR and branch are removed again. |
+| `triageSentry` | Starts `sentry-triage`: the triager reads the Sentry issue's latest event, scrubbed of personal data, and the code. A defect becomes a fix ticket (`## Observed`, `## Expected`, the Sentry data, `type: fix`) with `sentry.labels` and `agent:ready`; noise is archived in Sentry until it escalates, and the ticket is closed as not planned with `sentry:noise`. Without a verdict the ticket gets `needs-human`. |
 | `implementPrioritySubissue` | Starts `implement-subissue`, as for a non-priority sub-issue; the job takes the next free slot before all other work. |
 | `implementPriorityMainIssue` | Starts `implement-issue`, as for a non-priority main issue; the job takes the next free slot before all other work. |
 | `finishEpic` | Starts `epic-finish`: the epic PR is opened only after refactoring and the hard gate. On the epic, `finish_attempts` goes up; after two attempts without a PR it gets `needs-human`. |

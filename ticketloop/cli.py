@@ -213,6 +213,7 @@ def _job(core: config_module.CoreConfig, name: str, kind: str, target: int, extr
         "review": lambda: flows.review(ctx, target),
         "pr-describe": lambda: flows.pr_describe(ctx, target),
         "live-review": lambda: flows.live_review(ctx, target),
+        "sentry-triage": lambda: flows.sentry_triage(ctx, target),
     }
     started, crashed = time.time(), False
     observe.emit(

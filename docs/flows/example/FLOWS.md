@@ -72,7 +72,12 @@ flowchart LR
     updateWorkflowChart --> cleanup
 
     cleanup[["Cleanup"]]
-    cleanup --> priorityPR
+    cleanup --> sentryTriage
+
+    sentryTriage{"Open issue from Sentry<br/>waiting for triage?"}
+    triageSentry("Triage Sentry issue: Job sentry-triage")
+    sentryTriage -. yes .-> triageSentry
+    sentryTriage -. no .-> priorityPR
 
     priorityPR{"Open PR of a ticket<br/>with a priority label?"}
     workPriorityPR[["Handle PR"]]
@@ -111,13 +116,14 @@ flowchart LR
     openMainIssue -. yes .-> implementMainIssue
     openMainIssue -. no .-> nothing
     nothing(("Nothing to do"))
+    click triageSentry "#sentry-triage" "sentry-triage"
     click implementPrioritySubissue "#implement-subissue" "implement-subissue"
     click implementPriorityMainIssue "#implement-issue" "implement-issue"
     click finishEpic "#epic-finish" "epic-finish"
     click implementSubissue "#implement-subissue" "implement-subissue"
     click implementMainIssue "#implement-issue" "implement-issue"
-    class workflowChanges,priorityPR,prioritySubissue,priorityMainIssue,openPR,epicToFinish,openSubissues,openMainIssue ask
-    class implementPrioritySubissue,implementPriorityMainIssue,finishEpic,implementSubissue,implementMainIssue job
+    class workflowChanges,sentryTriage,priorityPR,prioritySubissue,priorityMainIssue,openPR,epicToFinish,openSubissues,openMainIssue ask
+    class triageSentry,implementPrioritySubissue,implementPriorityMainIssue,finishEpic,implementSubissue,implementMainIssue job
     class updateWorkflowChart action
     class cleanup,workPriorityPR,workPR foreign
     class nothing ended
@@ -136,6 +142,7 @@ The jobs take care of everything else themselves:
 | Node | Conditions |
 |---|---|
 | `workflowChanges` | The workflow picture that the core draws with the project's configuration differs from the one on the integration branch, or an outdated proposal (branch and PR) is still open. |
+| `sentryTriage` | The project has a `sentry` section and a Sentry token. The issue is open, carries `sentry:triage` (the Sentry intake opened it, `ticketloop/sentry_sync.py`), is not `agent:running` or `needs-human`, no job is running on it, and its `retry_after` is reached. Several matches: smallest number first. |
 | `priorityPR` | The PR is open, belongs to a ticket whose labels include one of `priority_labels`, has no label `needs-human`, and no job is running for it. Several matches: in turn, smallest PR number first. |
 | `prioritySubissue` | Ready for the agent, has a parent issue (an epic) with a valid branch name and not `needs-human`, and the ticket carries one of `priority_labels`. Several matches: smallest number first. |
 | `priorityMainIssue` | Ready for the agent, has neither parent nor sub-issues, and carries one of `priority_labels`. Several matches: smallest number first. |
@@ -149,6 +156,7 @@ The jobs take care of everything else themselves:
 | Node | Effect |
 |---|---|
 | `updateWorkflowChart` | Proposes the drawn workflow picture on the branch `ticketloop/flows` (`FLOWS.md`, `FLOWS.html`, `mermaid.min.js`) and keeps exactly one PR open for it, which a human merges. If the picture on the integration branch is already current, PR and branch are removed again. |
+| `triageSentry` | Starts `sentry-triage`: the triager reads the Sentry issue's latest event, scrubbed of personal data, and the code. A defect becomes a fix ticket (`## Observed`, `## Expected`, the Sentry data, `type: fix`) with `sentry.labels` and `agent:ready`; noise is archived in Sentry until it escalates, and the ticket is closed as not planned with `sentry:noise`. Without a verdict the ticket gets `needs-human`. |
 | `implementPrioritySubissue` | Starts `implement-subissue`, as for a non-priority sub-issue; the job takes the next free slot before all other work. |
 | `implementPriorityMainIssue` | Starts `implement-issue`, as for a non-priority main issue; the job takes the next free slot before all other work. |
 | `finishEpic` | Starts `epic-finish`: the epic PR is opened only after refactoring and the hard gate. On the epic, `finish_attempts` goes up; after two attempts without a PR it gets `needs-human`. |
@@ -167,6 +175,7 @@ The jobs take care of everything else themselves:
 
 | Node | Job | Models | Counters | Time limit | Chaining | Container |
 |---|---|---|---|---|---|---|
+| `triageSentry` | `sentry-triage` | triager `claude/opus` | `retry_after` | 9 h | none | `sentry-triage` |
 | `implementPrioritySubissue` | `implement-subissue` | implementer `opencode/opencode-go/deepseek-v4.1-flash` (label `ui`: `opencode/opencode-go/qwen3.7-plus (high)`), fixer `opencode/opencode-go/deepseek-v4.1-flash` (label `ui`: `opencode/opencode-go/qwen3.7-plus (high)`) | none | 9 h | none | `sync` → `implement` |
 | `implementPriorityMainIssue` | `implement-issue` | implementer `opencode/opencode-go/deepseek-v4.1-flash` (label `ui`: `opencode/opencode-go/qwen3.7-plus (high)`), fixer `opencode/opencode-go/deepseek-v4.1-flash` (label `ui`: `opencode/opencode-go/qwen3.7-plus (high)`), branch_reviewer `claude/opus` | none | 18 h | two agent steps in one container | `implement` → `branch-review` |
 | `finishEpic` | `epic-finish` | branch_reviewer `claude/opus`, fixer `opencode/opencode-go/deepseek-v4.1-flash` (label `ui`: `opencode/opencode-go/qwen3.7-plus (high)`) | `finish_attempts` | 9 h | none | `branch-review` |
@@ -486,6 +495,7 @@ The diagrams show the **functional** flow. Technical errors and bookkeeping (cou
 | `review` | Handle PR: Agent review | no (read only) |
 | `pr-describe` | Handle PR: PR description missing | no (only writes the PR text) |
 | `live-review` | Handle PR: Live review | no (read only) |
+| `sentry-triage` | Tick: Sentry triage | no (read only; edits the ticket and Sentry) |
 
 Also: the **Frame** that every job shares, the **Hard gate** that all jobs that change code use, and at the end the **actions** without a slot.
 
@@ -541,6 +551,7 @@ Applies to **all** jobs: in the container, the respective state is cloned and th
 | `review` | Status `agent-review: pending` ("Reviewer running"). Checkout of the head. | nothing; the status on the head is the result |
 | `pr-describe` | Checkout of the head, without installation. | Marker: `described` = `true`. The header line `Closes #n` or `Epic #n` and the provenance block stay in the new text. |
 | `live-review` | Marker: `live[Head]` = `running`, `live_attempts[Head]` + 1. Checkout of the head. | Marker: `live[Head]` = `pass` or `fail`. |
+| `sentry-triage` | Read the Sentry issue and its latest event, scrubbed of personal data. Checkout of the integration branch, without installation. | Remove `sentry:noise` and `sentry:synced` (a ticket triaged again). |
 
 ### Hard gate
 
@@ -1074,6 +1085,45 @@ flowchart TB
 Notes:
 - A live review without a result or without PASS only sets the red check (`live-verification: failure`). `pipeline-error-fix` takes over the rest up to `needs-human`.
 - `pr-describe` and `live-review` are two jobs. The description comes before the live review, so that the human sees both when deciding on the merge. Because of the chaining (`CHAINS`), they run one after the other in the same container.
+
+### sentry-triage
+
+The triager sorts a Sentry issue that the intake turned into a ticket (`sentry:triage`) into a defect or noise. The project's triage skill (`skills.sentry-triage`) says how.
+
+```mermaid
+%%{init: {"theme": "base", "securityLevel": "loose", "flowchart": {"curve": "linear", "htmlLabels": true}, "themeVariables": {"lineColor": "#3f3f46", "clusterBkg": "#f3faff", "clusterBorder": "#bae6fd"}}}%%
+flowchart TB
+    classDef ask fill:#fef9c3,stroke:#a16207,color:#713f12
+    classDef job fill:#ccfbf1,stroke:#0f766e,color:#134e4a,stroke-width:2px
+    classDef agent fill:#dbeafe,stroke:#1d4ed8,color:#1e3a8a,stroke-width:2px
+    classDef action fill:#ffedd5,stroke:#9a3412,color:#7c2d12,stroke-width:3px
+    classDef handoff fill:#ede9fe,stroke:#6d28d9,color:#4c1d95,stroke-width:3px
+    classDef foreign fill:#f3e8ff,stroke:#7e22ce,color:#581c87
+    classDef ended stroke-width: 3px,fill:#fafafa,stroke:#18181b,color:#18181b
+    start(("Job starts"))
+
+    subgraph container["In container"]
+        triager{{"Triager agent"}}
+    end
+    start --> triager
+
+    triager --> verdictGiven{"Defect or noise?"}
+    verdictGiven -. no .-> failed("Error: no verdict")
+    verdictGiven -. yes .-> isDefect{"Defect?"}
+    isDefect -. yes .-> fixTicket("Make it a fix ticket")
+    isDefect -. no .-> archive("Archive in Sentry, close the ticket")
+    class verdictGiven,isDefect ask
+    class triager agent
+    class start ended
+    style container fill:#e0f2fe,fill-opacity:0.28,stroke:#7dd3fc,stroke-width:1px,stroke-dasharray: 4 3,color:#0369a1
+```
+
+| Node | Effect |
+|---|---|
+| `triager` | Claude Code, read only, reads the scrubbed event, the Sentry data and the code of the integration branch. When in doubt, it is a defect. |
+| `failed` | The job fails: `needs-human` with the output. |
+| `fixTicket` | Rewrites the ticket as a fix ticket (`## Observed`, `## Expected`, optional `## Steps to reproduce`, the Sentry data, `type: fix`), redacted once more. Comments the reason, removes `sentry:triage`, sets `sentry.labels` and `agent:ready`. |
+| `archive` | Archives the Sentry issue until it escalates, comments the reason, sets `sentry:noise` and `sentry:synced`, closes the ticket as not planned. The weekly digest lists it. |
 
 ### Actions
 

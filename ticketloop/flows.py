@@ -35,6 +35,7 @@ from ticketloop import (
     provenance,
     sandbox,
     segment,
+    sentry,
     snapshot,
     workspace,
 )
@@ -1636,3 +1637,93 @@ def live_review(ctx: Context, number: int, *, box: sandbox.Box | None = None) ->
         adopted=subject.adopted,
         ticket_type=subject.ticket_type,
     )
+
+
+# ── sentry-triage ────────────────────────────────────────────────────────────
+
+
+def sentry_triage(ctx: Context, number: int) -> None:
+    """Sort a `sentry:triage` ticket into a defect, which becomes a fix ticket for the loop, or noise, archived in Sentry.
+
+    The triager sees the Sentry issue's latest event scrubbed (sentry.scrub); the ticket gets technical data and
+    what the triager wrote, redacted once more (ADR-0014)."""
+    config, github = ctx.config, ctx.github
+    ticket = github.issue(number)
+    issue_id = sentry.linked_id(ticket.get("body"))
+    if issue_id is None:
+        raise CommandError(["sentry-triage"], 1, f"#{number} names no Sentry issue (no `<!-- sentry:<id> -->` line)")
+    client = sentry.Sentry(config.spec.sentry.url, config.spec.sentry.org, config.sentry_token)
+    issue = client.issue(issue_id)
+    event = client.latest_event(issue_id)
+    technical = sentry.technical(issue, event)
+    me = github.me()
+    comments = [
+        f"{comment['user']['login']}: {comment.get('body', '').strip()}"
+        for comment in github.issue_comments(number)
+        if comment.get("user", {}).get("login") != me and github.trusts(comment.get("user", {}).get("login", ""))
+    ]
+    log_path = ctx.log_path(f"triage-{issue_key(number)}")
+    outcome = run_in_container(
+        ctx,
+        kind="sentry-triage",
+        key=f"triage-{issue_key(number)}",
+        job_id=f"sentry-triage.{issue_key(number)}",
+        inputs={
+            "title": sentry.redact(str(issue.get("title") or "")),
+            "technical": technical,
+            "event": sentry.event_text(event),
+            "comments": "\n\n".join(comments),
+        },
+        log_path=log_path,
+        take_commits=False,
+    )
+    if outcome.kind == "rate-limit":
+        github.update_marker(number, retry_after=_pause_models(ctx, "sentry-triage"))
+        ctx.result = "⏸️ model quota exhausted"
+        return
+    verdict = outcome.verdict or {}
+    if not outcome.ok or verdict.get("verdict") not in ("defect", "noise"):
+        raise CommandError(["runner", "sentry-triage"], 1, f"{outcome.kind}: {outcome.detail}")
+    reason = sentry.redact(str(verdict.get("reason") or "").strip())
+    for stale in (sentry.NOISE, sentry.SYNCED):
+        github.remove_label(number, stale)
+    if verdict["verdict"] == "noise":
+        client.archive(issue_id)
+        github.comment(number, f"🔕 **Sentry triage: noise** (run `{ctx.run_id}`). Archived in Sentry until it escalates.\n\n{reason}")
+        github.add_labels(number, sentry.NOISE, sentry.SYNCED)
+        github.remove_label(number, sentry.TRIAGE)
+        github.close_not_planned(number)
+        ctx.result = "🔕 noise, archived in Sentry"
+        return
+    github.edit_issue(number, title=_defect_title(verdict, ticket), body=defect_body(ticket.get("body") or "", verdict, technical))
+    github.comment(number, f"🐞 **Sentry triage: defect** (run `{ctx.run_id}`). The loop fixes it.\n\n{reason}")
+    github.remove_label(number, sentry.TRIAGE)
+    github.add_labels(number, *config.spec.sentry.labels, READY)
+    ctx.result = "🐞 defect, ready for the loop"
+
+
+def _defect_title(verdict: dict[str, Any], ticket: dict[str, Any]) -> str:
+    title = sentry.redact(" ".join(str(verdict.get("title") or "").split()))[:120]
+    return title or str(ticket.get("title") or "")
+
+
+def defect_body(body: str, verdict: dict[str, Any], technical: str) -> str:
+    """The fix ticket a defect becomes (TICKET_CONTRACT `fix`): the triager's text, the Sentry data, the link kept."""
+    found = re.search(r"<!-- sentry:[^>]*-->", body)
+    link = found.group(0) if found else ""
+    history = [line for line in body.splitlines() if line.startswith("This Sentry issue ")]
+
+    def text(key: str) -> str:
+        return sentry.redact(str(verdict.get(key) or "").strip())
+
+    parts = [
+        link,
+        "## Observed",
+        text("observed") or "See the Sentry data below.",
+        "## Expected",
+        text("expected") or "The error no longer occurs.",
+    ]
+    if text("steps"):
+        parts += ["## Steps to reproduce", text("steps")]
+    parts += ["## Sentry", "\n\n".join([*history, technical]), "## Agent", "- type: fix"]
+    return "\n\n".join(part for part in parts if part) + "\n"

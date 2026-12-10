@@ -496,6 +496,28 @@ def pr_describe(job: Job, payload: dict[str, Any]) -> Ran:
     return Ran(result, {"written": written, "verdict": last_json_block(result.output) or {}})
 
 
+def sentry_triage(job: Job, payload: dict[str, Any]) -> Ran:
+    """A Sentry issue sorted into a defect (with its fix ticket) or noise; read-only, the verdict is the answer's JSON block."""
+    i = job.inputs
+    comments = f"\n## What humans said on the ticket\n\n{i['comments']}\n" if i.get("comments") else ""
+    result = job.agents.run(
+        role="triager",
+        prompt=prompt(
+            "sentry-triage",
+            repo=job.repo,
+            base=job.develop,
+            title=i["title"],
+            technical=i["technical"],
+            event=i["event"],
+            comments=comments,
+            skill=skills.instruction(job, "sentry-triage"),
+        ),
+        workspace=job.work,
+        read_only=True,
+    )
+    return Ran(result, {"verdict": last_json_block(result.output) or {}})
+
+
 TASKS: dict[str, Callable[[Job, dict[str, Any]], Ran]] = {
     "implement": implement,
     "review": review,
@@ -506,4 +528,5 @@ TASKS: dict[str, Callable[[Job, dict[str, Any]], Ran]] = {
     "fix": fix,
     "live-verify": live_verify,
     "pr-describe": pr_describe,
+    "sentry-triage": sentry_triage,
 }

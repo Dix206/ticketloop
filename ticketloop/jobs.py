@@ -103,6 +103,7 @@ COUNTERS: dict[str, tuple[str, ...]] = {
     "review": (),
     "pr-describe": ("described",),
     "live-review": ("live", "live_attempts"),
+    "sentry-triage": ("retry_after",),
 }
 
 # Jobs that always run a second agent step after the first: the refactoring of a standalone task.

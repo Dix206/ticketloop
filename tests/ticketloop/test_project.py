@@ -483,3 +483,22 @@ class IntegrationBranch(unittest.TestCase):
             caught.exception.problems,
             ["skills.live-verify: .claude/skills/loose is neither a file nor a directory with a SKILL.md on HEAD"],
         )
+
+
+class Sentry(unittest.TestCase):
+    def test_sentry_needs_its_triage_skill_and_names_org_and_projects_together(self):
+        found = problems(MINIMAL + "sentry:\n  org: o\n")
+        self.assertTrue(any("`org` and `projects` go together" in problem for problem in found), found)
+        found = problems(MINIMAL + "sentry:\n  org: o\n  projects: [web]\n")
+        self.assertTrue(any(problem.startswith("skills.sentry-triage") for problem in found), found)
+
+    def test_a_sentry_section_with_its_skill_parses(self):
+        text = MINIMAL.replace("skills:\n", "skills:\n  sentry-triage: skills/triage\n") + (
+            "sentry:\n  url: https://de.sentry.io/\n  org: o\n  projects: [web, api]\n  backlog_per_day: 3\n  labels: [bug]\n"
+        )
+        spec = project.loads(text).sentry
+        self.assertEqual(
+            spec, project.SentrySpec(url="https://de.sentry.io", org="o", projects=("web", "api"), backlog_per_day=3, labels=("bug",))
+        )
+        self.assertTrue(spec.enabled)
+        self.assertFalse(project.loads(MINIMAL).sentry.enabled)

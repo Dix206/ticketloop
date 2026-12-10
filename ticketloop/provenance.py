@@ -36,6 +36,7 @@ LABELS = {
     "pr-describe": "PR description",
     "live-review": "Live verification",
     "epic-finish": "branch-review",
+    "sentry-triage": "Sentry triage",
 }
 # Jobs whose entry belongs to an epic issue, whatever PR they leave behind.
 EPIC_KINDS = frozenset({"epic-finish"})

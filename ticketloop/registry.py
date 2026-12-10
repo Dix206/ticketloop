@@ -33,9 +33,14 @@ class Entry:
     # Read `.ticketloop/` from this directory instead of the integration branch: for trying a
     # configuration (`tick --dry-run`) before it is merged. Never for a project in production.
     config_dir: Path | None = None
+    # The Sentry auth token for this project's `sentry` section (sentry.py); None: no Sentry intake.
+    sentry_token_file: Path | None = None
 
     def token(self) -> str:
         return self.token_file.read_text(encoding="utf-8").strip()
+
+    def sentry_token(self) -> str:
+        return self.sentry_token_file.read_text(encoding="utf-8").strip() if self.sentry_token_file else ""
 
 
 def parse(data: Any, source: str) -> Entry:
@@ -54,6 +59,7 @@ def parse(data: Any, source: str) -> Entry:
     identity.done()
     run_env = reader.str_("run_env_file")
     config_dir = reader.str_("config_dir")
+    sentry_token_file = reader.str_("sentry_token_file")
     entry = Entry(
         name=name,
         repo=repo,
@@ -65,6 +71,7 @@ def parse(data: Any, source: str) -> Entry:
         enabled=reader.bool_("enabled", True),
         run_env_file=Path(run_env) if run_env else None,
         config_dir=Path(config_dir) if config_dir else None,
+        sentry_token_file=Path(sentry_token_file) if sentry_token_file else None,
     )
     reader.done()
     if problems:
