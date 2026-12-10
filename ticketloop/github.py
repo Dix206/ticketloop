@@ -5,6 +5,7 @@ from __future__ import annotations
 import base64
 import json
 import re
+import time
 from collections.abc import Sequence
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -73,6 +74,19 @@ mutation($id: ID!) {
 """
 
 
+# GitHub's own outages: 503 means the request was not served, so it is retried whatever it does; a 502 or 504 may
+# have been served after all, so only a read is retried. Without this one hiccup crashes the job into needs-human.
+_UNAVAILABLE = re.compile(r"HTTP 503\b|No server is currently available")
+_GATEWAY = re.compile(r"HTTP 50[24]\b")
+RETRY_DELAYS = (5, 20)
+
+
+def _transient(cmd: Sequence[str], output: str) -> bool:
+    if _UNAVAILABLE.search(output):
+        return True
+    return bool(_GATEWAY.search(output)) and list(cmd[:4]) == ["gh", "api", "-X", "GET"]
+
+
 def _items(data: Any, key: str) -> list[dict[str, Any]]:
     """The `key` list of an object endpoint, whether `--paginate` returned one page or several."""
     pages = data if isinstance(data, list) else [data or {}]
@@ -98,6 +112,14 @@ class GitHub:
 
     def _run(self, cmd: list[str], **kwargs: Any) -> Any:
         env = {"GH_TOKEN": self.token} if self.token else None
+        for delay in RETRY_DELAYS:
+            try:
+                return run(cmd, env=env, **kwargs)
+            except CommandError as error:
+                if not _transient(cmd, error.output):
+                    raise
+                log(f"github unavailable, retrying in {delay}s: {' '.join(cmd[:4])} ...")
+                time.sleep(delay)
         return run(cmd, env=env, **kwargs)
 
     # ── transport ────────────────────────────────────────────────────────────
