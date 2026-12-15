@@ -35,15 +35,51 @@ def _issue(raw: dict[str, Any]) -> Issue:
         title=raw.get("title", ""),
         body=raw.get("body") or "",
         labels=frozenset(label["name"] for label in raw.get("labels", [])),
+        issue_type=issue_type_of(raw),
     )
 
 
-def _is_epic(issue: Issue) -> bool:
-    try:
-        contract.parse_epic_branch(issue.body)
-    except contract.ContractError:
-        return "- epic:" in issue.body
-    return True
+def issue_type_of(raw: dict[str, Any] | None) -> str:
+    """The name of an issue's GitHub issue type; empty when it has none."""
+    value = (raw or {}).get("type")
+    return str(value.get("name") or "") if isinstance(value, dict) else ""
+
+
+_UNCHECKED = object()
+
+
+def parse(config: Config, raw: dict[str, Any], *, parent: dict[str, Any] | None | object = _UNCHECKED) -> contract.TicketContract:
+    """An issue's ticket contract by the project's strategy; `parent` given (None: it has none), its place is checked too."""
+    issue_type = issue_type_of(raw)
+    if parent is not _UNCHECKED:
+        contract.check_parent(issue_type, issue_type_of(parent) if isinstance(parent, dict) else None)
+    body, number = raw.get("body"), raw.get("number")
+    return contract.parse_ticket(
+        body if isinstance(body, str) else "",
+        config.spec.contract,
+        config.spec.ticket_types,
+        config.hotfix_bases,
+        issue_type=issue_type,
+        labels=_label_names(raw.get("labels")),
+        number=number if isinstance(number, int) else None,
+    )
+
+
+def _label_names(labels: Any) -> frozenset[str]:
+    if not isinstance(labels, list):
+        return frozenset()
+    return frozenset(str(label["name"]) for label in labels if isinstance(label, dict) and "name" in label)
+
+
+def _raw(issue: Issue) -> dict[str, Any]:
+    """An Issue back in GitHub's shape, for parse()."""
+    return {
+        "number": issue.number,
+        "title": issue.title,
+        "body": issue.body,
+        "labels": [{"name": name} for name in issue.labels],
+        "type": {"name": issue.issue_type} if issue.issue_type else None,
+    }
 
 
 def _epic_branch(issue: Issue) -> tuple[str | None, str | None]:
@@ -183,7 +219,7 @@ def build(github: GitHub, config: Config, live_jobs: frozenset[str]) -> Snapshot
     open_issues = [_issue(raw) for raw in github.open_issues()]
     open_numbers = {issue.number for issue in open_issues}
     labels_by_number = {issue.number: issue.labels for issue in open_issues}
-    epic_issues = [issue for issue in open_issues if _is_epic(issue)]
+    epic_issues = [issue for issue in open_issues if issue.is_epic]
     epic_by_branch: dict[str, Issue] = {}
     for issue in epic_issues:
         branch, _ = _epic_branch(issue)
@@ -247,12 +283,12 @@ def build(github: GitHub, config: Config, live_jobs: frozenset[str]) -> Snapshot
         # A ticket the Sentry intake opened is in the snapshot for its triage (rules.sentry_triage_tickets).
         if not issue.labels & {READY, RUNNING, sentry.TRIAGE} or issue.number in epic_branches:
             continue
+        parent = github.parent(issue.number)
         parsed, error = None, None
         try:
-            parsed = contract.parse_ticket(issue.body, config.spec.contract, config.spec.ticket_types, config.hotfix_bases)
+            parsed = parse(config, _raw(issue), parent=parent)
         except contract.ContractError as exc:
             error = str(exc)
-        parent = github.parent(issue.number)
         epic_number: int | None = parent["number"] if parent else None
         epic_needs_human = False
         if parent is not None and epic_number is not None:
@@ -320,7 +356,13 @@ def build(github: GitHub, config: Config, live_jobs: frozenset[str]) -> Snapshot
 
 def to_json(snap: Snapshot) -> dict[str, Any]:
     def issue(value: Issue) -> dict[str, Any]:
-        return {"number": value.number, "title": value.title, "body": value.body, "labels": sorted(value.labels)}
+        return {
+            "number": value.number,
+            "title": value.title,
+            "body": value.body,
+            "labels": sorted(value.labels),
+            "issue_type": value.issue_type,
+        }
 
     def pull_request(value: PullRequest) -> dict[str, Any]:
         data = dataclasses.asdict(value)
@@ -369,7 +411,13 @@ def to_json(snap: Snapshot) -> dict[str, Any]:
 
 def from_json(data: dict[str, Any]) -> Snapshot:
     def issue(raw: dict[str, Any]) -> Issue:
-        return Issue(number=raw["number"], title=raw["title"], body=raw["body"], labels=frozenset(raw["labels"]))
+        return Issue(
+            number=raw["number"],
+            title=raw["title"],
+            body=raw["body"],
+            labels=frozenset(raw["labels"]),
+            issue_type=raw.get("issue_type", ""),
+        )
 
     def pull_request(raw: dict[str, Any]) -> PullRequest:
         return PullRequest(**{**raw, "labels": frozenset(raw["labels"])})
@@ -433,7 +481,7 @@ def _awaits_hotfix_base(github: GitHub, config: Config, issue: Issue, raw_pr: di
     production: the ticket stays open until the base contains it. Tickets without a base are unaffected.
     """
     try:
-        parsed = contract.parse_ticket(issue.body, config.spec.contract, config.spec.ticket_types, config.hotfix_bases)
+        parsed = parse(config, _raw(issue))
     except contract.ContractError:
         return False
     if not parsed.base:

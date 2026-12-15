@@ -5,7 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Any
 
-from ticketloop.contract import TicketContract, task_branch
+from ticketloop.contract import EPIC, JOURNEY_LABEL, TicketContract, task_branch
 
 READY = "agent:ready"
 RUNNING = "agent:running"
@@ -22,6 +22,7 @@ LABELS = {
     NEEDS_HUMAN: ("b60205", "A human has to step in; see the comment that says why"),
     READY_FOR_MERGE: ("0e8a16", "Pipeline, review and live review are done on this head; merging is a human's call"),
     UNVERIFIED: ("d93f0b", "A fix whose defect was never reproduced: a human released the suspected fix"),
+    JOURNEY_LABEL: ("5319e7", "The journey Task of an epic: writes the epic's journeys after every other task"),
 }
 
 REVIEW_CONTEXT = "agent-review"
@@ -58,6 +59,12 @@ class Issue:
     title: str
     body: str
     labels: frozenset[str]
+    # GitHub's issue type (contract.ISSUE_TYPES); empty when the issue has none.
+    issue_type: str = ""
+
+    @property
+    def is_epic(self) -> bool:
+        return self.issue_type == EPIC
 
 
 @dataclass(frozen=True)
@@ -80,7 +87,8 @@ class Ticket:
     @property
     def branch(self) -> str:
         ticket_type = self.contract.type if self.contract else "impl"
-        return task_branch(self.issue.number, self.issue.title, ticket_type, self.epic_branch)
+        prepared = self.contract.branch if self.contract else ""
+        return task_branch(self.issue.number, self.issue.title, ticket_type, self.epic_branch, prepared)
 
 
 @dataclass(frozen=True)

@@ -305,8 +305,8 @@ def _continue(ctx: Context, after: str, read: Callable[[], Any], then: Callable[
         ctx.result = f"{first} → {ctx.result}"
 
 
-def _parse(config: Config, body: str) -> contract.TicketContract:
-    return contract.parse_ticket(body, config.spec.contract, config.spec.ticket_types, config.hotfix_bases)
+def _parse(config: Config, raw: dict[str, Any]) -> contract.TicketContract:
+    return snapshot.parse(config, raw)
 
 
 def _labels_of(raw: dict[str, Any] | None) -> frozenset[str]:
@@ -323,8 +323,8 @@ def _ticket_of(
     config: Config, github: GitHub, number: int
 ) -> tuple[dict[str, Any], contract.TicketContract, str | None, dict[str, Any] | None]:
     raw = github.issue(number)
-    parsed = _parse(config, raw.get("body") or "")
     parent = github.parent(number)
+    parsed = snapshot.parse(config, raw, parent=parent)
     epic = github.issue(parent["number"]) if parent else None
     epic_branch = contract.parse_epic_branch(epic.get("body") or "") if epic else None
     return raw, parsed, epic_branch, epic
@@ -452,7 +452,7 @@ def _implement(ctx: Context, number: int, *, subissue: bool) -> None:
         epic = None
     # A ticket that names a base (`- base: main`) is an urgent fix: its branch and PR go there.
     base = epic_branch or parsed.base or config.develop
-    branch = contract.task_branch(number, raw["title"], parsed.type, epic_branch)
+    branch = contract.task_branch(number, raw["title"], parsed.type, epic_branch, parsed.branch)
     kind = "implement-subissue" if subissue else "implement-issue"
     key = issue_key(number)
     job_id = f"{kind}.{key}"
@@ -490,6 +490,11 @@ def _implement(ctx: Context, number: int, *, subissue: bool) -> None:
             "epic_number": epic["number"] if epic else None,
             "epic_body": (epic.get("body") or "") if epic else "",
         }
+        if parsed.branch and not epic_branch:
+            # A Feature whose spec change was pushed ahead: the run builds on that branch.
+            if not workspace.remote_branch_exists(config, branch):
+                raise CommandError(["implement", str(number)], 1, f"the prepared branch `{branch}` of #{number} does not exist")
+            inputs["start"] = f"origin/{branch}"
         if resume and workspace.remote_branch_exists(config, branch):
             me = github.me()
             inputs["start"] = f"origin/{branch}"
@@ -766,7 +771,7 @@ def _review_subject(
     raw_issue = github.issue(issue)
     issue_text = f"{raw_issue.get('title', '')}\n\n{raw_issue.get('body') or ''}"
     try:
-        parsed = _parse(config, raw_issue.get("body") or "")
+        parsed = _parse(config, raw_issue)
     except contract.ContractError:
         return "impl", "(see the issue)", issue_text
     reqs = ", ".join(parsed.reqs)
@@ -901,7 +906,7 @@ def _claims_of(config: Config, github: GitHub, issue: int | None) -> str:
     if issue is None:
         return ""
     try:
-        return ", ".join(_parse(config, github.issue(issue).get("body") or "").scenarios)
+        return ", ".join(_parse(config, github.issue(issue)).scenarios)
     except contract.ContractError:
         return ""  # an epic is no ticket: it claims nothing of its own
 
@@ -910,11 +915,8 @@ def _type_of(config: Config, github: GitHub, issue: int | None) -> str:
     """The ticket's type for the gate; empty when it cannot be read."""
     if issue is None:
         return ""
-    body = github.issue(issue).get("body")
-    if not isinstance(body, str):
-        return ""
     try:
-        return _parse(config, body).type
+        return _parse(config, github.issue(issue)).type
     except contract.ContractError:
         return ""
 
@@ -1284,7 +1286,7 @@ def _deliverables_of_subs(config: Config, github: GitHub, epic: int) -> list[str
     items: list[str] = []
     for sub in github.sub_issues(epic):
         try:
-            parsed = _parse(config, sub.get("body") or "")
+            parsed = _parse(config, sub)
         except contract.ContractError:
             continue
         items += list(parsed.scenarios) or [f"#{sub['number']}: {criterion}" for criterion in parsed.criteria]
@@ -1364,9 +1366,10 @@ def _ticket_deliverables(config: Config, github: GitHub, issue: int | None) -> t
     """What the ticket behind a standalone PR had to deliver, and its body."""
     if issue is None:
         return [], ""
-    body = github.issue(issue).get("body") or ""
+    raw = github.issue(issue)
+    body = raw.get("body") or ""
     try:
-        return list(_parse(config, body).deliverables), body
+        return list(_parse(config, raw).deliverables), body
     except contract.ContractError:
         return [], body
 
@@ -1696,6 +1699,7 @@ def sentry_triage(ctx: Context, number: int) -> None:
         ctx.result = "🔕 noise, archived in Sentry"
         return
     github.edit_issue(number, title=_defect_title(verdict, ticket), body=defect_body(ticket.get("body") or "", verdict, technical))
+    github.set_issue_type(number, contract.BUG)
     github.comment(number, f"🐞 **Sentry triage: defect** (run `{ctx.run_id}`). The loop fixes it.\n\n{reason}")
     github.remove_label(number, sentry.TRIAGE)
     github.add_labels(number, *config.spec.sentry.labels, READY)
@@ -1708,7 +1712,7 @@ def _defect_title(verdict: dict[str, Any], ticket: dict[str, Any]) -> str:
 
 
 def defect_body(body: str, verdict: dict[str, Any], technical: str) -> str:
-    """The fix ticket a defect becomes (TICKET_CONTRACT `fix`): the triager's text, the Sentry data, the link kept."""
+    """The fix ticket a defect becomes (a Bug, contract.py): the triager's text, the Sentry data, the link kept."""
     found = re.search(r"<!-- sentry:[^>]*-->", body)
     link = found.group(0) if found else ""
     history = [line for line in body.splitlines() if line.startswith("This Sentry issue ")]
@@ -1725,5 +1729,5 @@ def defect_body(body: str, verdict: dict[str, Any], technical: str) -> str:
     ]
     if text("steps"):
         parts += ["## Steps to reproduce", text("steps")]
-    parts += ["## Sentry", "\n\n".join([*history, technical]), "## Agent", "- type: fix"]
+    parts += ["## Sentry", "\n\n".join([*history, technical])]
     return "\n\n".join(part for part in parts if part) + "\n"

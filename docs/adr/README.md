@@ -19,3 +19,4 @@ Consequences. A superseded record stays and names its successor.
 | [0012](0012-project-skills-per-task-from-the-integration-branch.md)  | Project skills per agent task, read from the integration branch          |
 | [0013](0013-fix-tickets-name-their-evidence.md)                     | Fix tickets name their evidence; an unproven fix waits for a human        |
 | [0014](0014-sentry-issues-become-tickets.md)                         | Sentry issues become tickets; their outcome goes back to Sentry           |
+| [0015](0015-the-issue-type-says-what-a-ticket-is.md)                | The issue type says what a ticket is; the body holds only data            |

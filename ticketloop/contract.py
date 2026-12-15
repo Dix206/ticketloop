@@ -1,16 +1,30 @@
 """The ticket contract: what an issue must contain for the supervisor to pick it up.
 
 Written by the project's ticket skill; which format applies is the project's `contract`
-strategy (project.yaml). Both formats share the `## Agent` section with the ticket type.
+strategy (project.yaml).
+
+**The issue type says what a ticket is** (ADR-0015). GitHub's issue type, set per organization,
+decides the ticket type; the body never names it. ISSUE_TYPES maps them:
+
+    Epic          the container of tasks, never a ticket itself (`- branch: epic/<slug>`)
+    Task          a sub-issue of an epic: `impl`, or `journey` with the label `journey`
+    Feature       a small feature on its own, no epic: `impl` into the integration branch
+    Bug           `fix`
+    Refactor      `refactor`
+    Maintenance   `security` (the core's maintenance type: upgrades and findings)
+
+A Task needs an epic as its parent, a Feature and an Epic must not have one.
+
+`## Agent` holds the data a type needs, and nothing else; a ticket without such data may leave it out.
 
 `req-ids`: the ticket names scenarios of the project's spec by ID::
 
     ## Agent
 
-    - type: impl            # impl | journey | fix | security | refactor
     - reqs: REQ-FOO-001-S1, REQ-FOO-001-S2
     - e2e-reqs: REQ-FOO-002-S1   # impl only: implemented here, proven by the epic's journey
     - base: main            # optional, only a branch from `branches.hotfix_bases`
+    - branch: feature/42-dark-mode   # optional, Feature only: the prepared branch the run continues on
 
     A `fix`, `security` or `refactor` ticket needs no REQ-IDs: maintenance work implements no requirement.
     Its `## Acceptance criteria` (at least one `- [ ]`) are the contract the reviewer judges against.
@@ -19,7 +33,7 @@ strategy (project.yaml). Both formats share the `## Agent` section with the tick
     endpoint, a seed); its `## Acceptance criteria` are then the contract, as in the
     `acceptance-criteria` format. A `journey` ticket always needs REQ-IDs.
 
-    Epic body: `## Agent` with `- epic: epic/<slug>`, and `## Journeys` (the journey list).
+    Epic body: `## Agent` with `- branch: epic/<slug>`, and `## Journeys` (the journey list).
 
 `acceptance-criteria`: the ticket lists what must hold::
 
@@ -28,13 +42,13 @@ strategy (project.yaml). Both formats share the `## Agent` section with the tick
     - [ ] <criterion>
     - [ ] (live) <criterion only meaningfully provable in the running app>
 
-    ## Agent
+    ## Agent                 # only when a field is needed
 
-    - type: impl            # impl | fix | security | refactor
     - base: main            # optional, only a branch from `branches.hotfix_bases`
+    - branch: feature/42-dark-mode   # optional, Feature only
 
     Epic body: the PRD, `## Live verification` (the flows to drive at the epic's end), and
-    `## Agent` with `- epic: epic/<slug>`.
+    `## Agent` with `- branch: epic/<slug>`.
 
 Defect report, in both formats: a `fix` ticket without acceptance criteria describes its defect::
 
@@ -74,6 +88,28 @@ _FIELD = re.compile(r"^\s*[-*]\s*([a-z0-9-]+)\s*:\s*(.+?)\s*$", re.MULTILINE)
 _REQ = re.compile(r"REQ-[A-Z0-9-]+")
 _CHECKBOX = re.compile(r"^\s*[-*]\s*\[[ xX]\]\s*(.+?)\s*$", re.MULTILINE)
 _EPIC = re.compile(r"^epic/[a-z0-9][a-z0-9-]*$")
+# A prepared branch of a Feature: the ticket's own number, then a slug.
+_FEATURE_BRANCH = re.compile(r"^feature/(\d+)-[a-z0-9][a-z0-9-]*$")
+
+# GitHub's issue types (per organization) and the ticket type each one is; `Epic` is no ticket.
+EPIC = "Epic"
+TASK = "Task"
+FEATURE = "Feature"
+BUG = "Bug"
+REFACTOR = "Refactor"
+MAINTENANCE = "Maintenance"
+ISSUE_TYPES = {TASK: "impl", FEATURE: "impl", BUG: "fix", REFACTOR: "refactor", MAINTENANCE: "security"}
+# Every issue type the loop needs in the repository's organization, with what it is for (bootstrap checks them).
+REQUIRED_ISSUE_TYPES = {
+    EPIC: "A large feature: the container of its tasks, never implemented itself",
+    TASK: "A sub-issue of an epic",
+    FEATURE: "A small feature in one ticket, its spec change prepared on its branch",
+    BUG: "A defect, reported by a person or from Sentry",
+    REFACTOR: "A restructuring that keeps the behaviour",
+    MAINTENANCE: "An upgrade, maintenance work or a security finding",
+}
+# A Task with this label is the epic's journey ticket.
+JOURNEY_LABEL = "journey"
 _BRANCH = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._/-]*$")
 
 
@@ -93,6 +129,8 @@ class TicketContract:
     # The branch the ticket's PR goes into instead of the integration branch (an urgent fix
     # against a `branches.hotfix_bases` branch); empty: the usual base.
     base: str = ""
+    # A Feature's prepared branch (its spec change is on it); empty: the branch is derived from the title.
+    branch: str = ""
 
     @property
     def scenarios(self) -> tuple[str, ...]:
@@ -112,8 +150,6 @@ def section(body: str, heading: str) -> str:
 
 
 def _fields(body: str) -> dict[str, str]:
-    if not re.search(r"^##\s+Agent\s*$", body or "", re.MULTILINE | re.IGNORECASE):
-        raise ContractError("section '## Agent' is missing")
     fields: dict[str, str] = {}
     for key, value in _FIELD.findall(section(body, "Agent")):
         fields[key.lower()] = value.split("#", 1)[0].strip()
@@ -137,13 +173,52 @@ def _missing_criteria(ticket_type: str) -> str:
     return f"type '{ticket_type}' needs a section '## Acceptance criteria' with at least one `- [ ]` criterion"
 
 
+def ticket_type(issue_type: str, labels: frozenset[str] | set[str] = frozenset()) -> str:
+    """The ticket type an issue type stands for (ISSUE_TYPES); a Task with the label `journey` is the journey ticket."""
+    if issue_type == EPIC:
+        raise ContractError("an Epic is no ticket: its tasks are pulled, it finishes once they are closed")
+    if issue_type not in ISSUE_TYPES:
+        allowed = ", ".join(ISSUE_TYPES)
+        if not issue_type:
+            raise ContractError(f"the issue has no type; set one of {allowed}")
+        raise ContractError(f"issue type must be one of {allowed}, is '{issue_type}'")
+    if JOURNEY_LABEL in labels:
+        if issue_type != TASK:
+            raise ContractError(f"the label `{JOURNEY_LABEL}` marks the journey Task of an epic, not a {issue_type}")
+        return "journey"
+    return ISSUE_TYPES[issue_type]
+
+
+def check_parent(issue_type: str, parent_type: str | None) -> None:
+    """A Task belongs to an Epic, a Feature and an Epic stand alone; a Bug, Refactor or Maintenance ticket may do either.
+
+    `parent_type` is the parent's issue type, None when the issue has no parent.
+    """
+    if parent_type is not None and parent_type != EPIC:
+        raise ContractError(f"the parent of a ticket is an {EPIC}, here it is a '{parent_type or 'issue without type'}'")
+    if issue_type == TASK and parent_type is None:
+        raise ContractError(f"a {TASK} is a sub-issue of an {EPIC}; make it one, or use the type {FEATURE} for a ticket on its own")
+    if issue_type in (FEATURE, EPIC) and parent_type is not None:
+        raise ContractError(f"a {issue_type} has no parent; a ticket of an {EPIC} is a {TASK}")
+
+
 def parse_ticket(
-    body: str, contract: str = REQ_IDS, ticket_types: tuple[str, ...] = TICKET_TYPES, hotfix_bases: tuple[str, ...] = ()
+    body: str,
+    contract: str = REQ_IDS,
+    ticket_types: tuple[str, ...] = TICKET_TYPES,
+    hotfix_bases: tuple[str, ...] = (),
+    *,
+    issue_type: str,
+    labels: frozenset[str] | set[str] = frozenset(),
+    number: int | None = None,
 ) -> TicketContract:
     fields = _fields(body)
-    ticket_type = fields.get("type", "")
-    if ticket_type not in ticket_types:
-        raise ContractError(f"type must be one of {', '.join(ticket_types)}, is '{ticket_type}'")
+    if "type" in fields or "epic" in fields:
+        old = "type" if "type" in fields else "epic"
+        raise ContractError(f"`- {old}:` is gone: the issue type says what the ticket is; remove the line")
+    kind = ticket_type(issue_type, labels)
+    if kind not in ticket_types:
+        raise ContractError(f"a {issue_type} ({kind}) is not one of this project's ticket types ({', '.join(ticket_types)})")
     base = fields.get("base", "")
     if base:
         if not _BRANCH.match(base):
@@ -151,41 +226,54 @@ def parse_ticket(
         if base not in hotfix_bases:
             allowed = ", ".join(hotfix_bases) or "none"
             raise ContractError(f"base '{base}' is not one of the project's hotfix bases ({allowed})")
+    branch = fields.get("branch", "")
+    if branch:
+        if issue_type != FEATURE:
+            raise ContractError(f"only a {FEATURE} names its branch, not a {issue_type}")
+        match = _FEATURE_BRANCH.match(branch)
+        if not match or (number is not None and int(match.group(1)) != number):
+            raise ContractError(f"branch must have the form feature/{number or '<number>'}-<slug>, is '{branch}'")
+        if base:
+            raise ContractError("a Feature with a prepared branch goes into the integration branch, it names no base")
+    return _parse_fields(body, fields, contract, kind, base, branch)
+
+
+def _parse_fields(body: str, fields: dict[str, str], contract: str, kind: str, base: str, branch: str) -> TicketContract:
     if contract == ACCEPTANCE_CRITERIA:
-        criteria = _criteria(body, ticket_type)
+        criteria = _criteria(body, kind)
         if not criteria:
-            if ticket_type == "fix":
-                raise ContractError(_missing_criteria(ticket_type))
+            if kind == "fix":
+                raise ContractError(_missing_criteria(kind))
             raise ContractError("section '## Acceptance criteria' with at least one `- [ ]` criterion is missing")
-        return TicketContract(type=ticket_type, criteria=criteria, base=base)
+        return TicketContract(type=kind, criteria=criteria, base=base, branch=branch)
     reqs = tuple(_REQ.findall(fields.get("reqs", "")))
     e2e_reqs = tuple(_REQ.findall(fields.get("e2e-reqs", "")))
-    if e2e_reqs and ticket_type != "impl":
-        raise ContractError(f"e2e-reqs only exist for type 'impl', not for '{ticket_type}'")
+    if e2e_reqs and kind != "impl":
+        raise ContractError(f"e2e-reqs only exist for type 'impl', not for '{kind}'")
     if overlap := set(reqs) & set(e2e_reqs):
         raise ContractError(f"{', '.join(sorted(overlap))} is under reqs and e2e-reqs; a scenario has exactly one proof")
-    if ticket_type == "journey" and not reqs:
-        raise ContractError("type 'journey' needs at least one REQ-ID under reqs")
-    if ticket_type == "impl" and not reqs + e2e_reqs:
+    if kind == "journey" and not reqs:
+        raise ContractError("a journey Task needs at least one REQ-ID under reqs")
+    if kind == "impl" and not reqs + e2e_reqs:
         criteria = tuple(_CHECKBOX.findall(section(body, "Acceptance criteria")))
         if not criteria:
             raise ContractError(
-                "type 'impl' needs at least one REQ-ID under reqs, or a section '## Acceptance criteria' "
+                "a Task or Feature needs at least one REQ-ID under reqs, or a section '## Acceptance criteria' "
                 "with at least one `- [ ]` criterion"
             )
-        return TicketContract(type=ticket_type, criteria=criteria, base=base)
-    if ticket_type in CRITERIA_TYPES:
-        criteria = _criteria(body, ticket_type)
+        return TicketContract(type=kind, criteria=criteria, base=base, branch=branch)
+    if kind in CRITERIA_TYPES:
+        criteria = _criteria(body, kind)
         if not criteria:
-            raise ContractError(_missing_criteria(ticket_type))
-        return TicketContract(type=ticket_type, criteria=criteria, base=base)
-    return TicketContract(type=ticket_type, reqs=reqs, e2e_reqs=e2e_reqs, base=base)
+            raise ContractError(_missing_criteria(kind))
+        return TicketContract(type=kind, criteria=criteria, base=base, branch=branch)
+    return TicketContract(type=kind, reqs=reqs, e2e_reqs=e2e_reqs, base=base, branch=branch)
 
 
 def parse_epic_branch(body: str) -> str:
-    branch = _fields(body).get("epic", "")
+    branch = _fields(body).get("branch", "")
     if not _EPIC.match(branch):
-        raise ContractError(f"epic must have the form epic/<slug>, is '{branch}'")
+        raise ContractError(f"an Epic names its branch in `## Agent` as `- branch: epic/<slug>`, is '{branch}'")
     return branch
 
 
@@ -200,9 +288,11 @@ def slugify(title: str, max_len: int = 40) -> str:
     return slug[:max_len].rstrip("-") or "ticket"
 
 
-def task_branch(number: int, title: str, ticket_type: str, epic_branch: str | None) -> str:
+def task_branch(number: int, title: str, ticket_type: str, epic_branch: str | None, prepared: str = "") -> str:
     # `task/` marks a branch into an epic; a standalone ticket against the integration branch
-    # keeps `fix/` or `feature/`, as Gitflow names them.
+    # keeps `fix/` or `feature/`, as Gitflow names them. A Feature's prepared branch is its own.
+    if prepared and not epic_branch:
+        return prepared
     if epic_branch:
         prefix = "task"
     else:

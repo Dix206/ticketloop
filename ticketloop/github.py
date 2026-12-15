@@ -43,6 +43,12 @@ def _status_state(state: str) -> str:
     return {"expected": "pending", "error": "failure"}.get(state, state)
 
 
+_ISSUE_TYPES_QUERY = """
+query($owner: String!, $name: String!) {
+  repository(owner: $owner, name: $name) { issueTypes(first: 50) { nodes { name isEnabled } } }
+}
+"""
+
 _THREADS_QUERY = """
 query($owner: String!, $name: String!, $number: Int!, $after: String) {
   repository(owner: $owner, name: $name) {
@@ -191,6 +197,17 @@ class GitHub:
     def edit_issue(self, number: int, *, title: str | None = None, body: str | None = None) -> None:
         changes = {key: value for key, value in (("title", title), ("body", body)) if value is not None}
         self.api(f"repos/{{repo}}/issues/{number}", method="PATCH", body=changes)
+
+    def set_issue_type(self, number: int, issue_type: str) -> None:
+        """Set the issue's GitHub issue type (contract.ISSUE_TYPES) by its name."""
+        self.api(f"repos/{{repo}}/issues/{number}", method="PATCH", body={"type": issue_type})
+
+    def issue_types(self) -> list[str]:
+        """The names of the issue types the repository's organization offers (enabled ones only)."""
+        owner, name = self.repo.split("/", 1)
+        data = self.graphql(_ISSUE_TYPES_QUERY, owner=owner, name=name)
+        nodes = ((data.get("repository") or {}).get("issueTypes") or {}).get("nodes") or []
+        return [str(node["name"]) for node in nodes if node.get("isEnabled", True)]
 
     def close_not_planned(self, number: int) -> None:
         self.api(f"repos/{{repo}}/issues/{number}", method="PATCH", body={"state": "closed", "state_reason": "not_planned"})

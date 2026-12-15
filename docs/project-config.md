@@ -102,7 +102,7 @@ so a typo never falls back to a default silently, and `validate` reports every p
 | `contract` | `acceptance-criteria` | Ticket format: `acceptance-criteria` or `req-ids`; see [ticket format](#ticket-format). |
 | `contract_doc` | empty | Path of the project's ticket format document; named in the comment on a rejected ticket. |
 | `contract_sources` | empty | Globs of the files that write the contract's deliverables down (for `req-ids`, the scenarios by ID). The agent prompts name the files that hold a ticket's deliverables, so no agent searches for them. |
-| `ticket_types` | `[impl, fix]` | Accepted ticket types, a subset of `impl`, `fix`, `journey`, `security`, `refactor`. `journey` needs `contract: req-ids` and `journeys`; `security` is maintenance work without REQ-IDs, `refactor` a restructuring without a behaviour change, also without REQ-IDs. Under `req-ids` an `impl` ticket without REQ-IDs falls back to its acceptance criteria (technical work the spec does not describe). |
+| `ticket_types` | `[impl, fix]` | Accepted ticket types, a subset of `impl`, `fix`, `journey`, `security`, `refactor`; the issue type decides which one a ticket is ([Ticket format](#ticket-format)). `journey` needs `contract: req-ids` and `journeys`; `security` is maintenance work without REQ-IDs, `refactor` a restructuring without a behaviour change, also without REQ-IDs. Under `req-ids` an `impl` ticket without REQ-IDs falls back to its acceptance criteria (technical work the spec does not describe). |
 | `priority_labels` | empty | Labels that put a ticket and its pull request before every other PR, epic and issue in the tick, in the same order otherwise. A running job is never interrupted: with every slot busy, the priority item takes the next free slot. A `security` finding is the typical case. |
 | `merge.sub_pr` | `auto-merge` | Who merges a reviewed sub-PR into its epic branch: GitHub's auto-merge (`auto-merge`, for rulesets that require `agent-review` on `epic/**`) or the supervisor (`supervisor`, a squash merge bound to the reviewed head). |
 | `lint.warnings_fail` | `false` | `true`: an ESLint warning is a finding (pair it with `--max-warnings=0`). `false`: only files with errors are. |
@@ -386,9 +386,26 @@ project's [skill](#skills) for its task. A `.ticketloop/prompts/` directory is n
 
 ## Ticket format
 
-An issue is pulled when it has the label `agent:ready` and its body follows the project's contract.
-Both contracts share a `## Agent` section that names the ticket type. A ticket that breaks its
-contract gets `needs-human` and a comment with the reason.
+An issue is pulled when it has the label `agent:ready`, an issue type the loop knows and a body
+that follows the project's contract. A ticket that breaks its contract gets `needs-human` and a
+comment with the reason.
+
+**The issue type says what a ticket is** ([ADR-0015](adr/0015-the-issue-type-says-what-a-ticket-is.md)).
+GitHub's issue types belong to the organization; an owner creates them once ([setup](setup.md)).
+The body never names the type.
+
+| Issue type    | Ticket type                               | Parent        | Branch, PR into                               |
+| ------------- | ----------------------------------------- | ------------- | --------------------------------------------- |
+| `Epic`        | none: the container, never pulled         | none          | `epic/<slug>` → integration branch            |
+| `Task`        | `impl`; `journey` with the label `journey` | an `Epic`     | `task/<number>-<slug>` → the epic's branch    |
+| `Feature`     | `impl`                                    | none          | `feature/<number>-<slug>` → integration branch |
+| `Bug`         | `fix`                                     | optional Epic | `fix/<number>-<slug>`, or `task/…` in an epic |
+| `Refactor`    | `refactor`                                | optional Epic | `feature/<number>-<slug>`, or `task/…`        |
+| `Maintenance` | `security`                                | optional Epic | `fix/<number>-<slug>`, or `task/…`            |
+
+A ticket type the project does not list in `ticket_types` is a contract violation, as is a Task
+outside an Epic or a Feature inside one. `## Agent` holds only the data a type needs; a ticket
+without such data leaves it out.
 
 `contract: acceptance-criteria`: the ticket lists what must hold. A criterion marked `(live)` is
 proven by the live verification.
@@ -401,7 +418,6 @@ proven by the live verification.
 
 ## Agent
 
-- type: impl            # impl | fix | security | refactor
 - base: main            # optional: an urgent fix for a `branches.hotfix_bases` branch
 ```
 
@@ -411,11 +427,16 @@ exist for `impl` only: scenarios this ticket implements and the epic's journey t
 ```markdown
 ## Agent
 
-- type: impl            # impl | fix | journey | security | refactor
 - reqs: REQ-FOO-001-S1, REQ-FOO-001-S2
 - e2e-reqs: REQ-FOO-002-S1
 - base: main            # optional: an urgent fix for a `branches.hotfix_bases` branch
 ```
+
+**A Feature with a prepared branch.** The project's ticket skill may push the spec change of a
+small feature to the Feature's branch before the loop takes it, and name it in the ticket:
+`- branch: feature/<number>-<slug>` (the ticket's own number). The run builds on that branch
+instead of branching off the integration branch; renaming the issue changes nothing. A prepared
+branch that does not exist parks the ticket. Such a ticket names no `- base:`.
 
 A `fix`, `security` or `refactor` ticket needs no `reqs`: maintenance work implements no requirement. `security`
 is the type for findings and upgrades (a CVE bump, a runtime upgrade) and skips `specs-coverage`
@@ -439,10 +460,6 @@ contract is then the defect itself: the behaviour under `## Observed` no longer 
 ## Steps to reproduce
 
 <optional: what leads there>
-
-## Agent
-
-- type: fix
 ```
 
 The implementer of a `fix` ticket writes a diagnosis that names its evidence: `reproduced` (in the
@@ -457,14 +474,14 @@ request gets the label `bug:unverified`. How a defect is reproduced and proven i
 `- base:` names a branch from `branches.hotfix_bases`; any other base is a contract violation and
 the ticket gets `needs-human` with the reason.
 
-An epic is an issue with native GitHub sub-issues and is never pulled itself. Its `## Agent`
-section names the epic branch as `- epic: epic/<slug>`. With `acceptance-criteria`, the epic's body
+An epic is an issue of the type `Epic` with native GitHub sub-issues and is never pulled itself.
+Its `## Agent` section names the epic branch as `- branch: epic/<slug>`. With `acceptance-criteria`, the epic's body
 holds the product requirements and a `## Live verification` section with the flows to drive at the
 epic's end; with `req-ids`, a `## Journeys` section. A ticket waits while it has an open "blocked
 by" dependency on GitHub.
 
 The loop names the branches: `task/<number>-<slug>` for a sub-issue, `feature/<number>-<slug>` or
-`fix/<number>-<slug>` for an issue without an epic. A ticket with `- base:` branches from and opens
+`fix/<number>-<slug>` for an issue without an epic, unless a Feature names its prepared branch. A ticket with `- base:` branches from and opens
 its PR into that base; after the merge the loop opens a back-merge PR from the base into the
 integration branch on its own branch `backmerge/<base>-<pr>`, so the PR can be updated and its conflicts
 resolved without pushing to the protected base.

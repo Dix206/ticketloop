@@ -112,7 +112,8 @@ class DefectBody(unittest.TestCase):
         self.assertTrue(body.startswith(sentry.link("4711", backlog=True)))
         self.assertIn("This Sentry issue regressed after the fix of #12.", body)
         self.assertNotIn("anna@schule.de", body)
-        parsed = contract.parse_ticket(body, "acceptance-criteria", ("impl", "fix"), ())
+        self.assertNotIn("## Agent", body)
+        parsed = contract.parse_ticket(body, "acceptance-criteria", ("impl", "fix"), (), issue_type="Bug")
         self.assertEqual(parsed.type, "fix")
         self.assertEqual(len(parsed.deliverables), 2)
 

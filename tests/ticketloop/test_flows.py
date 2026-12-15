@@ -84,6 +84,7 @@ class ImplementChain(unittest.TestCase):
         marker=None,
         diagnosis_text=None,
         branch_exists=True,
+        prepared="",
     ):
         ctx = _ctx(tmp)
         if diagnosis_text is not None:
@@ -118,7 +119,7 @@ class ImplementChain(unittest.TestCase):
             )
 
         raw = {"title": "T", "body": ""}
-        parsed = flows.contract.TicketContract(type=ticket_type, base=base)
+        parsed = flows.contract.TicketContract(type=ticket_type, base=base, branch=prepared)
         epic = {"number": 1, "body": ""} if epic_branch else None
         ctx.github.read_marker.return_value = (None, marker or {})
         ctx.github.find_pull_request.return_value = 30
@@ -177,6 +178,22 @@ class ImplementChain(unittest.TestCase):
         github = self.ctx.github
         self.assertEqual(github.find_pull_request.call_args.kwargs["base"], "main")
         self.assertEqual(inputs[-1][1]["base"], "main")
+
+    def test_a_feature_builds_on_its_prepared_branch(self):
+        inputs: list = []
+        with tempfile.TemporaryDirectory() as tmp:
+            self.run_implement(Path(tmp), ["", ""], epic_branch=None, prepared="feature/7-dark-mode", inputs=inputs)
+        implement = dict(inputs)["implement"]
+        self.assertEqual(
+            (implement["branch"], implement["start"], implement["base"]), ("feature/7-dark-mode", "origin/feature/7-dark-mode", "develop")
+        )
+        self.assertNotIn("resume", implement)
+        self.assertEqual(self.ctx.github.find_pull_request.call_args.kwargs, {"head": "feature/7-dark-mode", "base": "develop"})
+
+    def test_a_feature_whose_prepared_branch_is_gone_is_parked(self):
+        with tempfile.TemporaryDirectory() as tmp, self.assertRaises(CommandError):
+            self.run_implement(Path(tmp), [""], epic_branch=None, prepared="feature/7-dark-mode", branch_exists=False)
+        self.ctx.github.create_pull_request.assert_not_called()
 
     WORKFLOW = {"workflow_change": {"files": [".github/workflows/ci.yml"], "patch": "+on: pull_request", "note": "ci.yml must run on PRs."}}
 
@@ -654,7 +671,8 @@ class ReviewSubject(unittest.TestCase):
     @staticmethod
     def _ticket(ticket_type, reqs="", e2e=""):
         e2e_line = f"- e2e-reqs: {e2e}\n" if e2e else ""
-        return {"title": "T", "body": f"## Agent\n\n- type: {ticket_type}\n- reqs: {reqs}\n{e2e_line}"}
+        labels = [{"name": "journey"}] if ticket_type == "journey" else []
+        return {"title": "T", "type": {"name": "Task"}, "labels": labels, "body": f"## Agent\n\n- reqs: {reqs}\n{e2e_line}"}
 
     def test_impl_names_its_journey_proven_scenarios_apart(self):
         github = self.FakeGitHub({7: self._ticket("impl", "REQ-A-001-S1", e2e="REQ-A-002-S1")})
@@ -663,19 +681,19 @@ class ReviewSubject(unittest.TestCase):
         self.assertEqual(reqs, "REQ-A-001-S1. Proven by the epic's journey, implement only: REQ-A-002-S1")
 
     def test_a_fix_is_judged_with_the_implementers_diagnosis(self):
-        ticket = {"title": "T", "body": "## Observed\n\nx\n\n## Expected\n\ny\n\n## Agent\n\n- type: fix\n"}
+        ticket = {"title": "T", "type": {"name": "Bug"}, "body": "## Observed\n\nx\n\n## Expected\n\ny\n"}
         ticket_type, claims, issue_text = flows._review_subject(CONFIG, self.FakeGitHub({7: ticket}), 7)
         self.assertEqual(ticket_type, "fix")
         self.assertIn("`## Observed` no longer occurs", claims)
         self.assertIn("## The implementer's diagnosis\n\nEvidence: test\n\nFAIL list.test.ts", issue_text)
 
     def test_journey_gets_the_epics_journey_list(self):
-        epic = {"title": "E", "body": "Text\n\n## Journeys\n\n### Journey [NEW]: Anmelden\n\n## Agent\n\n- epic: epic/x\n"}
+        epic = {"title": "E", "body": "Text\n\n## Journeys\n\n### Journey [NEW]: Anmelden\n\n## Agent\n\n- branch: epic/x\n"}
         github = self.FakeGitHub({9: self._ticket("journey", "REQ-A-002-S1"), 1: epic}, parent={"number": 1})
         ticket_type, reqs, issue_text = flows._review_subject(CONFIG, github, 9)
         self.assertEqual((ticket_type, reqs), ("journey", "REQ-A-002-S1"))
         self.assertIn("### Journey [NEW]: Anmelden", issue_text)
-        self.assertNotIn("epic: epic/x", issue_text)
+        self.assertNotIn("branch: epic/x", issue_text)
 
     def test_epic_reqs_include_journey_proven_scenarios(self):
         subs = [self._ticket("impl", "REQ-A-001-S1", e2e="REQ-A-002-S1"), self._ticket("journey", "REQ-A-002-S1"), {"body": "kein Vertrag"}]
@@ -691,7 +709,8 @@ class ReviewSubject(unittest.TestCase):
             {
                 11: {
                     "title": "Bump undici",
-                    "body": "## Acceptance criteria\n\n- [ ] undici is 7.2\n- [ ] no pin of 7.1 is left\n\n## Agent\n\n- type: security\n",
+                    "type": {"name": "Maintenance"},
+                    "body": "## Acceptance criteria\n\n- [ ] undici is 7.2\n- [ ] no pin of 7.1 is left\n",
                 }
             }
         )
@@ -734,7 +753,7 @@ class FixSubject(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             ctx = _ctx(Path(tmp))
             ctx.github.pull_request.return_value = {"head": {"ref": "fix/7-list"}, "user": {"login": "loop-bot"}, "title": "T", "body": ""}
-            ctx.github.issue.return_value = {"body": "## Observed\n\nEmpty list.\n\n## Expected\n\nClasses.\n\n## Agent\n\n- type: fix\n"}
+            ctx.github.issue.return_value = {"type": {"name": "Bug"}, "body": "## Observed\n\nEmpty list.\n\n## Expected\n\nClasses.\n"}
             ctx.github.issue_comments.return_value = [{"body": f"{flows.diagnosis.TAG}\nEvidence: reproduced\n\nLive: open /classes"}]
             subject = flows._subject_of(ctx, 30)
         self.assertEqual(subject.ticket_type, "fix")
@@ -807,7 +826,8 @@ class SentryTriage(unittest.TestCase):
         github = self.triage(verdict)
         title, body = github.edit_issue.call_args.kwargs["title"], github.edit_issue.call_args.kwargs["body"]
         self.assertEqual(title, "Klassenkarte stürzt ohne Lehrkraft ab")
-        self.assertEqual(flows.contract.parse_ticket(body, "acceptance-criteria", ("impl", "fix"), ()).type, "fix")
+        self.assertEqual(flows.contract.parse_ticket(body, "acceptance-criteria", ("impl", "fix"), (), issue_type="Bug").type, "fix")
+        github.set_issue_type.assert_called_once_with(9, "Bug")
         github.add_labels.assert_called_with(9, "bug", flows.READY)
         github.remove_label.assert_any_call(9, flows.sentry.TRIAGE)
         github.close_not_planned.assert_not_called()

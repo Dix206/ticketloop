@@ -89,8 +89,29 @@ configuration from.
    `skills` entries in `project.yaml` (implement and review per ticket type, PR, branch review,
    verify), and the CI behaviour the core relies on: `*-test-report` artifacts and no CI on `supervisor-staging/**`
    ([what a project provides](project-config.md#what-a-project-provides)).
-5. Decide how tickets get written in the [ticket format](project-config.md#ticket-format), usually
+4. Decide how tickets get written in the [ticket format](project-config.md#ticket-format), usually
    by a skill of the project, and point `contract_doc` at the format document.
+5. **Create the issue types (by hand, once per organization).** The issue type says what a ticket
+   is ([ADR-0015](adr/0015-the-issue-type-says-what-a-ticket-is.md)). Issue types belong to the
+   GitHub organization, and only an organization owner can create them; the bot's token cannot,
+   and the loop never tries. In the organization: **Settings → Planning → Issue types →
+   Create new type** (`https://github.com/organizations/<org>/settings/issue-types`). Names exactly
+   as written, description and colour as you like:
+
+   | Name          | What it is                                                         |
+   | ------------- | ------------------------------------------------------------------ |
+   | `Epic`        | A large feature: the container of its tasks, never implemented itself |
+   | `Task`        | A sub-issue of an epic (with the label `journey`: the journey ticket) |
+   | `Feature`     | A small feature in one ticket, its spec change prepared on its branch |
+   | `Bug`         | A defect, reported by a person or from Sentry                       |
+   | `Refactor`    | A restructuring that keeps the behaviour                            |
+   | `Maintenance` | An upgrade, maintenance work or a security finding                  |
+
+   GitHub ships `Task`, `Bug` and `Feature`; usually only the other three are missing. `bootstrap`
+   fails and names the missing ones until they exist. A repository that used the loop before the
+   issue types (with `- type:` and `- epic:` in its tickets) migrates once:
+   `uv run python -m ticketloop migrate-issue-types --repo <owner/name>` shows what would change,
+   `--apply` changes it.
 
 ## 4. Create the bot account and token
 
