@@ -1,4 +1,4 @@
-"""Entry point: python3 -m ticketloop {tick,job,status,snapshot,validate,graph,bootstrap,build-image,prices}."""
+"""Entry point: python3 -m ticketloop {tick,job,status,snapshot,validate,graph,bootstrap,build-image,prices,migrate-issue-types}."""
 
 from __future__ import annotations
 
@@ -11,7 +11,7 @@ import uuid
 from pathlib import Path
 
 from ticketloop import config as config_module
-from ticketloop import deploy, flows, jobs, observe, pool, prices, project, projects, provenance, sandbox, snapshot, tracing
+from ticketloop import deploy, flows, issue_types, jobs, observe, pool, prices, project, projects, provenance, sandbox, snapshot, tracing
 from ticketloop.github import GitHub
 from ticketloop.model import NEEDS_HUMAN, Action
 from ticketloop.shell import log
@@ -29,8 +29,15 @@ def _bootstrap(core: config_module.CoreConfig) -> int:
     for cfg in configs:
         for directory in (cfg.logs_dir, cfg.state_dir, cfg.runs_dir):
             directory.mkdir(parents=True, exist_ok=True)
-        created = GitHub(cfg.repo, cfg.token).ensure_labels()
+        github = GitHub(cfg.repo, cfg.token)
+        created = github.ensure_labels()
         print(f"{cfg.project}: labels created: {', '.join(created) or 'none (all present)'}")
+        missing = issue_types.missing(github)
+        if missing:
+            print(f"{cfg.project}: ISSUE TYPES missing in the organization: {', '.join(missing)} ({issue_types.HOW_TO})", file=sys.stderr)
+        else:
+            print(f"{cfg.project}: issue types ok")
+        failed = failed or bool(missing)
         isolation = sandbox.isolation_problems(cfg)
         for line in isolation:
             print(f"{cfg.project}: ISOLATION: {line}", file=sys.stderr)
@@ -39,6 +46,24 @@ def _bootstrap(core: config_module.CoreConfig) -> int:
         )
         failed = failed or bool(isolation)
     return 1 if failed else 0
+
+
+def _migrate_issue_types(repo: str, apply: bool) -> int:
+    """Once per repository (ADR-0015): carry `- type:` and `- epic:` over to GitHub's issue types."""
+    github = GitHub(repo)
+    missing = issue_types.missing(github)
+    if missing:
+        print(f"{repo}: issue types missing: {', '.join(missing)} ({issue_types.HOW_TO})", file=sys.stderr)
+        return 1
+    if apply:
+        github.ensure_labels()
+    changes = issue_types.migrate(github, apply=apply)
+    for change in changes:
+        extra = f" + label {change.label}" if change.label else ""
+        state = f"SKIPPED: {change.problem}" if change.problem else ("done" if apply else "would set")
+        print(f"#{change.number} → {change.issue_type or '?'}{extra}: {state} ({change.title})")
+    print(f"{len(changes)} issue(s){'' if apply else ', nothing changed (dry run; --apply to change them)'}")
+    return 1 if any(change.problem for change in changes) else 0
 
 
 def _prices(core: config_module.CoreConfig) -> int:
@@ -300,6 +325,11 @@ def main(argv: list[str] | None = None) -> None:
     )
     validate_parser = commands.add_parser("validate", help="check a project's .ticketloop/project.yaml")
     validate_parser.add_argument("path", nargs="?", type=Path, default=Path("."), help="project directory or project.yaml (default: .)")
+    migrate_parser = commands.add_parser(
+        "migrate-issue-types", help="once per repository: carry `- type:`/`- epic:` of open issues over to GitHub's issue types"
+    )
+    migrate_parser.add_argument("--repo", required=True, help="owner/name; gh's login (GH_TOKEN) is used")
+    migrate_parser.add_argument("--apply", action="store_true", help="change the issues (default: only print what would change)")
     job_parser = commands.add_parser("job", help="run one job in the foreground (normally via systemd-run)")
     job_parser.add_argument("--project", required=True)
     job_parser.add_argument("kind")
@@ -311,6 +341,8 @@ def main(argv: list[str] | None = None) -> None:
         sys.exit(_validate(args.path))
     if args.command == "graph":
         sys.exit(_graph(args))
+    if args.command == "migrate-issue-types":
+        sys.exit(_migrate_issue_types(args.repo, args.apply))
     core = config_module.load_core()
     if args.command == "bootstrap":
         sys.exit(_bootstrap(core))

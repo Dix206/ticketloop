@@ -10,8 +10,8 @@ Terms as ticketloop uses them in code, docs and pictures. One term per concept; 
 | **Project**        | A repository the loop works on, registered on the server and configured by its `.ticketloop/`.            | tenant, app    |
 | **App**            | A part of a project with its own toolchain, checks and tests (e.g. `apps/backend`), declared in `project.yaml`. | package, module |
 | **Item**           | Anything a workflow asks about: ticket, epic, PR (sub-PR, standalone PR, epic PR), flows-PR.                                 | entity         |
-| **Ticket**         | An issue the loop may implement: has a `## Agent` section and a type; pulled when labelled `agent:ready`.  | task (as noun for the issue) |
-| **Epic**           | An issue that groups tickets (native sub-issues) and names an epic branch `epic/<slug>`; never pulled itself. | story       |
+| **Ticket**         | An issue the loop may implement: its GitHub issue type says which kind (`Task`, `Feature`, `Bug`, `Refactor`, `Maintenance`); pulled when labelled `agent:ready`. | task (as noun for the issue) |
+| **Epic**           | An issue of the type `Epic` that groups tickets (native sub-issues, of the type `Task`) and names an epic branch `epic/<slug>`; never pulled itself. | story       |
 | **Sub-PR**         | A PR from a ticket's `task/*` branch into its epic branch; merged by the loop.                            |                |
 | **Standalone PR**  | A PR from a ticket without an epic straight into the integration branch; merged by a human.               |                |
 | **Epic PR**        | The PR from an epic branch into the integration branch; merged by a human.                                |                |

@@ -19,7 +19,7 @@ RAW_PR = {
     "mergeable_state": "clean",
 }
 EPIC_PR = {"number": 30, "head": {"ref": "epic/x", "sha": "sha1"}, "base": {"ref": "develop"}, "labels": []}
-EPIC = {"number": 1, "title": "Epic", "body": "## Agent\n\n- epic: epic/x\n", "labels": []}
+EPIC = {"number": 1, "title": "Epic", "type": {"name": "Epic"}, "body": "## Agent\n\n- branch: epic/x\n", "labels": []}
 SUB = {"number": 2, "title": "Sub", "body": "", "labels": [{"name": READY}]}
 
 
@@ -153,6 +153,29 @@ class WhatIsRead(unittest.TestCase):
         [read] = snapshot.build(gh, CONFIG, frozenset()).tickets
         self.assertEqual((read.number, read.epic_number, read.epic_branch, read.epic_needs_human), (2, 1, "epic/x", True))
 
+    def test_a_ticket_reads_its_type_from_the_issue_type_and_its_place_from_the_parent(self):
+        gh = github()
+        task = {**SUB, "type": {"name": "Task"}, "body": "## Agent\n\n- reqs: REQ-A-001-S1\n"}
+        journey = {**task, "number": 3, "labels": [{"name": READY}, {"name": "journey"}]}
+        lost = {**task, "number": 4}
+        feature = {**task, "number": 5, "type": {"name": "Feature"}, "body": "## Agent\n\n- reqs: REQ-A-001-S1\n- branch: feature/5-x\n"}
+        gh.open_issues.return_value = [EPIC, task, journey, lost, feature]
+        gh.parent.side_effect = lambda number: EPIC if number in (2, 3) else None
+        gh.open_pull_requests.return_value = []
+        read = {t.number: t for t in snapshot.build(gh, CONFIG, frozenset()).tickets}
+        self.assertEqual((read[2].contract.type, read[2].branch), ("impl", "task/2-sub"))
+        self.assertEqual(read[3].contract.type, "journey")
+        self.assertIsNone(read[4].contract)
+        self.assertIn("sub-issue of an Epic", read[4].contract_error)
+        self.assertEqual((read[5].contract.type, read[5].branch, read[5].epic_branch), ("impl", "feature/5-x", None))
+
+    def test_an_issue_type_survives_the_recording(self):
+        gh = github()
+        gh.open_issues.return_value = [EPIC]
+        gh.open_pull_requests.return_value = []
+        again = snapshot.from_json(snapshot.to_json(snapshot.build(gh, CONFIG, frozenset())))
+        self.assertTrue(again.epics[0].issue.is_epic)
+
     def test_an_epic_is_never_a_ticket_even_when_labelled_ready(self):
         gh = github()
         gh.open_issues.return_value = [{**EPIC, "labels": [{"name": READY}]}]
@@ -161,7 +184,7 @@ class WhatIsRead(unittest.TestCase):
 
     def test_a_pr_of_a_priority_ticket_is_priority(self):
         gh = github()
-        gh.open_issues.return_value = [{**EPIC, "number": 7, "body": "", "labels": [{"name": "security"}]}]
+        gh.open_issues.return_value = [{**EPIC, "number": 7, "type": None, "body": "", "labels": [{"name": "security"}]}]
         config = dataclasses.replace(CONFIG, priority_labels=frozenset({"security"}))
         [read] = snapshot.build(gh, config, frozenset()).pull_requests
         self.assertTrue(read.priority)
@@ -180,7 +203,7 @@ class Hotfixes(unittest.TestCase):
 
     def test_a_merged_hotfix_awaits_its_back_merge_while_the_issue_is_open(self):
         gh = github()
-        gh.open_issues.return_value = [{**EPIC, "number": 7, "body": ""}]
+        gh.open_issues.return_value = [{**EPIC, "number": 7, "type": None, "body": ""}]
         gh.open_pull_requests.return_value = []
         gh.recently_closed.return_value = [
             {"number": 20, "head": {"ref": "fix/7-x"}, "base": {"ref": "main"}, "merged_at": "2026-01-01T00:00:00Z"}
@@ -203,7 +226,7 @@ class Hotfixes(unittest.TestCase):
 
     def test_a_merged_pr_into_develop_is_no_hotfix(self):
         gh = github()
-        gh.open_issues.return_value = [{**EPIC, "number": 7, "body": ""}]
+        gh.open_issues.return_value = [{**EPIC, "number": 7, "type": None, "body": ""}]
         gh.open_pull_requests.return_value = []
         gh.recently_closed.return_value = [
             {"number": 20, "head": {"ref": "fix/7-x"}, "base": {"ref": "develop"}, "merged_at": "2026-01-01T00:00:00Z"}
@@ -215,7 +238,7 @@ class Hotfixes(unittest.TestCase):
 
     def _merged_into_develop(self, body: str, *, in_main: bool):
         gh = github()
-        gh.open_issues.return_value = [{**EPIC, "number": 7, "body": body}]
+        gh.open_issues.return_value = [{**EPIC, "number": 7, "type": {"name": "Maintenance"}, "body": body}]
         gh.open_pull_requests.return_value = []
         gh.recently_closed.return_value = [
             {
@@ -230,7 +253,7 @@ class Hotfixes(unittest.TestCase):
         config = dataclasses.replace(CONFIG, hotfix_bases=("main",))
         return snapshot.build(gh, config, frozenset()).merged_open_issues
 
-    URGENT = "## Acceptance criteria\n\n- [ ] x\n\n## Agent\n\n- type: security\n- base: main\n"
+    URGENT = "## Acceptance criteria\n\n- [ ] x\n\n## Agent\n\n- base: main\n"
 
     def test_an_urgent_ticket_whose_pr_is_not_in_its_base_stays_open(self):
         self.assertEqual(self._merged_into_develop(self.URGENT, in_main=False), ())

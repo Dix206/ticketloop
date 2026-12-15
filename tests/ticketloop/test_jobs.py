@@ -344,7 +344,7 @@ class EpicFinish(unittest.TestCase):
         ctx = _ctx(tmp)
         github = ctx.github
         state = {"finish_attempts": attempts}
-        github.issue.return_value = {"title": "Epic", "body": "## Agent\n\n- epic: epic/x\n"}
+        github.issue.return_value = {"title": "Epic", "type": {"name": "Epic"}, "body": "## Agent\n\n- branch: epic/x\n"}
         github.read_marker.return_value = (None, state)
         github.sub_issues.return_value = [{"number": 2, "title": "Sub"}]
         github.find_pull_request.return_value = None

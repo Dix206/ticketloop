@@ -255,8 +255,8 @@ flowchart LR
 | Node | Conditions |
 |---|---|
 | `crashed` | The issue has the label `agent:running`, but no job is running on it (the run crashed: crash, OOM, restart). The action discards the ticket's branch if there is no open PR for it, removes `agent:running`, sets `agent:ready` and comments. |
-| `contractInvalid` | The issue has `agent:ready`, but its text violates the project's contract (section `## Agent` with `type`, depending on the strategy `reqs` or acceptance criteria). The action removes `agent:ready`, sets `needs-human` and comments the reason and format. A human corrects it, removes `needs-human` and sets `agent:ready`. |
-| `epicNameInvalid` | An epic (issue with sub-issues or with `- epic:` in its text) that has no valid branch name `- epic: epic/<slug>` and is not yet `needs-human`. |
+| `contractInvalid` | The issue has `agent:ready`, but it violates the project's contract: no issue type the loop knows, a type that does not fit its parent (a Task outside an Epic, a Feature inside one), or a text without what its type needs (depending on the strategy `reqs` or acceptance criteria). The action removes `agent:ready`, sets `needs-human` and comments the reason and format. A human corrects it, removes `needs-human` and sets `agent:ready`. |
+| `epicNameInvalid` | An epic (issue of the type `Epic`) that has no valid branch name `- branch: epic/<slug>` and is not yet `needs-human`. |
 | `mergedIssue` | An open issue whose task PR was recently merged into the integration branch and for which no PR is open any more, or an epic whose epic PR was merged. A ticket that names a hotfix base (`- base: main`) is closed only once the merged PR is contained in that base; a PR that only reached the integration branch leaves it open. The action removes `agent:running` and `agent:ready` and closes the issue with a comment. |
 | `hotfixMerged` | A task PR recently merged into a `branches.hotfix_bases` branch (e.g. `main`) whose branch names an issue, with no PR open for that issue any more, and no PR (open, merged or closed) on the back-merge branch carrying it. A failed attempt is retried on the next tick. |
 | `readyStale` | An open PR has the label `ready-for-merge`, but its head is a different one from the head at which it was set (marker `ready_sha`). The label then no longer applies. |
@@ -270,7 +270,7 @@ flowchart LR
 |---|---|
 | `recover` | Deletes the ticket's branch (if no PR is open), removes `agent:running`, sets `agent:ready` and comments. |
 | `reject` | Removes `agent:ready`, sets `needs-human` and comments the reason and format of the contract. A human corrects the issue, removes `needs-human` and sets `agent:ready`. |
-| `epicHuman` | Sets `needs-human` on the epic and comments that the branch name `- epic: epic/<slug>` is missing or invalid. |
+| `epicHuman` | Sets `needs-human` on the epic and comments that the branch name `- branch: epic/<slug>` is missing or invalid. |
 | `closeIssue` | Removes `agent:running` and `agent:ready`, comments and closes the issue. For an epic it remembers `merged` in the marker. |
 | `backMerge` | Creates the supervisor's branch `backmerge/<base>-<pr>` at the tip of the hotfix base, opens the PR into the integration branch (a standalone PR from then on: CI, review, description, live verification, `ready-for-merge`), comments the PR on the issue and closes the issue. Then removes `agent:running` and `agent:ready`. If opening it fails, nothing is recorded and the next tick tries again. |
 | `unmarkReady` | Removes `ready-for-merge` and forgets the remembered head (`ready_sha`). |
