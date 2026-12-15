@@ -34,8 +34,8 @@ example) · [Markdown version](docs/flows/README.md) (rendered by GitHub)
 
 ## How an issue becomes a pull request
 
-1. A human writes an issue in the project's [ticket format](docs/project-config.md#ticket-format)
-   and labels it `agent:ready`.
+1. A human writes an issue in the project's [ticket format](docs/project-config.md#ticket-format),
+   gives it its [issue type](docs/ticket-types.md) and labels it `agent:ready`.
 2. Every 5 minutes, and after every job, the supervisor runs a **tick**: it reads each project from
    GitHub, decides what happens next and starts jobs as far as the server's slots allow.
 3. A **job** starts a run container from the project's image, creates a branch and lets the
@@ -55,14 +55,17 @@ example) · [Markdown version](docs/flows/README.md) (rendered by GitHub)
 When a limit is spent or a job cannot go on, the item gets the label `needs-human` and a comment
 with the reason.
 
+**Ticket types.** The GitHub issue type says what an issue is: `Epic`, `Task`, `Feature`,
+`Bug`, `Refactor` or `Maintenance`. Overview, picture and rules: [Ticket types](docs/ticket-types.md).
+
 **Other paths**
 
-- **Epics:** an issue with native sub-issues. Each sub-issue's pull request goes into the epic
+- **Epics:** an issue of the type `Epic` with native sub-issues (`Task`). Each sub-issue's pull request goes into the epic
   branch, where the loop merges it after a green review. Once all are closed, the loop opens the
   epic's pull request into the integration branch (steps 6–8).
 - **Hotfixes:** a ticket can name a hotfix base such as `main`. After a human merges the fix, the
   loop opens a back-merge pull request into the integration branch.
-- **Defects:** a `fix` ticket may describe its defect (`## Observed`, `## Expected`). The
+- **Defects:** a `Bug` may describe its defect (`## Observed`, `## Expected`). The
   implementer reproduces it and names its evidence; a fix it could not reproduce waits for a human
   on a pushed branch, without a pull request.
 - **Sentry:** with a `sentry` section, every unresolved Sentry issue becomes a ticket that a
@@ -146,6 +149,7 @@ control.
 | Document | Content |
 | --- | --- |
 | [Setup](docs/setup.md) | Set up a server and connect the first project |
+| [Ticket types](docs/ticket-types.md) | The issue types, what each is for, how the loop runs it, how to create them |
 | [Project configuration](docs/project-config.md) | Every setting, the ticket format, what a project provides |
 | [Operations](docs/operations.md) | Day-to-day operation, labels, disk, monitoring stack |
 | [Monitoring guide](docs/monitoring-guide.md) | Reading the Grafana dashboards |
