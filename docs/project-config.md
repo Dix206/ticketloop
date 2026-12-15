@@ -390,7 +390,8 @@ An issue is pulled when it has the label `agent:ready`, an issue type the loop k
 that follows the project's contract. A ticket that breaks its contract gets `needs-human` and a
 comment with the reason.
 
-**The issue type says what a ticket is** ([ADR-0015](adr/0015-the-issue-type-says-what-a-ticket-is.md)).
+**The issue type says what a ticket is** ([ADR-0015](adr/0015-the-issue-type-says-what-a-ticket-is.md);
+overview with picture: [Ticket types](ticket-types.md)).
 GitHub's issue types belong to the organization; an owner creates them once ([setup](setup.md)).
 The body never names the type.
 
