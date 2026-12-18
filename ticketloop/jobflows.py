@@ -153,8 +153,9 @@ class Job:
 # ── shared steps ─────────────────────────────────────────────────────────────
 
 
-def _prepare(j: Job, *, branch: str | None, start: str, install: bool = True) -> str:
-    raw = j.box.call("prepare", branch=branch, start=start, install=install)
+def _prepare(j: Job, *, branch: str | None, start: str, install: bool = True, services: bool = False) -> str:
+    """Fresh checkout; `services`: also the test services, for a job whose agent writes code and runs its tests."""
+    raw = j.box.call("prepare", branch=branch, start=start, install=install, services=services)
     took = raw.get("prepare_sec")
     for phase, sec in (took if isinstance(took, dict) else {}).items():
         if isinstance(sec, (int, float)):
@@ -195,6 +196,15 @@ def _upstream(j: Job) -> str:
 
 def _gate_preflight(j: Job) -> str:
     problem = j.box.call("preflight").get("problem")
+    if problem:
+        j.g.verdict = {"ok": False, "kind": "infra", "detail": str(problem), "flaky": []}
+        return "broken"
+    return "ok"
+
+
+def _gate_postflight(j: Job) -> str:
+    """Red because the stack died? Starts the services as the preflight does, but removes nothing."""
+    problem = j.box.call("preflight", clear=False).get("problem")
     if problem:
         j.g.verdict = {"ok": False, "kind": "infra", "detail": str(problem), "flaky": []}
         return "broken"
@@ -329,7 +339,7 @@ GATE = flow(
     "gate",
     "Hard gate",
     [
-        step("preflight", _gate_preflight, {"ok": "autofix", "broken": end("infra")}, label="services and tools up"),
+        step("preflight", _gate_preflight, {"ok": "autofix", "broken": end("infra")}, label="clear the way, services and tools up"),
         step("autofix", _gate_autofix, {"done": "verify", "timeout": "timed-out"}, label="prettier and eslint --fix, committed"),
         step(
             "verify",
@@ -353,7 +363,7 @@ GATE = flow(
             label="autofix, then what was red and what the fixer touched",
         ),
         step("verdict", _gate_verdict, {"green": end("green"), "red": "postflight"}, label="only flaky left: green"),
-        step("postflight", _gate_preflight, {"ok": end("red"), "broken": end("infra")}, label="red because the stack died?"),
+        step("postflight", _gate_postflight, {"ok": end("red"), "broken": end("infra")}, label="red because the stack died?"),
         step("clean", _green, {"done": end("green")}, does=HOST, label="nothing red"),
         step("timed-out", _gate_timed_out, {"done": end("timeout")}, label="gate_timeout_sec spent"),
     ],
@@ -431,7 +441,7 @@ GATE_ENDS = {"green": end("ok"), "red": end("red"), "infra": end("infra"), "time
 
 def _implement_prepare(j: Job) -> str:
     # A released suspected fix (`start`) continues on its pushed branch; every other ticket starts at its base.
-    return _prepare(j, branch=j.inputs["branch"], start=j.inputs.get("start") or f"origin/{j.inputs['base']}")
+    return _prepare(j, branch=j.inputs["branch"], start=j.inputs.get("start") or f"origin/{j.inputs['base']}", services=True)
 
 
 def _implement_agent(j: Job) -> str:
@@ -465,7 +475,12 @@ IMPLEMENT = flow(
     "implement",
     "Implementation",
     [
-        step("prepare", _implement_prepare, {"done": "implementer"}, label="clone at the base (a released fix: its branch), install"),
+        step(
+            "prepare",
+            _implement_prepare,
+            {"done": "implementer"},
+            label="clone at the base (a released fix: its branch), install, test services up",
+        ),
         step("implementer", _implement_agent, {"done": "commit"}, does=AGENT, label="implementer agent"),
         step(
             "commit",
@@ -519,7 +534,7 @@ REVIEW = flow(
 
 
 def _review_fix_prepare(j: Job) -> str:
-    return _prepare(j, branch=j.inputs["head"], start=f"origin/{j.inputs['head']}")
+    return _prepare(j, branch=j.inputs["head"], start=f"origin/{j.inputs['head']}", services=True)
 
 
 def _review_fix_agent(j: Job) -> str:
@@ -544,7 +559,7 @@ REVIEW_FIX = flow(
     "review-fix",
     "Review fix",
     [
-        step("prepare", _review_fix_prepare, {"done": "implementer"}, label="clone at the PR head, install"),
+        step("prepare", _review_fix_prepare, {"done": "implementer"}, label="clone at the PR head, install, test services up"),
         step("implementer", _review_fix_agent, {"done": "gate"}, does=AGENT, label="implementer on the findings, committed"),
         step("gate", sub(GATE, enter=_review_fix_gate, leave=_leave_gate), GATE_ENDS, label="hard gate"),
     ],
@@ -589,7 +604,7 @@ RESOLVE = flow(
     "resolve",
     "Conflict resolution",
     [
-        step("prepare", _review_fix_prepare, {"done": "merge"}, label="clone at the PR head, install"),
+        step("prepare", _review_fix_prepare, {"done": "merge"}, label="clone at the PR head, install, test services up"),
         step("merge", _resolve_merge, {"clean": "gate", "conflict": "resolver"}, label="merge the base"),
         step("resolver", _resolve_agent, {"done": "check"}, does=AGENT, label="resolver agent on the conflicts"),
         step(
@@ -633,7 +648,7 @@ SYNC = flow(
 
 
 def _branch_review_prepare(j: Job) -> str:
-    return _prepare(j, branch=j.inputs["branch"], start=f"origin/{j.inputs['branch']}")
+    return _prepare(j, branch=j.inputs["branch"], start=f"origin/{j.inputs['branch']}", services=True)
 
 
 def _branch_review_merge(j: Job) -> str:
@@ -699,7 +714,7 @@ BRANCH_REVIEW = flow(
     "branch-review",
     "branch-review",
     [
-        step("prepare", _branch_review_prepare, {"done": "merge"}, label="clone at the branch, install"),
+        step("prepare", _branch_review_prepare, {"done": "merge"}, label="clone at the branch, install, test services up"),
         step("merge", _branch_review_merge, {"merged": "reviewer", "conflict": "resolver"}, label="merge the integration branch"),
         step(
             "resolver",
@@ -746,7 +761,7 @@ def _pr_fix_findings(j: Job) -> str:
 
 
 def _pr_fix_prepare(j: Job) -> str:
-    return _prepare(j, branch=j.inputs["branch"], start=f"origin/{j.inputs['branch']}")
+    return _prepare(j, branch=j.inputs["branch"], start=f"origin/{j.inputs['branch']}", services=True)
 
 
 def _pr_fix_preflight(j: Job) -> str:
@@ -836,7 +851,7 @@ PR_FIX = flow(
             label="red checks' logs and reports as findings; same as the two rounds before?",
             limit="pr_fix_rounds",
         ),
-        step("prepare", _pr_fix_prepare, {"done": "preflight"}, label="clone at the PR head, install"),
+        step("prepare", _pr_fix_prepare, {"done": "preflight"}, label="clone at the PR head, install, test services up"),
         step("preflight", _pr_fix_preflight, {"ok": "preexisting", "broken": end("infra")}, label="services and tools up"),
         step(
             "preexisting",

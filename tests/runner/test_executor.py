@@ -108,7 +108,7 @@ class Harness:
         p(mock.patch.object(gate, "commit", return_value=True))
         p(
             mock.patch.object(
-                gate, "preflight", side_effect=lambda ws: self.preflight.pop(0) if len(self.preflight) > 1 else self.preflight[0]
+                gate, "preflight", side_effect=lambda ws, **k: self.preflight.pop(0) if len(self.preflight) > 1 else self.preflight[0]
             )
         )
         p(mock.patch.object(gate, "log"))
@@ -397,7 +397,7 @@ class Review(unittest.TestCase):
         result, _ = h.run("review", self.INPUTS)
         self.assertEqual((result["ok"], result["kind"]), (False, "no-verdict"))
         self.assertEqual(len(h.agents.prompts), 2)
-        h.prepare.assert_called_once_with(branch=None, start="abc", install=False)
+        h.prepare.assert_called_once_with(branch=None, start="abc", install=False, services=False)
 
 
 class BranchReview(unittest.TestCase):

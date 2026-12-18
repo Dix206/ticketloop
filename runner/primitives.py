@@ -97,7 +97,12 @@ def setup(job: Job, payload: dict[str, Any]) -> dict[str, Any]:
 
 
 def prepare(job: Job, payload: dict[str, Any]) -> dict[str, Any]:
-    took = work.prepare(branch=payload.get("branch"), start=str(payload["start"]), install=bool(payload.get("install", True)))
+    took = work.prepare(
+        branch=payload.get("branch"),
+        start=str(payload["start"]),
+        install=bool(payload.get("install", True)),
+        services=bool(payload.get("services", False)),
+    )
     return {"prepare_sec": took}
 
 
@@ -178,7 +183,7 @@ def agent(job: Job, payload: dict[str, Any]) -> dict[str, Any]:
 
 
 def preflight(job: Job, payload: dict[str, Any]) -> dict[str, Any]:
-    return {"problem": gate.preflight(job.work)}
+    return {"problem": gate.preflight(job.work, clear=bool(payload.get("clear", True)))}
 
 
 def autofix(job: Job, payload: dict[str, Any]) -> dict[str, Any]:

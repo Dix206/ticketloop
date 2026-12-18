@@ -21,6 +21,7 @@ from pathlib import Path
 
 from runner import project as P
 from runner import roles
+from runner import services as test_services
 from runner.checks import TRUSTED_DIR, tool_cache
 from runner.context import MIRROR, WORK
 from runner.shell import log, run
@@ -33,10 +34,11 @@ def git(*args: str, check: bool = True) -> str:
     return run(["git", "-C", str(WORK), *args], check=check).stdout.strip()
 
 
-def prepare(*, branch: str | None, start: str, install: bool = True) -> dict[str, float]:
+def prepare(*, branch: str | None, start: str, install: bool = True, services: bool = False) -> dict[str, float]:
     """Fresh /vol/work at `start` (e.g. origin/epic/x). With `branch`, (re)create that local branch there.
+    With `services`, also start the services the tests need, so the agent's own test runs find them.
 
-    Returns the seconds spent cloning and installing."""
+    Returns the seconds spent cloning, installing and starting the services."""
     took: dict[str, float] = {}
     started = time.monotonic()
     run(["rm", "-rf", "--", str(WORK)])
@@ -53,6 +55,10 @@ def prepare(*, branch: str | None, start: str, install: bool = True) -> dict[str
         started = time.monotonic()
         install_dependencies(WORK)
         took["install"] = time.monotonic() - started
+    if services and test_services.up_command(WORK) is not None:
+        started = time.monotonic()
+        test_services.up(WORK)
+        took["services"] = time.monotonic() - started
     return took
 
 
