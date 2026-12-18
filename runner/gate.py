@@ -32,13 +32,13 @@ from functools import partial
 from pathlib import Path
 from typing import Any
 
-from runner import checks
+from runner import checks, services
 from runner import findings as F
 from runner import project as P
 from runner.agents import scratch_dir
 from runner.checks import Checker, GateTimeout
 from runner.findings import Finding
-from runner.shell import log, run
+from runner.shell import CommandError, log, run
 
 # Up to this size the report goes into the prompt; beyond it into a file the fixer reads.
 REPORT_INLINE_MAX = 40_000
@@ -109,22 +109,33 @@ class Plan:
     scripts: set[str] = field(default_factory=set)
 
 
-def preflight(workspace: Path) -> str | None:
-    """Infra the gate needs. A failure here is `infra` (restart the run), never a code problem."""
-    project = P.active()
+def preflight(workspace: Path, *, clear: bool = True) -> str | None:
+    """Infra the gate needs. A failure here is `infra` (restart the run), never a code problem.
+
+    `clear`: first remove what an agent started in the way of the services (services.clear_strangers);
+    the postflight, which only asks whether the stack died, leaves the container as it is."""
     commands = [
         ["docker", "info"],
         ["pnpm", "--version"],
         ["git", "-C", str(workspace), "status", "--porcelain"],
     ]
-    if project.services_compose:
-        # The tests expect the services of this file on fixed ports. Each run has its own
-        # dockerd and network namespace, so the fixed names and ports never collide.
-        commands.append(["docker", "compose", "-f", str(workspace / project.services_compose), "up", "-d", "--wait", *project.services_up])
     for cmd in commands:
         result = run(cmd, check=False, timeout=600)
         if result.returncode != 0:
             return f"{' '.join(cmd)}: {(result.stderr or result.stdout).strip()[-500:]}"
+    # The tests expect the services on fixed names and ports. Each run has its own dockerd and
+    # network namespace, so only what ran in this container can be in their way.
+    up = services.up_command(workspace)
+    if up is None:
+        return None
+    if clear:
+        try:
+            services.clear_strangers(workspace)
+        except CommandError as error:
+            return f"clearing the way for the test services: {str(error)[-500:]}"
+    result = run(up, check=False, timeout=600)
+    if result.returncode != 0:
+        return f"{' '.join(up)}: {(result.stderr or result.stdout).strip()[-500:]}"
     return None
 
 

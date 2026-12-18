@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import dataclasses
 import json
 import tempfile
 import unittest
@@ -9,8 +10,10 @@ from unittest import mock
 from runner import __main__ as entry
 from runner import agents as agents_module
 from runner import context, primitives, tasks, work
+from runner import project as P
 from runner.agents import AgentResult, hit_rate_limit, last_json_block
 from runner.shell import CommandError
+from tests.runner.conftest import TEST_PROJECT
 
 
 def _context(tmp: Path, kind: str = "sync", inputs: dict | None = None) -> Path:
@@ -75,6 +78,23 @@ class Prepare(unittest.TestCase):
             self.assertEqual(work.prepare(branch="task/1-x", start="origin/develop"), {"clone": 5.0, "install": 60.0})
         with mock.patch.object(work, "run"), mock.patch.object(work, "git"), mock.patch.object(work, "copy_env_files"):
             self.assertEqual(list(work.prepare(branch=None, start="abc", install=False)), ["clone"])
+
+    def test_starts_the_test_services_only_when_asked_and_the_project_has_them(self):
+        with (
+            mock.patch.object(work, "run"),
+            mock.patch.object(work, "git"),
+            mock.patch.object(work, "copy_env_files"),
+            mock.patch.object(work, "install_dependencies"),
+            mock.patch.object(work.test_services, "up") as up,
+        ):
+            self.assertNotIn("services", work.prepare(branch="task/1-x", start="origin/develop"))
+            up.assert_not_called()
+            self.assertIn("services", work.prepare(branch="task/1-x", start="origin/develop", services=True))
+            up.assert_called_once_with(work.WORK)
+            up.reset_mock()
+            with P.use(dataclasses.replace(TEST_PROJECT, services_compose="")):
+                self.assertNotIn("services", work.prepare(branch="task/1-x", start="origin/develop", services=True))
+            up.assert_not_called()
 
 
 class Merge(unittest.TestCase):

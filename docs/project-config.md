@@ -141,7 +141,7 @@ set `adopt.live_review: false` to skip the live review.
 | `gate.rounds` | `4` | Fixer rounds per gate. |
 | `gate.timeout_sec` | `7200` | Wall clock of one gate; doubled for a journey ticket. |
 | `gate.test_timeout_factor` | `3` | Multiplier for every test timeout inside the container. |
-| `gate.services.compose` | empty | Compose file (repository-relative) with the services the tests need. |
+| `gate.services.compose` | empty | Compose file (repository-relative) with the services the tests need. A job whose agent writes code starts them while it prepares, so the agent's own test runs find them; the gate's preflight first removes any container an agent started on one of their names or ports. |
 | `gate.services.up` | empty | Services of that file to start; empty starts all. |
 | `gate.env` | empty | Environment for the gate's checks and the agents' own test runs. |
 | `gate.trusted_paths` | `[scripts]` | Paths taken from the integration branch, not the branch under work, for the checks to run. |
