@@ -174,6 +174,12 @@ class PullRequestRulesTest(unittest.TestCase):
         item = pr(7, into_develop=True, checks={"static": "failure"}, marker={"fix_attempts": {"static": 1}})
         self.assertEqual(kinds(self.run_pr(item)), [("pipeline-error-fix", 7)])
 
+    def test_a_review_set_back_to_pending_runs_again_instead_of_waiting_for_itself(self) -> None:
+        again = pr(7, review_state="pending", checks={"ci": "success", "agent-review": "pending"})
+        self.assertEqual(kinds(self.run_pr(again)), [("review", 7)])
+        running = pr(7, review_state="pending", checks={"ci": "pending", "agent-review": "pending"})
+        self.assertEqual(self.run_pr(running), [])
+
     def test_a_red_review_without_threads_still_has_comments_to_fix(self) -> None:
         self.assertEqual(kinds(self.run_pr(pr(7, review_state="failure"))), [("fix-comments", 7)])
 

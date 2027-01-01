@@ -414,13 +414,13 @@ The reason for `Set needs-human` (node `human`) hangs on the question the path c
 | `restartsLeft` | A sub-PR or standalone PR of an issue, and the PR has fewer restarts stored than `limits.restarts` allows. An epic PR is never discarded (it carries the work of all sub-issues); it goes to `needs-human`. |
 | `behind` | The PR goes into the integration branch or a hotfix base (standalone, hotfix or epic PR) and its branch is behind it (the project's rules require the current state). The action updates the branch via GitHub, merging that base into the PR's head. For the epic PR (protected branch), the supervisor merges the integration branch into the epic branch itself. A conflict there shows up in the next tick as `conflict`. |
 | `adoptBehind` | An adopted PR (`adopt.authors`) that is behind the integration branch and the loop has not pushed to yet (marker `adopted_pushed`). The bot rebases its own branch instead of the loop updating it. |
-| `isPipelineRunning` | At least one check of the head is running (`pending`). For a PR into the integration branch or a hotfix base, "no check reported yet" also counts as running. For a sub-PR it does not (there are projects without checks there). The `live-verification` status does not count. |
+| `isPipelineRunning` | At least one check of the head is running (`pending`). For a PR into the integration branch or a hotfix base, "no check reported yet" also counts as running. For a sub-PR it does not (there are projects without checks there). The `live-verification` status does not count, and neither does a pending `agent-review`, which asks for a review (`noReview`). |
 | `pipelineError` | At least one check is red (`failure`, `cancelled`, `timed_out`, `action_required`, `error`, `startup_failure`), or the head's live review failed (status `live-verification` is `failure` or `error`). A failed live review is thus a red check named `live-verification`. |
 | `pipelineFixable` | At least one red check is a real CI failure a fixer can work on. A cancelled run, the agent's review (`agent-review`) and the live review are red checks but no pipeline findings: no fixer runs for them. |
 | `pipelineFixesSpent` | At least one fixable red check has already had as many fix attempts as `limits.check_fix_attempts` allows. The counter runs per check; fix attempts are counted in the marker under the check's name. |
 | `openComments` | The PR has open (unresolved) review threads, or the head's agent review is red (`agent-review: failure`), whose findings are then in the review text because GitHub could not accept them as threads. |
 | `commentRoundsLeft` | The PR has fewer comment rounds stored than `limits.comment_rounds` allows. |
-| `noReview` | The head has no `agent-review` status yet (neither `success` nor `failure`). This applies to **all** PRs: the verdict belongs to the head, every new head is reviewed again, also after pipeline fixes, comment fixes and resolved conflicts. A head that only merged the base into the PR (branch update) inherits a green `agent-review` and `live-verification` from the previous head when the PR's files are byte-identical on both (blob SHAs against the base); the snapshot sets the statuses on the new head. |
+| `noReview` | The head has no `agent-review` status yet (neither `success` nor `failure`), or a `pending` one: `fix-comments` sets it back when the fixer declined every finding and pushed nothing. This applies to **all** PRs: the verdict belongs to the head, every new head is reviewed again, also after pipeline fixes, comment fixes and resolved conflicts. A head that only merged the base into the PR (branch update) inherits a green `agent-review` and `live-verification` from the previous head when the PR's files are byte-identical on both (blob SHAs against the base); the snapshot sets the statuses on the new head. |
 | `isSubPr` | The PR goes into an epic branch (`epic/…`). |
 | `subMergeable` | Only with `merge.sub_pr: supervisor`: the head's review is green (`agent-review: success`) and GitHub reports the PR as mergeable (`clean`, `unstable`, `has_hooks` or `behind`). With `auto-merge`, GitHub merges by itself. |
 | `undescribed` | Main PRs only. Pipeline green and review passed (the questions before), and the PR text has not yet been written by the project's PR skill (once per PR, not per head). The header line `Closes #n` or `Epic #n` and the provenance block are kept in the new text. |
@@ -937,7 +937,7 @@ flowchart TB
 | `implementer` | The agent gets all open threads and decides per thread: fixed, or not fixed with a reason. It returns its answers as JSON. |
 | `human` | Sets `needs-human` (on the issue too) and comments that the gate is red. |
 | `reply` | The supervisor replies on every thread. It also resolves every thread it answered, including one the fixer left alone on purpose; an unanswered thread stays open. |
-| `next` | The push produces a new head, so the review runs again in the next tick. |
+| `next` | The push produces a new head, so the review runs again in the next tick. When the fixer declined every finding of a red review, there is no new head: the supervisor sets `agent-review` back to `pending`, and the review runs again on the same head, knowing the reasons. |
 
 ### review
 
@@ -983,7 +983,7 @@ flowchart TB
 
 | Node | Effect |
 |---|---|
-| `reviewer` | The agent only reads the PR and returns a JSON verdict with findings. The skill is the project's `skills.review.<type>`, else `skills.review`. |
+| `reviewer` | The agent only reads the PR and returns a JSON verdict with findings. It also gets the PR's resolved threads with what became of each (fixed, declined with a reason, closed by a human), so it does not report a settled point again. The skill is the project's `skills.review.<type>`, else `skills.review`. |
 | `noVerdict` | Sets the status `agent-review: error` and `needs-human` and comments that no verdict came twice. |
 | `green` | Sets the status `agent-review: success` and posts the review `green` with a summary. |
 | `red` | Sets the status `agent-review: failure`, creates the findings as review threads on file and line and posts the summary. |

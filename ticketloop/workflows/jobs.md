@@ -360,7 +360,7 @@ flowchart TB
 | `implementer` | The agent gets all open threads and decides per thread: fixed, or not fixed with a reason. It returns its answers as JSON. |
 | `human` | Sets `needs-human` (on the issue too) and comments that the gate is red. |
 | `reply` | The supervisor replies on every thread. It also resolves every thread it answered, including one the fixer left alone on purpose; an unanswered thread stays open. |
-| `next` | The push produces a new head, so the review runs again in the next tick. |
+| `next` | The push produces a new head, so the review runs again in the next tick. When the fixer declined every finding of a red review, there is no new head: the supervisor sets `agent-review` back to `pending`, and the review runs again on the same head, knowing the reasons. |
 
 ## review
 
@@ -394,7 +394,7 @@ flowchart TB
 
 | Node | Effect |
 |---|---|
-| `reviewer` | The agent only reads the PR and returns a JSON verdict with findings. The skill is the project's `skills.review.<type>`, else `skills.review`. |
+| `reviewer` | The agent only reads the PR and returns a JSON verdict with findings. It also gets the PR's resolved threads with what became of each (fixed, declined with a reason, closed by a human), so it does not report a settled point again. The skill is the project's `skills.review.<type>`, else `skills.review`. |
 | `noVerdict` | Sets the status `agent-review: error` and `needs-human` and comments that no verdict came twice. |
 | `green` | Sets the status `agent-review: success` and posts the review `green` with a summary. |
 | `red` | Sets the status `agent-review: failure`, creates the findings as review threads on file and line and posts the summary. |

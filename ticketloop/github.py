@@ -59,6 +59,7 @@ query($owner: String!, $name: String!, $number: Int!, $after: String) {
           id
           isResolved
           isOutdated
+          resolvedBy { login }
           path
           line
           comments(first: 20) { nodes { author { login } body url } }
@@ -363,6 +364,7 @@ class GitHub:
                         "id": node["id"],
                         "resolved": bool(node.get("isResolved")),
                         "outdated": bool(node.get("isOutdated")),
+                        "resolved_by": ((node.get("resolvedBy") or {}).get("login") or ""),
                         "path": node.get("path") or "",
                         "line": node.get("line") or 0,
                         "comments": comments,
@@ -399,9 +401,16 @@ class GitHub:
 
         What the fixer reads and answers: text from anyone who can merely comment would be a prompt
         for an agent that writes code into the PR."""
+        return self._trusted_threads(number, resolved=False)
+
+    def settled_threads(self, number: int) -> list[dict[str, Any]]:
+        """The resolved review threads a trusted author started, each with only its trusted comments: what the next review must know."""
+        return self._trusted_threads(number, resolved=True)
+
+    def _trusted_threads(self, number: int, *, resolved: bool) -> list[dict[str, Any]]:
         found = []
         for thread in self.review_threads(number):
-            if thread["resolved"] or not thread["comments"] or not self.trusts(thread["comments"][0]["author"]):
+            if thread["resolved"] is not resolved or not thread["comments"] or not self.trusts(thread["comments"][0]["author"]):
                 continue
             found.append({**thread, "comments": [c for c in thread["comments"] if self.trusts(c["author"])]})
         return found

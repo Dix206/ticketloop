@@ -13,7 +13,11 @@ Done when every deliverable is judged with its evidence and your verdict block c
 - **The deliverables are the whole contract.** Judge exactly what they demand. What no deliverable demands is not part of this review: do not report it, however wrong it looks.
 - **One review, every finding.** Report every finding you can establish now. Do not stop after the first few and do not keep one back for a later round; a finding that was visible in this diff and appears only in a later review is a review failure.
 - **Every finding is anchored.** It names the deliverable it falls under in `criterion` (its identifier, or the criterion's text) and says in `body` which concrete case fails: the input and the wrong result. A finding without a deliverable is dropped by the supervisor.
-- **Judge the code as it stands.** Judge this diff against the deliverables alone; nothing else counts.
+- **Judge the code as it stands.** Judge this diff against the deliverables alone; besides them, only the settled threads below count.
+- **A settled thread stays settled.** Earlier reviews and humans raised the points under "Settled threads", and each says what became of it. This goes for the point itself, also in other words or at another line:
+  - **declined**: the implementer left it alone and gave the reason. Do not report it again, unless the code or the deliverable proves the reason wrong, or the code it is about has changed since and now fails. Then `body` answers the reason: what exactly is wrong with it. Disagreeing with a reason is not proof.
+  - **closed by a human**: the human's decision is final. Do not report it again.
+  - **fixed**: check the fix in the code as it stands, and report the point only if the concrete case still fails.
 
 ## Issue
 
@@ -28,6 +32,14 @@ Done when every deliverable is judged with its evidence and your verdict block c
 ---
 
 {pr_text}
+
+---
+
+## Settled threads
+
+---
+
+{settled}
 
 ---
 
