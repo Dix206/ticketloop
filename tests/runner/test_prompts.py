@@ -42,6 +42,7 @@ FLOW_ARGUMENTS = {
         "claims_line",
         "issue_text",
         "pr_text",
+        "settled",
         "skill",
     },
     "review-fix": {
@@ -140,6 +141,11 @@ class Templates(unittest.TestCase):
     def test_json_examples_survive_formatting(self):
         rendered = prompt("review", **{key: "x" for key in FLOW_ARGUMENTS["review"]})
         self.assertIn('"verdict": "pass"', rendered)
+
+    def test_the_reviewer_gets_the_settled_threads(self):
+        args = {key: "x" for key in FLOW_ARGUMENTS["review"]}
+        rendered = prompt("review", **{**args, "settled": "- **declined**, at `a.ts:1`, by bot: {odd}"})
+        self.assertIn("## Settled threads\n\n---\n\n- **declined**, at `a.ts:1`, by bot: {odd}", rendered)
 
     def test_live_verify_sends_skill_proposals_where_the_supervisor_reads_them(self):
         args = {key: "<x>" for key in FLOW_ARGUMENTS["live-verify"]}

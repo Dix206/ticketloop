@@ -11,7 +11,7 @@ from unittest import mock
 
 from tests.ticketloop.fixtures import CONFIG, workflow_refusal
 from ticketloop import cli, flows, sandbox
-from ticketloop.model import LIVE_CONTEXT, NEEDS_HUMAN
+from ticketloop.model import LIVE_CONTEXT, NEEDS_HUMAN, REVIEW_CONTEXT
 from ticketloop.shell import CommandError
 
 
@@ -80,6 +80,40 @@ class AnswerThreads(unittest.TestCase):
         github.resolve_thread.assert_not_called()
 
 
+class SettledThreads(unittest.TestCase):
+    def settled(self, *comments, resolved_by="bot", line=4):
+        github = mock.Mock()
+        github.me.return_value = "bot"
+        github.trusts.side_effect = lambda login: login in ("bot", "ana")
+        thread = {"path": "src/a.ts", "line": line, "resolved_by": resolved_by}
+        github.settled_threads.return_value = [{**thread, "comments": [{"author": who, "body": body} for who, body in comments]}]
+        return flows._settled_threads(github, 7)
+
+    def test_the_supervisors_own_answer_says_what_became_of_a_thread(self) -> None:
+        for fixed, became in ((True, "fixed"), (False, "declined")):
+            github = mock.Mock()
+            flows._answer_threads(github, THREADS[:1], [{"id": "T1", "fixed": fixed, "note": "because"}], "deadbeef1234")
+            text = self.settled(("bot", "rename"), ("bot", github.reply_to_thread.call_args.args[1]))
+            self.assertIn(f"- **{became}**, at `src/a.ts:4`, by bot: rename\n  - reply by bot: ", text)
+            self.assertIn("because", text)
+
+    def test_a_humans_last_word_or_resolve_outranks_the_supervisors_answer(self) -> None:
+        self.assertIn("**closed by a human**", self.settled(("bot", "x"), ("bot", "⚠️ Not changed: y"), ("ana", "agreed")))
+        self.assertIn("**closed by a human**", self.settled(("bot", "x"), resolved_by="ana"))
+        # The token's owner comments under the bot's login; only the supervisor's answers start like one.
+        self.assertIn("**closed by a human**", self.settled(("bot", "x"), ("bot", "leave it")))
+
+    def test_the_answers_wording_from_another_login_is_not_the_supervisors(self) -> None:
+        self.assertIn("**closed by a human**", self.settled(("bot", "x"), ("ana", "⚠️ Not changed: y"), resolved_by="ana"))
+
+    def test_a_thread_a_stranger_closed_without_an_answer_is_left_out(self) -> None:
+        self.assertEqual(self.settled(("bot", "x"), resolved_by="mallory"), "")
+
+    def test_an_outdated_thread_names_only_its_file_and_lines_stay_inside_their_item(self) -> None:
+        text = self.settled(("bot", "one\n- two"), resolved_by="ana", line=0)
+        self.assertIn("at `src/a.ts`, by bot: one\n    - two", text)
+
+
 class CommentFindings(unittest.TestCase):
     def test_every_thread_is_named_with_its_place_its_text_and_its_replies(self) -> None:
         text = flows._comment_findings(mock.Mock(), 7, THREADS, review_red=False)
@@ -121,6 +155,34 @@ class FixComments(unittest.TestCase):
         findings = run.call_args.kwargs["inputs"]["findings"]
         self.assertIn("thread `T1`", findings)
         self.assertEqual(run.call_args.kwargs["job_id"], "fix-comments.pr12")
+
+    def run_declined(self, *, review="failure", still_open=0, sha=None):
+        answers = [{"id": "T1", "fixed": False, "note": "no"}, {"id": "T2", "fixed": False, "note": "no"}]
+        with tempfile.TemporaryDirectory() as tmp:
+            ctx = _ctx(Path(tmp))
+            github = ctx.github
+            github.read_marker.return_value = (None, {})
+            github.pull_request.return_value = {"head": {"ref": "task/7-x", "sha": "s"}, "base": {"ref": "develop"}}
+            github.trusted_threads.return_value = THREADS
+            github.status_of.return_value = review
+            github.open_thread_count.return_value = still_open
+            with (
+                mock.patch.object(flows, "workspace"),
+                mock.patch.object(flows, "_claims_of", return_value=""),
+                mock.patch.object(flows, "_latest_findings", return_value=""),
+                mock.patch.object(flows, "_run", return_value=outcome(commits=0, sha=sha, extra={"answers": answers})),
+            ):
+                flows.fix_comments(ctx, 12)
+        return github
+
+    def test_a_red_review_whose_findings_were_all_declined_runs_again_on_the_same_head(self) -> None:
+        github = self.run_declined()
+        github.set_status.assert_called_once_with("s", context=REVIEW_CONTEXT, state="pending", description=mock.ANY)
+
+    def test_the_verdict_stays_when_something_was_pushed_or_is_open_or_it_was_not_red(self) -> None:
+        for case in ({"sha": "a" * 40}, {"still_open": 1}, {"review": "success"}):
+            with self.subTest(case=case):
+                self.run_declined(**case).set_status.assert_not_called()
 
     def test_the_protected_epic_branch_is_pushed_the_protected_way(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -459,6 +521,7 @@ class Trust(unittest.TestCase):
         self.assertEqual([item["id"] for item in found], ["T1", "T3"])
         self.assertEqual([c["author"] for c in found[1]["comments"]], ["ana", "bot"])
         self.assertEqual(gh.open_thread_count(7), 2)
+        self.assertEqual([item["id"] for item in gh.settled_threads(7)], ["T4"])
 
     def test_a_review_text_is_the_supervisors_own_or_nothing(self) -> None:
         github = mock.Mock()

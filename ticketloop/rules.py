@@ -592,7 +592,8 @@ def update_branch(env: Env, pr: PullRequest, trail: list[str]) -> Action:
 
 @when(PR, "isPipelineRunning")
 def is_pipeline_running(env: Env, pr: PullRequest) -> bool:
-    if "pending" in pr.checks.values():
+    # A pending `agent-review` is no pipeline: it asks for a review (noReview), and waiting for it would wait forever.
+    if any(conclusion == "pending" for name, conclusion in pr.checks.items() if name != REVIEW_CONTEXT):
         return True
     # A PR into develop has CI: no check reported yet means it has not started. A sub-PR may have none.
     return not pr.checks and not pr.into_epic

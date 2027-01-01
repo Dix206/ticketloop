@@ -229,6 +229,7 @@ def review(job: Job, payload: dict[str, Any]) -> Ran:
             claims_line=_review_claims(job),
             issue_text=i["issue_text"],
             pr_text=i["pr_text"],
+            settled=i.get("settled") or "(none)",
             skill=skill,
         ),
     )

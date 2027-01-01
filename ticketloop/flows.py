@@ -57,6 +57,9 @@ from ticketloop.workspace import WorkflowScopeRejected
 
 REVIEW_HEADER_FAIL = "**agent-review: red**"
 REVIEW_HEADER_PASS = "**agent-review: green**"
+# How the supervisor's answer on a review thread starts; the next review tells by it what became of the thread.
+THREAD_FIXED = "✅ Fixed"
+THREAD_DECLINED = "⚠️ Not changed"
 # A job killed from outside (OOM, RuntimeMaxSec) leaves no result; without a cap the next tick
 # would start the same expensive run again, forever.
 MAX_JOB_ATTEMPTS = 2
@@ -847,6 +850,7 @@ def _review(ctx: Context, number: int, box: sandbox.Box) -> None:
             "pr_text": f"{pr.get('title', '')}\n\n{pr.get('body') or ''}",
             "adopted": adopted,
             "author": author,
+            "settled": _settled_threads(github, number),
         },
         log_path=log_path,
         take_commits=False,
@@ -877,6 +881,36 @@ def _review(ctx: Context, number: int, box: sandbox.Box) -> None:
     github.post_review(number, sha=sha, body=f"{REVIEW_HEADER_FAIL}\n\n{verdict.get('summary', '')}", comments=comments)
     github.set_status(sha, context=REVIEW_CONTEXT, state="failure", description=f"{len(findings)} findings")
     ctx.result = f"❌ red, {len(findings)} findings (PR #{number})"
+
+
+def _settled_threads(github: GitHub, number: int) -> str:
+    """The PR's resolved threads for the next review, each with what became of it; empty without any.
+
+    Without them the reviewer, who sees only the code, reports again what was declined with a reason."""
+    lines: list[str] = []
+    for thread in github.settled_threads(number):
+        last = thread["comments"][-1]
+        by_supervisor = last["author"] == github.me()
+        # By the text too: the token may belong to a human who comments under the same login.
+        if by_supervisor and last["body"].startswith(THREAD_FIXED):
+            became = "fixed"
+        elif by_supervisor and last["body"].startswith(THREAD_DECLINED):
+            became = "declined"
+        elif github.trusts(thread["resolved_by"]):
+            became = "closed by a human"
+        else:
+            continue
+        where = f"`{thread['path']}:{thread['line']}`" if thread["line"] else f"`{thread['path'] or 'the PR'}`"
+        first, *replies = thread["comments"]
+        lines.append(f"- **{became}**, at {where}, by {first['author']}: {_indented(first['body'])}")
+        lines += [f"  - reply by {reply['author']}: {_indented(reply['body'])}" for reply in replies]
+    return "\n".join(lines)
+
+
+def _indented(text: str, limit: int = 2_000) -> str:
+    """A comment inside a list item: cut to `limit`, its further lines indented so that none reads as an item of its own."""
+    text = text.strip()
+    return (text if len(text) <= limit else text[:limit] + " …").replace("\n", "\n    ")
 
 
 def _line(value: Any) -> int:
@@ -992,6 +1026,9 @@ def fix_comments(ctx: Context, number: int, *, box: sandbox.Box | None = None) -
         _push(ctx, outcome.sha, head, reason="comment fix")
         _mark_adopted_pushed(config, github, number, pr)
     _answer_threads(github, threads, outcome.extra.get("answers"), outcome.sha)
+    if outcome.sha is None and review_red and github.open_thread_count(number) == 0:
+        # Every finding was declined: no new head, so the red verdict would stay and only use up the rounds.
+        github.set_status(sha, context=REVIEW_CONTEXT, state="pending", description="Findings declined, review runs again")
     ctx.result = "✅ comments addressed, review runs again"
     hand_over_workflows(ctx, [issue, number], workflow_change(outcome), pushed=outcome.sha is not None)
 
@@ -1011,9 +1048,9 @@ def _answer_threads(github: GitHub, threads: list[dict[str, Any]], answers: Any,
         try:
             if answer.get("fixed") is True:
                 where = f" in `{sha[:8]}`" if sha else ""
-                github.reply_to_thread(thread["id"], f"✅ Fixed{where}. {note}".strip())
+                github.reply_to_thread(thread["id"], f"{THREAD_FIXED}{where}. {note}".strip())
             else:
-                github.reply_to_thread(thread["id"], f"⚠️ Not changed: {note or 'no reason given'}")
+                github.reply_to_thread(thread["id"], f"{THREAD_DECLINED}: {note or 'no reason given'}")
             github.resolve_thread(thread["id"])
         except CommandError as error:
             log(f"thread {thread['id']} not answered: {error.output[-300:]}")
